@@ -26,6 +26,14 @@ struct CallSessionTestAccess {
     static std::optional<std::chrono::steady_clock::time_point>& hold_started_at(CallSession& session) {
         return session.hold_started_at_;
     }
+
+    static std::chrono::steady_clock::time_point outbound_attempt_timer_expiry(const CallSession& session) {
+        return session.outbound_attempt_timer_.timer_.expiry();
+    }
+
+    static std::size_t outbound_attempt_timeout_count(const CallSession& session) {
+        return session.outbound_attempt_timer_.deadline_->timeout_count_;
+    }
 };
 
 struct SipRequestActionsTestAccess {
@@ -930,22 +938,66 @@ TEST_CASE("CallSession invalidates replaced outbound attempt generations", "[cal
         ioc.get_executor(),
         &request);
 
-    const auto first_generation = session->start_outbound_attempt();
+    using namespace std::chrono_literals;
+
+    const auto first_generation = session->outbound_attempt_timer().arm(1s);
     CHECK(first_generation == 1);
-    CHECK(session->is_current_outbound_attempt(first_generation));
+    CHECK(session->outbound_attempt_timer().is_current(first_generation));
+    CHECK(CallSessionTestAccess::outbound_attempt_timer_expiry(*session) > std::chrono::steady_clock::now());
 
     session->discard_outbound_attempt();
-    CHECK_FALSE(session->is_current_outbound_attempt(first_generation));
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(first_generation));
 
-    const auto second_generation = session->start_outbound_attempt();
+    const auto second_generation = session->outbound_attempt_timer().arm(1s);
     CHECK(second_generation == first_generation + 1);
-    CHECK_FALSE(session->is_current_outbound_attempt(first_generation));
-    CHECK(session->is_current_outbound_attempt(second_generation));
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(first_generation));
+    CHECK(session->outbound_attempt_timer().is_current(second_generation));
 
-    session->invalidate_outbound_attempt();
-    CHECK_FALSE(session->is_current_outbound_attempt(second_generation));
+    session->outbound_attempt_timer().cancel();
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(second_generation));
 
     manager.schedule_remove("attempt-generation");
+    manager.purge_scheduled();
+}
+
+TEST_CASE("CallSession reports only active outbound attempt deadlines", "[call_session]") {
+    boost::asio::io_context ioc;
+    PjContext context;
+    context.endpt_ = kPjEndpoint.get();
+    RoutesStore routes;
+    UsersStore users;
+    BindingStore bindings;
+    CallManager manager;
+    const ScopedPool pool;
+    auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    auto* session = manager.create_session(
+        "attempt-deadline",
+        &context,
+        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        ioc.get_executor(),
+        &request);
+
+    using namespace std::chrono_literals;
+    const auto generation = session->outbound_attempt_timer().arm(1ms);
+    CHECK(session->outbound_attempt_timer().is_current(generation));
+    ioc.run();
+    CHECK(CallSessionTestAccess::outbound_attempt_timeout_count(*session) == 1);
+
+    ioc.restart();
+    const auto replacement = session->outbound_attempt_timer().arm(1ms);
+    session->discard_outbound_attempt();
+    ioc.run();
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(replacement));
+    CHECK(CallSessionTestAccess::outbound_attempt_timeout_count(*session) == 1);
+
+    ioc.restart();
+    const auto cancelled = session->outbound_attempt_timer().arm(1ms);
+    session->outbound_attempt_timer().cancel();
+    ioc.run();
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(cancelled));
+    CHECK(CallSessionTestAccess::outbound_attempt_timeout_count(*session) == 1);
+
+    manager.schedule_remove("attempt-deadline");
     manager.purge_scheduled();
 }
 

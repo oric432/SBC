@@ -40,7 +40,7 @@ void finish_exchange(CallSession& session, ExchangeOutcome outcome) {
         return;
     }
     session.release_exchange();
-    session.invalidate_outbound_attempt();
+    session.outbound_attempt_timer().cancel();
     session.setup_sm().process_event(Setup::ExchangeFinished{outcome});
 }
 } // namespace
@@ -196,7 +196,7 @@ void SetupActions::retry_failed_attempt(int status_code, std::string reason) {
 
 void SetupActions::terminate_failed_attempt(int status_code, std::string reason) {
     fail_setup(std::move(reason));
-    session_.invalidate_outbound_attempt();
+    session_.outbound_attempt_timer().cancel();
     if (session_.exchange() != nullptr) {
         session_.exchange()->reject(status_code);
         session_.release_exchange();
@@ -237,11 +237,11 @@ ExchangeOutcome SetupActions::start_exchange(const RouteAttempt& attempt) {
     if (!session_.create_exchange(attempt.destination_, attempt.required_codec_)) {
         return ExchangeOutcome::kFailed;
     }
-    session_.start_outbound_attempt();
+    static_cast<void>(session_.outbound_attempt_timer().arm(std::chrono::milliseconds(attempt.timeout_ms_)));
     const auto outcome = session_.exchange()->start(session_.caller_offer_sdp());
     if (outcome != ExchangeOutcome::kPending) {
         session_.release_exchange();
-        session_.invalidate_outbound_attempt();
+        session_.outbound_attempt_timer().cancel();
     }
     return outcome;
 }
@@ -284,7 +284,7 @@ bool SetupActions::cancel_call() {
         session_.exchange()->stop();
         session_.release_exchange();
     }
-    session_.invalidate_outbound_attempt();
+    session_.outbound_attempt_timer().cancel();
     Inv::end_session(session_.inv_caller(), PJSIP_SC_REQUEST_TERMINATED);
     Inv::end_session(session_.inv_callee(), PJSIP_SC_REQUEST_TERMINATED);
     return session_.inv_callee() == nullptr || session_.inv_callee()->state == PJSIP_INV_STATE_DISCONNECTED;
@@ -322,13 +322,13 @@ void SetupActions::terminate_call() {
         session_.exchange()->stop();
         session_.release_exchange();
     }
-    session_.invalidate_outbound_attempt();
+    session_.outbound_attempt_timer().cancel();
     Inv::end_session(session_.inv_caller(), PJSIP_SC_REQUEST_TIMEOUT);
     Inv::end_session(session_.inv_callee(), PJSIP_SC_REQUEST_TIMEOUT);
 }
 
 void SetupActions::cleanup() {
-    session_.invalidate_outbound_attempt();
+    session_.outbound_attempt_timer().cancel();
     session_.report_call_terminated(
         failure_status_,
         failure_reason_.empty() ? std::nullopt : std::optional<std::string>{failure_reason_});

@@ -17,6 +17,7 @@
 #include "sip/engine_stores.hpp"
 #include "sip/sm/leg.hpp"
 #include "sip/call/dialog_actions.hpp"
+#include "sip/call/outbound_attempt_timer.hpp"
 #include "sip/call/setup_actions.hpp"
 #include "net/rtp/media_bridge.hpp"
 #include "sip/sm/dialog_sm_runner.hpp"
@@ -111,10 +112,7 @@ public:
         leg(Leg::kCallee).disconnected_ = false;
         claim_mod_data(inv);
     }
-    // Timeout callbacks act only while their captured generation is current.
-    [[nodiscard]] std::uint64_t start_outbound_attempt();
-    void invalidate_outbound_attempt();
-    [[nodiscard]] bool is_current_outbound_attempt(std::uint64_t generation) const;
+    OutboundAttemptTimer& outbound_attempt_timer() { return outbound_attempt_timer_; }
     // Detaches a PJSIP-owned outbound attempt so late callbacks cannot recover this session.
     void discard_outbound_attempt();
 
@@ -225,8 +223,7 @@ private:
     DialogSmRunner dialog_sm_;
 
     std::unique_ptr<OfferAnswerExchange> exchange_;
-    std::uint64_t outbound_attempt_generation_ = 0;
-    std::optional<std::uint64_t> active_outbound_attempt_generation_;
+    OutboundAttemptTimer outbound_attempt_timer_;
     std::string negotiated_offer_;
     std::string negotiated_answer_;
 

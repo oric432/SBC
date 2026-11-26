@@ -43,7 +43,8 @@ CallSession::CallSession(
     , setup_actions_(*this, stores)
     , dialog_actions_(*this)
     , setup_sm_(setup_actions_, call_id_)
-    , dialog_sm_(dialog_actions_, call_id_) {}
+    , dialog_sm_(dialog_actions_, call_id_)
+    , outbound_attempt_timer_(executor, call_id_) {}
 
 std::shared_ptr<MediaBridge> CallSession::make_media_bridge() const {
     auto bridge = std::make_shared<MediaBridge>(executor_);
@@ -84,21 +85,8 @@ void CallSession::release_exchange() {
     exchange_.reset();
 }
 
-std::uint64_t CallSession::start_outbound_attempt() {
-    active_outbound_attempt_generation_ = ++outbound_attempt_generation_;
-    return *active_outbound_attempt_generation_;
-}
-
-void CallSession::invalidate_outbound_attempt() {
-    active_outbound_attempt_generation_.reset();
-}
-
-bool CallSession::is_current_outbound_attempt(std::uint64_t generation) const {
-    return active_outbound_attempt_generation_ && *active_outbound_attempt_generation_ == generation;
-}
-
 void CallSession::discard_outbound_attempt() {
-    invalidate_outbound_attempt();
+    outbound_attempt_timer_.cancel();
     pjsip_inv_session* const old_inv = inv_callee();
     release_mod_data(old_inv);
     leg(Leg::kCallee) = {};
