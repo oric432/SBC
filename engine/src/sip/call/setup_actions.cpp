@@ -19,6 +19,13 @@
 namespace SbcEngine {
 namespace {
 constexpr int kMinFinalErrorCode = 300;
+constexpr int kTransportFailureCode = PJSIP_SC_SERVICE_UNAVAILABLE;
+
+bool is_retryable_status(int status_code) {
+    return status_code == PJSIP_SC_REQUEST_TIMEOUT || status_code == PJSIP_SC_INTERNAL_SERVER_ERROR ||
+           status_code == PJSIP_SC_BAD_GATEWAY || status_code == PJSIP_SC_SERVICE_UNAVAILABLE ||
+           status_code == PJSIP_SC_SERVER_TIMEOUT;
+}
 
 std::string extract_source_address(const pjsip_rx_data* rdata) {
     if (rdata == nullptr) {
@@ -150,15 +157,17 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
     const std::string dest = user.empty() ? std::format("sip:{}:{}", target_address, target_port)
                                           : std::format("sip:{}@{}:{}", user, target_address, target_port);
     Log::sip()->debug("Found route for request uri {}, route target: {}:{}", request_uri, target_address, target_port);
-    return {.kind_ = RouteResolution::Kind::kFound,
-            .attempt_ =
-                {.target_kind_ = target.kind,
-                 .timeout_ms_ = target.timeout_ms,
-                 .destination_ = dest,
-                 .required_codec_ = required_codec,
-                 .failoverable_ = target.kind != Protocols::SipRouteTargetKind::kRegistered,
-                },
-            };
+    return {
+        .kind_ = RouteResolution::Kind::kFound,
+        .attempt_ =
+            {
+                .target_kind_ = target.kind,
+                .timeout_ms_ = target.timeout_ms,
+                .destination_ = dest,
+                .required_codec_ = required_codec,
+                .failoverable_ = target.kind != Protocols::SipRouteTargetKind::kRegistered,
+            },
+    };
 }
 
 void SetupActions::note_failure(std::string_view status, std::string reason) {
@@ -178,7 +187,28 @@ void SetupActions::fail_setup(std::string reason) {
     note_failure(Protocols::CallStatus::kFailed, std::move(reason));
 }
 
+void SetupActions::retry_failed_attempt(int status_code, std::string reason) {
+    last_attempt_failure_ = AttemptFailure{.status_code_ = status_code, .reason_ = std::move(reason)};
+    session_.discard_outbound_attempt();
+    session_.setup_sm().process_event(Setup::ExchangeFinished{ExchangeOutcome::kRolledBack});
+}
+
+void SetupActions::terminate_failed_attempt(int status_code, std::string reason) {
+    fail_setup(std::move(reason));
+    if (session_.exchange() != nullptr) {
+        session_.exchange()->reject(status_code);
+        session_.release_exchange();
+    }
+    session_.setup_sm().process_event(Setup::ExchangeFinished{ExchangeOutcome::kFailed});
+}
+
 void SetupActions::route_failed() {
+    if (last_attempt_failure_) {
+        const AttemptFailure& failure = last_attempt_failure_.value();
+        note_failure(Protocols::CallStatus::kFailed, failure.reason_);
+        Inv::answer(session_.inv_caller(), failure.status_code_);
+        return;
+    }
     note_failure(
         Protocols::CallStatus::kNoRouteAvailable,
         std::format("no route available for {}", session_.request_uri()));
@@ -197,6 +227,7 @@ void SetupActions::codec_mismatch_detected() {
     Inv::answer(session_.inv_caller(), PJSIP_SC_NOT_ACCEPTABLE_HERE);
 }
 ExchangeOutcome SetupActions::start_exchange(const RouteAttempt& attempt) {
+    current_attempt_ = attempt;
     if (session_.inv_callee() != nullptr) {
         // Prevent delayed callbacks from the failed B-leg reaching this retry.
         session_.discard_outbound_attempt();
@@ -391,26 +422,40 @@ void SetupActions::handle_disconnect(pjsip_inv_session* inv) {
         return;
     }
     if (leg == Leg::kCallee) {
-        if (cause == PJSIP_SC_REQUEST_TIMEOUT) {
-            fail_setup("callee did not answer in time");
-            if (session_.exchange() != nullptr) {
-                finish_exchange(session_, session_.exchange()->answer_timeout());
-            }
-        }
-        else if (cause >= kMinFinalErrorCode) {
-            fail_setup(std::format("callee rejected the call with {}", cause));
-            if (session_.exchange() != nullptr) {
-                finish_exchange(session_, session_.exchange()->reject(cause));
-            }
-        }
-        else {
-            Log::call()->warn("[{}] callee leg disconnected during setup (cause {})", session_.call_id(), cause);
-            setup.process_event(Setup::ExchangeFinished{ExchangeOutcome::kFailed});
-        }
+        handle_callee_disconnect(cause);
     }
     else {
         setup.process_event(Setup::CancelRequested{});
     }
+}
+
+void SetupActions::handle_callee_disconnect(int cause) {
+    const bool can_retry = current_attempt_ && current_attempt_->failoverable_ && !session_.setup_sm().is_ringing();
+    if (cause == PJSIP_SC_REQUEST_TIMEOUT) {
+        const std::string reason = "callee did not answer in time";
+        if (can_retry) {
+            retry_failed_attempt(cause, reason);
+            return;
+        }
+        terminate_failed_attempt(cause, reason);
+        return;
+    }
+    if (cause >= kMinFinalErrorCode) {
+        const std::string reason = std::format("callee rejected the call with {}", cause);
+        if (can_retry && is_retryable_status(cause)) {
+            retry_failed_attempt(cause, reason);
+            return;
+        }
+        terminate_failed_attempt(cause, reason);
+        return;
+    }
+    const std::string reason = std::format("callee transport failure (cause {})", cause);
+    Log::call()->warn("[{}] {}", session_.call_id(), reason);
+    if (can_retry) {
+        retry_failed_attempt(kTransportFailureCode, reason);
+        return;
+    }
+    terminate_failed_attempt(kTransportFailureCode, reason);
 }
 
 } // namespace SbcEngine

@@ -38,13 +38,21 @@ public:
     void cleanup() override;
 
 private:
+    struct AttemptFailure {
+        int status_code_ = 0;
+        std::string reason_;
+    };
+
     void handle_early(pjsip_rx_data* rdata);
     void handle_disconnect(pjsip_inv_session* inv);
+    void handle_callee_disconnect(int cause);
     // Keeps only the first failure noted -- the specific cause a failing path
     // recorded, not the generic fallback terminate_call() adds afterward.
     void note_failure(std::string_view status, std::string reason);
     // Logs a setup failure that has no other log line, then records it like note_failure().
     void fail_setup(std::string reason);
+    void retry_failed_attempt(int status_code, std::string reason);
+    void terminate_failed_attempt(int status_code, std::string reason);
     CallSession& session_;
     EngineStores stores_;
     // The status code report_progress() last actually sent the caller (post
@@ -53,5 +61,7 @@ private:
     int last_relayed_status_code_ = 0;
     std::string_view failure_status_ = Protocols::CallStatus::kFailed;
     std::string failure_reason_;
+    std::optional<RouteAttempt> current_attempt_;
+    std::optional<AttemptFailure> last_attempt_failure_;
 };
 } // namespace SbcEngine
