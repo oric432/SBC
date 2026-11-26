@@ -151,8 +151,17 @@ TEST_CASE("Setup only fails for the active outbound attempt timeout", "[setup_sm
         REQUIRE(actions.is_current_outbound_attempt(2));
         static_cast<void>(runner.process_event(Setup::AttemptTimedOut{2}));
         REQUIRE(runner.is_done());
+        REQUIRE(actions.was_called("abort_timed_out_attempt"));
         REQUIRE(actions.was_called("terminate_call"));
         REQUIRE(actions.was_called("cleanup"));
+        CHECK(
+            actions.calls_ == std::vector<std::string>{
+                                  "begin_setup",
+                                  "resolve_route:0",
+                                  "start_exchange:callee",
+                                  "abort_timed_out_attempt",
+                                  "terminate_call",
+                                  "cleanup"});
     }
 }
 

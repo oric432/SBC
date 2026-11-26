@@ -250,6 +250,15 @@ bool SetupActions::is_current_outbound_attempt(std::uint64_t generation) const {
     return session_.outbound_attempt_timer().is_current(generation);
 }
 
+void SetupActions::abort_timed_out_attempt() {
+    fail_setup("outbound attempt timed out locally");
+    if (session_.exchange() != nullptr) {
+        session_.exchange()->stop();
+    }
+    Inv::end_session(session_.inv_callee(), PJSIP_SC_REQUEST_TIMEOUT);
+    session_.discard_outbound_attempt();
+}
+
 void SetupActions::on_outbound_attempt_timeout(std::uint64_t generation) {
     session_.setup_sm().process_event(Setup::AttemptTimedOut{generation});
 }

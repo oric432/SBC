@@ -31,6 +31,7 @@ public:
     void codec_mismatch_detected() override;
     ExchangeOutcome start_exchange(const RouteAttempt& attempt) override;
     [[nodiscard]] bool is_current_outbound_attempt(std::uint64_t generation) const override;
+    void abort_timed_out_attempt() override;
     void report_progress(int status_code, bool has_early_answer) override;
     [[nodiscard]] bool is_new_progress(int status_code, bool has_early_answer) const override;
     bool cancel_call() override;

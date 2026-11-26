@@ -40,6 +40,7 @@ public:
     // Starts a fresh exchange. Completion is delivered as a logical setup event.
     virtual ExchangeOutcome start_exchange(const RouteAttempt& attempt) = 0;
     [[nodiscard]] virtual bool is_current_outbound_attempt(std::uint64_t generation) const = 0;
+    virtual void abort_timed_out_attempt() = 0;
     // status_code_ is the callee's own provisional code (180/183/...);
     // has_early_answer_ says whether an early SDP answer is staged and ready
     // to relay (see OfferAnswerExchange::held_answer()).

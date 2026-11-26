@@ -51,6 +51,7 @@ public:
     [[nodiscard]] bool is_current_outbound_attempt(std::uint64_t generation) const override {
         return active_attempt_generation_ == generation;
     }
+    void abort_timed_out_attempt() override { calls_.emplace_back("abort_timed_out_attempt"); }
     static constexpr int kSessionProgress = 183;
     static constexpr int kRinging = 180;
     static int mirrored_progress_code(int status_code) {
