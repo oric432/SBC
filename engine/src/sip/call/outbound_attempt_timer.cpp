@@ -4,9 +4,14 @@
 
 namespace SbcEngine {
 
-OutboundAttemptTimer::OutboundAttemptTimer(const boost::asio::any_io_executor& executor, std::string call_id)
+OutboundAttemptTimer::OutboundAttemptTimer(
+    const boost::asio::any_io_executor& executor,
+    std::string call_id,
+    TimeoutCallback timeout_callback)
     : timer_(executor)
-    , deadline_(std::make_shared<DeadlineState>())
+    , deadline_(
+          std::make_shared<DeadlineState>(
+              DeadlineState{.active_generation_ = std::nullopt, .timeout_callback_ = std::move(timeout_callback)}))
     , call_id_(std::move(call_id)) {}
 
 OutboundAttemptTimer::~OutboundAttemptTimer() {
@@ -23,6 +28,7 @@ std::uint64_t OutboundAttemptTimer::arm(std::chrono::steady_clock::duration time
         }
         ++deadline->timeout_count_;
         Log::call()->warn("[{}] outbound attempt {} timed out", call_id, generation);
+        deadline->timeout_callback_(generation);
     });
     return generation;
 }

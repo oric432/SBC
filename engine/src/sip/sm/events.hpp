@@ -40,6 +40,9 @@ struct ProgressReceived {
 struct ExchangeFinished {
     ExchangeOutcome outcome_;
 };
+struct AttemptTimedOut {
+    std::uint64_t generation_ = 0;
+};
 struct CancelRequested {};
 struct CancellationCompleted {};
 struct Cleanup {};

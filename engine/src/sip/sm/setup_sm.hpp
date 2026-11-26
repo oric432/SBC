@@ -38,9 +38,8 @@ struct SetupSm {
     auto operator()() const {
         const auto candidate_index = std::make_shared<std::size_t>(0);
         const auto current_attempt_is_failoverable = std::make_shared<bool>(true);
-        const auto resolve_candidate = [candidate_index, current_attempt_is_failoverable](
-                                           Context& actions,
-                                           SetupSelfFireQueue result) {
+        const auto resolve_candidate = [candidate_index,
+                                        current_attempt_is_failoverable](Context& actions, SetupSelfFireQueue result) {
             const RouteResolution route = actions.resolve_route(*candidate_index);
             switch (route.kind_) {
             case RouteResolution::Kind::kFound:
@@ -90,6 +89,12 @@ struct SetupSm {
         };
         const auto progress = [](const Setup::ProgressReceived& event, Context& actions) {
             actions.report_progress(event.status_code_, event.has_early_answer_);
+        };
+        const auto current_attempt_timeout = [](const Setup::AttemptTimedOut& event, const Context& actions) {
+            return actions.is_current_outbound_attempt(event.generation_);
+        };
+        const auto attempt_timed_out = [](SetupSelfFireQueue result) {
+            result(Setup::ExchangeFinished{ExchangeOutcome::kFailed});
         };
         // Guards the Ringing self-loop so a genuinely new provisional --
         // whether it's a 183+SDP arriving after an earlier bodiless 180
@@ -151,6 +156,8 @@ struct SetupSm {
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[retryable]  / retry_next_candidate) = Sml::state<Setup::Routing>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[non_failoverable_rollback] / failed) = Sml::state<Setup::Failed>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[fatal]       / failed)      = Sml::state<Setup::Failed>,
+             Sml::state<Setup::Negotiating> + (Sml::event<Setup::AttemptTimedOut>[current_attempt_timeout] / attempt_timed_out) = Sml::state<Setup::Negotiating>,
+             Sml::state<Setup::Negotiating> + Sml::event<Setup::AttemptTimedOut>[!current_attempt_timeout] = Sml::state<Setup::Negotiating>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::CancelRequested>               / cancel)      = Sml::state<Setup::Cancelling>,
 
              // Ringing state
@@ -163,6 +170,8 @@ struct SetupSm {
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[committed]   / established) = Sml::state<Setup::Established>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[rolled_back] / failed)      = Sml::state<Setup::Failed>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[fatal]       / failed)      = Sml::state<Setup::Failed>,
+             Sml::state<Setup::Ringing>     + (Sml::event<Setup::AttemptTimedOut>[current_attempt_timeout] / attempt_timed_out) = Sml::state<Setup::Ringing>,
+             Sml::state<Setup::Ringing>     + Sml::event<Setup::AttemptTimedOut>[!current_attempt_timeout] = Sml::state<Setup::Ringing>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::CancelRequested>               / cancel)      = Sml::state<Setup::Cancelling>,
 
              // Cancelling state

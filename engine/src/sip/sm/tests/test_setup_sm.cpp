@@ -134,6 +134,69 @@ TEST_CASE("Setup handles exchange failure without protocol knowledge", "[setup_s
     REQUIRE(actions.calls_.empty());
 }
 
+TEST_CASE("Setup only fails for the active outbound attempt timeout", "[setup_sm]") {
+    MockSetupActions actions;
+    actions.active_attempt_generation_ = 2;
+    SetupSmRunner runner(actions, "setup");
+    REQUIRE(runner.process_event(Setup::Requested{}));
+
+    SECTION("Stale expiry is ignored") {
+        REQUIRE(runner.process_event(Setup::AttemptTimedOut{1}));
+        REQUIRE_FALSE(runner.is_done());
+        REQUIRE_FALSE(actions.was_called("terminate_call"));
+        REQUIRE_FALSE(actions.was_called("cleanup"));
+    }
+
+    SECTION("Active expiry fails setup") {
+        REQUIRE(actions.is_current_outbound_attempt(2));
+        static_cast<void>(runner.process_event(Setup::AttemptTimedOut{2}));
+        REQUIRE(runner.is_done());
+        REQUIRE(actions.was_called("terminate_call"));
+        REQUIRE(actions.was_called("cleanup"));
+    }
+}
+
+TEST_CASE("Setup ignores an outbound attempt timeout after terminal setup transitions", "[setup_sm]") {
+    constexpr std::uint64_t kGeneration = 1;
+
+    SECTION("Caller cancellation") {
+        MockSetupActions actions;
+        actions.active_attempt_generation_ = kGeneration;
+        SetupSmRunner runner(actions, "setup");
+        REQUIRE(runner.process_event(Setup::Requested{}));
+        REQUIRE(runner.process_event(Setup::CancelRequested{}));
+        actions.reset();
+
+        REQUIRE_FALSE(runner.process_event(Setup::AttemptTimedOut{kGeneration}));
+        REQUIRE(actions.calls_.empty());
+    }
+
+    SECTION("Call establishment") {
+        MockSetupActions actions;
+        actions.active_attempt_generation_ = kGeneration;
+        SetupSmRunner runner(actions, "setup");
+        REQUIRE(runner.process_event(Setup::Requested{}));
+        REQUIRE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kCommitted}));
+        actions.reset();
+
+        REQUIRE_FALSE(runner.process_event(Setup::AttemptTimedOut{kGeneration}));
+        REQUIRE(actions.calls_.empty());
+    }
+
+    SECTION("Cleanup") {
+        MockSetupActions actions;
+        actions.active_attempt_generation_ = kGeneration;
+        SetupSmRunner runner(actions, "setup");
+        REQUIRE(runner.process_event(Setup::Requested{}));
+        REQUIRE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kFailed}));
+        REQUIRE(runner.is_done());
+        actions.reset();
+
+        REQUIRE_FALSE(runner.process_event(Setup::AttemptTimedOut{kGeneration}));
+        REQUIRE(actions.calls_.empty());
+    }
+}
+
 TEST_CASE("Setup cancellation waits for completion and handles crossing success", "[setup_sm]") {
     MockSetupActions actions;
     SetupSmRunner runner(actions, "setup");
@@ -211,8 +274,10 @@ TEST_CASE("Setup completes synchronous cancellation without a callback", "[setup
 TEST_CASE("Setup retries the next route candidate only before progress", "[setup_sm]") {
     MockSetupActions actions;
     actions.route_resolutions_ = {
-        {.kind_ = RouteResolution::Kind::kFound, .attempt_ = {.timeout_ms_ = 10, .destination_ = "first"}},
-        {.kind_ = RouteResolution::Kind::kFound, .attempt_ = {.timeout_ms_ = 20, .destination_ = "second"}},
+        {.kind_ = RouteResolution::Kind::kFound,
+         .attempt_ = {.timeout_ms_ = 10, .destination_ = "first", .required_codec_ = std::nullopt}},
+        {.kind_ = RouteResolution::Kind::kFound,
+         .attempt_ = {.timeout_ms_ = 20, .destination_ = "second", .required_codec_ = std::nullopt}},
     };
     SetupSmRunner runner(actions, "setup");
     REQUIRE(runner.process_event(Setup::Requested{}));
@@ -238,7 +303,7 @@ TEST_CASE("Setup retries the next route candidate only before progress", "[setup
 TEST_CASE("Setup stops retrying when route candidates are exhausted", "[setup_sm]") {
     MockSetupActions actions;
     actions.route_resolutions_ = {
-        {.kind_ = RouteResolution::Kind::kFound, .attempt_ = {.destination_ = "only"}},
+        {.kind_ = RouteResolution::Kind::kFound, .attempt_ = {.destination_ = "only", .required_codec_ = std::nullopt}},
     };
     SetupSmRunner runner(actions, "setup");
     REQUIRE(runner.process_event(Setup::Requested{}));
@@ -259,10 +324,12 @@ TEST_CASE("Setup does not fail over a registered target", "[setup_sm]") {
     MockSetupActions actions;
     actions.route_resolutions_ = {
         {.kind_ = RouteResolution::Kind::kFound,
-         .attempt_ = {.target_kind_ = Protocols::SipRouteTargetKind::kRegistered,
-                      .destination_ = "registered",
-                      .failoverable_ = false}},
-        {.kind_ = RouteResolution::Kind::kFound, .attempt_ = {.destination_ = "next"}},
+         .attempt_ =
+             {.target_kind_ = Protocols::SipRouteTargetKind::kRegistered,
+              .destination_ = "registered",
+              .required_codec_ = std::nullopt,
+              .failoverable_ = false}},
+        {.kind_ = RouteResolution::Kind::kFound, .attempt_ = {.destination_ = "next", .required_codec_ = std::nullopt}},
     };
     SetupSmRunner runner(actions, "setup");
 

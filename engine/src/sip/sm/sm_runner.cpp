@@ -84,6 +84,7 @@ template bool SetupRunner::process_event(const Setup::Requested&);
 template bool SetupRunner::process_event(const Setup::RetryRoute&);
 template bool SetupRunner::process_event(const Setup::ProgressReceived&);
 template bool SetupRunner::process_event(const Setup::ExchangeFinished&);
+template bool SetupRunner::process_event(const Setup::AttemptTimedOut&);
 template bool SetupRunner::process_event(const Setup::CancelRequested&);
 template bool SetupRunner::process_event(const Setup::CancellationCompleted&);
 template bool SetupRunner::is<Setup::Done>() const;

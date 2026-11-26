@@ -245,6 +245,15 @@ ExchangeOutcome SetupActions::start_exchange(const RouteAttempt& attempt) {
     }
     return outcome;
 }
+
+bool SetupActions::is_current_outbound_attempt(std::uint64_t generation) const {
+    return session_.outbound_attempt_timer().is_current(generation);
+}
+
+void SetupActions::on_outbound_attempt_timeout(std::uint64_t generation) {
+    session_.setup_sm().process_event(Setup::AttemptTimedOut{generation});
+}
+
 namespace {
 // Mirror the callee's own bodiless provisional. PJSIP cannot carry SDP on a
 // 180/181 (process_answer() excludes them from completing negotiation), so

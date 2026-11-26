@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,7 +17,12 @@ namespace SbcEngine {
 // Owns the deadline for the current outbound B-leg attempt.
 class OutboundAttemptTimer {
 public:
-    OutboundAttemptTimer(const boost::asio::any_io_executor& executor, std::string call_id);
+    using TimeoutCallback = std::function<void(std::uint64_t)>;
+
+    OutboundAttemptTimer(
+        const boost::asio::any_io_executor& executor,
+        std::string call_id,
+        TimeoutCallback timeout_callback);
     ~OutboundAttemptTimer();
 
     OutboundAttemptTimer(const OutboundAttemptTimer&) = delete;
@@ -33,6 +39,7 @@ private:
 
     struct DeadlineState {
         std::optional<std::uint64_t> active_generation_;
+        TimeoutCallback timeout_callback_;
         std::size_t timeout_count_ = 0;
     };
 

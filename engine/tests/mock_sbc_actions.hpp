@@ -20,11 +20,12 @@ public:
 
     RouteResolution route_resolution_{
         .kind_ = RouteResolution::Kind::kFound,
-        .attempt_ = {.destination_ = "callee"}};
+        .attempt_ = {.destination_ = "callee", .required_codec_ = std::nullopt}};
     std::vector<RouteResolution> route_resolutions_;
     std::vector<RouteAttempt> started_attempts_;
 
     ExchangeOutcome exchange_result_ = ExchangeOutcome::kPending;
+    std::optional<std::uint64_t> active_attempt_generation_;
     bool cancellation_complete_ = false;
     bool early_media_relayed_ = false;
     int last_relayed_status_code_ = 0;
@@ -46,6 +47,9 @@ public:
         started_attempts_.push_back(attempt);
         calls_.push_back("start_exchange:" + attempt.destination_);
         return exchange_result_;
+    }
+    [[nodiscard]] bool is_current_outbound_attempt(std::uint64_t generation) const override {
+        return active_attempt_generation_ == generation;
     }
     static constexpr int kSessionProgress = 183;
     static constexpr int kRinging = 180;

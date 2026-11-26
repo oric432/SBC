@@ -30,12 +30,15 @@ public:
     void routing_loop_detected() override;
     void codec_mismatch_detected() override;
     ExchangeOutcome start_exchange(const RouteAttempt& attempt) override;
+    [[nodiscard]] bool is_current_outbound_attempt(std::uint64_t generation) const override;
     void report_progress(int status_code, bool has_early_answer) override;
     [[nodiscard]] bool is_new_progress(int status_code, bool has_early_answer) const override;
     bool cancel_call() override;
     void establish_call() override;
     void terminate_call() override;
     void cleanup() override;
+
+    void on_outbound_attempt_timeout(std::uint64_t generation);
 
 private:
     struct AttemptFailure {

@@ -44,7 +44,9 @@ CallSession::CallSession(
     , dialog_actions_(*this)
     , setup_sm_(setup_actions_, call_id_)
     , dialog_sm_(dialog_actions_, call_id_)
-    , outbound_attempt_timer_(executor, call_id_) {}
+    , outbound_attempt_timer_(executor, call_id_, [this](std::uint64_t generation) {
+        setup_actions_.on_outbound_attempt_timeout(generation);
+    }) {}
 
 std::shared_ptr<MediaBridge> CallSession::make_media_bridge() const {
     auto bridge = std::make_shared<MediaBridge>(executor_);
