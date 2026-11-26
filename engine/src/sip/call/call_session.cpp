@@ -84,7 +84,21 @@ void CallSession::release_exchange() {
     exchange_.reset();
 }
 
+std::uint64_t CallSession::start_outbound_attempt() {
+    active_outbound_attempt_generation_ = ++outbound_attempt_generation_;
+    return *active_outbound_attempt_generation_;
+}
+
+void CallSession::invalidate_outbound_attempt() {
+    active_outbound_attempt_generation_.reset();
+}
+
+bool CallSession::is_current_outbound_attempt(std::uint64_t generation) const {
+    return active_outbound_attempt_generation_ && *active_outbound_attempt_generation_ == generation;
+}
+
 void CallSession::discard_outbound_attempt() {
+    invalidate_outbound_attempt();
     pjsip_inv_session* const old_inv = inv_callee();
     release_mod_data(old_inv);
     leg(Leg::kCallee) = {};

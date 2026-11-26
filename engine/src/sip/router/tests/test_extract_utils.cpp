@@ -913,6 +913,42 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     CHECK(replacement_callee_dialog.mod_data[0] == nullptr);
 }
 
+TEST_CASE("CallSession invalidates replaced outbound attempt generations", "[call_session]") {
+    boost::asio::io_context ioc;
+    PjContext context;
+    context.endpt_ = kPjEndpoint.get();
+    RoutesStore routes;
+    UsersStore users;
+    BindingStore bindings;
+    CallManager manager;
+    const ScopedPool pool;
+    auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    auto* session = manager.create_session(
+        "attempt-generation",
+        &context,
+        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        ioc.get_executor(),
+        &request);
+
+    const auto first_generation = session->start_outbound_attempt();
+    CHECK(first_generation == 1);
+    CHECK(session->is_current_outbound_attempt(first_generation));
+
+    session->discard_outbound_attempt();
+    CHECK_FALSE(session->is_current_outbound_attempt(first_generation));
+
+    const auto second_generation = session->start_outbound_attempt();
+    CHECK(second_generation == first_generation + 1);
+    CHECK_FALSE(session->is_current_outbound_attempt(first_generation));
+    CHECK(session->is_current_outbound_attempt(second_generation));
+
+    session->invalidate_outbound_attempt();
+    CHECK_FALSE(session->is_current_outbound_attempt(second_generation));
+
+    manager.schedule_remove("attempt-generation");
+    manager.purge_scheduled();
+}
+
 TEST_CASE("CallSession pauses RTP inactivity during hold and restarts it on resume", "[call_session][hold]") {
     boost::asio::io_context ioc;
     PjContext context;
