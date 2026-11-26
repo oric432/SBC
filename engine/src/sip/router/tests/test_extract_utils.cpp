@@ -789,6 +789,71 @@ TEST_CASE("CallSession releases a leg's mod_data slot on destruction", "[call_se
     CHECK(callee_dialog.mod_data[0] == nullptr);
 }
 
+TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call_session]") {
+    boost::asio::io_context ioc;
+    PjContext context;
+    context.endpt_ = kPjEndpoint.get();
+    context.module_id_ = 0;
+    RoutesStore routes;
+    UsersStore users;
+    BindingStore bindings;
+    CallManager manager;
+    const ScopedPool pool;
+    auto request = parse_rdata(pool.get(), kInviteWithSdp);
+
+    pjsip_dialog caller_dialog{};
+    pjsip_dialog old_callee_dialog{};
+    pjsip_dialog replacement_callee_dialog{};
+    pjsip_inv_session caller_inv{};
+    pjsip_inv_session old_callee_inv{};
+    pjsip_inv_session replacement_callee_inv{};
+    caller_inv.dlg = &caller_dialog;
+    old_callee_inv.dlg = &old_callee_dialog;
+    replacement_callee_inv.dlg = &replacement_callee_dialog;
+
+    auto* session = manager.create_session(
+        "mod-data-attempt-replacement",
+        &context,
+        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        ioc.get_executor(),
+        &request);
+    session->set_inv_caller(&caller_inv);
+    session->set_inv_callee(&old_callee_inv);
+    session->leg(Leg::kCallee).disconnected_ = true;
+    session->leg(Leg::kCallee).codec_ = Sdp::AudioCodecInfo{.payload_type_ = 0, .name_ = "PCMU", .clock_rate_ = 8000};
+    session->leg(Leg::kCallee).dtmf_pt_ = 101;
+    session->apply_media_direction(Leg::kCallee, Sdp::MediaDirection::kInactive);
+
+    session->discard_outbound_attempt();
+
+    CHECK(caller_inv.mod_data[0] == session);
+    CHECK(caller_dialog.mod_data[0] == session);
+    CHECK(old_callee_inv.mod_data[0] == nullptr);
+    CHECK(old_callee_dialog.mod_data[0] == nullptr);
+    CHECK(session->inv_callee() == nullptr);
+    CHECK(session->leg(Leg::kCallee).dialog_ == nullptr);
+    CHECK_FALSE(session->leg(Leg::kCallee).disconnected_);
+    CHECK_FALSE(session->leg(Leg::kCallee).codec_.has_value());
+    CHECK_FALSE(session->leg(Leg::kCallee).dtmf_pt_.has_value());
+    CHECK(session->leg(Leg::kCallee).media_direction_ == Sdp::MediaDirection::kSendRecv);
+
+    session->discard_outbound_attempt();
+    CHECK(old_callee_inv.mod_data[0] == nullptr);
+    CHECK(old_callee_dialog.mod_data[0] == nullptr);
+
+    session->set_inv_callee(&replacement_callee_inv);
+    CHECK(replacement_callee_inv.mod_data[0] == session);
+    CHECK(replacement_callee_dialog.mod_data[0] == session);
+
+    manager.schedule_remove("mod-data-attempt-replacement");
+    manager.purge_scheduled();
+
+    CHECK(caller_inv.mod_data[0] == nullptr);
+    CHECK(caller_dialog.mod_data[0] == nullptr);
+    CHECK(replacement_callee_inv.mod_data[0] == nullptr);
+    CHECK(replacement_callee_dialog.mod_data[0] == nullptr);
+}
+
 TEST_CASE("CallSession pauses RTP inactivity during hold and restarts it on resume", "[call_session][hold]") {
     boost::asio::io_context ioc;
     PjContext context;

@@ -33,7 +33,8 @@ CallSession::CallSession(
     , ctx_(ctx)
     , call_manager_(call_manager)
     , pool_(pjsip_endpt_create_pool(ctx->endpt_, call_id_.c_str(), kPoolInitial, kPoolIncrement))
-    , media_bridge_(std::make_shared<MediaBridge>(executor))
+    , executor_(executor)
+    , media_bridge_(make_media_bridge())
     , caller_offer_sdp_(extract_sdp(rdata))
     , current_rdata_(rdata)
     , request_uri_(extract_request_uri(rdata))
@@ -42,11 +43,11 @@ CallSession::CallSession(
     , setup_actions_(*this, stores)
     , dialog_actions_(*this)
     , setup_sm_(setup_actions_, call_id_)
-    , dialog_sm_(dialog_actions_, call_id_) {
-    // Must be installed before MediaBridge::start_bridge_loop() (see its own
-    // thread-safety note) — the constructor body runs before any later action
-    // can reach that call, so this satisfies it.
-    media_bridge_->set_error_handler([call_id = call_id_](RelayLeg leg, RelayOp operation, std::error_code error) {
+    , dialog_sm_(dialog_actions_, call_id_) {}
+
+std::shared_ptr<MediaBridge> CallSession::make_media_bridge() const {
+    auto bridge = std::make_shared<MediaBridge>(executor_);
+    bridge->set_error_handler([call_id = call_id_](RelayLeg leg, RelayOp operation, std::error_code error) {
         Log::call()->error(
             "[{}] media relay error: {} {} failed: {}",
             call_id,
@@ -54,6 +55,7 @@ CallSession::CallSession(
             to_string(operation),
             error.message());
     });
+    return bridge;
 }
 
 CallSession::~CallSession() {
@@ -80,6 +82,17 @@ bool CallSession::create_exchange(
 
 void CallSession::release_exchange() {
     exchange_.reset();
+}
+
+void CallSession::discard_outbound_attempt() {
+    pjsip_inv_session* const old_inv = inv_callee();
+    release_mod_data(old_inv);
+    leg(Leg::kCallee) = {};
+    exchange_.reset();
+
+    // A failed attempt's relay state must not carry into the next target.
+    media_bridge_->close();
+    media_bridge_ = make_media_bridge();
 }
 
 void CallSession::commit_offer_answer(std::string offer, std::string answer) {

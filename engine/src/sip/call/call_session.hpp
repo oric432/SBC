@@ -111,6 +111,8 @@ public:
         leg(Leg::kCallee).disconnected_ = false;
         claim_mod_data(inv);
     }
+    // Detaches a PJSIP-owned outbound attempt so late callbacks cannot recover this session.
+    void discard_outbound_attempt();
 
     // Indexed access for call sites that resolve "which leg" generically
     // (as opposed to a call site that always means one specific leg, which
@@ -166,6 +168,7 @@ private:
     friend struct CallSessionTestAccess;
 
     void send_call_updated();
+    [[nodiscard]] std::shared_ptr<MediaBridge> make_media_bridge() const;
     void claim_mod_data(pjsip_inv_session* inv) {
         if (inv != nullptr && ctx_->module_id_ >= 0) {
             // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index) - PJSIP C API, not a constant expr
@@ -195,6 +198,7 @@ private:
     PjContext* ctx_;
     CallManager* call_manager_;
     pj_pool_t* pool_ = nullptr;
+    boost::asio::any_io_executor executor_;
 
     std::array<CallLeg, 2> legs_;
 

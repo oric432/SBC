@@ -191,6 +191,10 @@ void SetupActions::codec_mismatch_detected() {
 ExchangeOutcome SetupActions::start_exchange(
     const std::string& destination,
     std::optional<Protocols::SupportedCodec> required_codec) {
+    if (session_.inv_callee() != nullptr) {
+        // Prevent delayed callbacks from the failed B-leg reaching this retry.
+        session_.discard_outbound_attempt();
+    }
     if (!session_.create_exchange(destination, required_codec)) {
         return ExchangeOutcome::kFailed;
     }
