@@ -22,6 +22,7 @@ constexpr std::size_t kMaxCidrLength = 64;
 constexpr std::size_t kMaxTargets = 5;
 constexpr std::size_t kMaxTargetAddressLength = 256;
 constexpr int kMaxSipPort = 65535;
+constexpr int kMinTargetTimeoutMs = 1;
 
 struct Cidr {
     boost::asio::ip::address address_;
@@ -148,6 +149,28 @@ struct SourceRank {
     };
 }
 
+[[nodiscard]] VoidResult validate_target(const Protocols::SipRouteTarget& target, std::string_view rule_id) {
+    const bool is_sip_target =
+        target.kind == Protocols::SipRouteTargetKind::kSip && target.port > 0 && target.port <= kMaxSipPort;
+    const bool is_registered_target = target.kind == Protocols::SipRouteTargetKind::kRegistered;
+    const bool is_supported_target = (is_sip_target || is_registered_target) && !target.address.empty() &&
+                                     target.address.size() <= kMaxTargetAddressLength;
+    if (!is_supported_target) {
+        return std::unexpected(Error(
+            std::make_error_code(std::errc::invalid_argument),
+            "route rule '{}' has an unsupported target",
+            rule_id));
+    }
+    if (target.timeout_ms < kMinTargetTimeoutMs) {
+        return std::unexpected(Error(
+            std::make_error_code(std::errc::invalid_argument),
+            "route rule '{}' has a target timeout below {} ms",
+            rule_id,
+            kMinTargetTimeoutMs));
+    }
+    return {};
+}
+
 [[nodiscard]] Result<PreparedRule> prepare_rule(const Protocols::SipRouteRule& rule) {
     const bool has_oversized_input = rule.id.size() > kMaxMatchInputLength ||
                                      rule.match.dest_pattern.size() > kMaxMatchInputLength ||
@@ -201,16 +224,9 @@ struct SourceRank {
                 kMaxTargets));
         }
         for (const auto& target : rule.targets) {
-            const bool is_sip_target =
-                target.kind == Protocols::SipRouteTargetKind::kSip && target.port > 0 && target.port <= kMaxSipPort;
-            const bool is_registered_target = target.kind == Protocols::SipRouteTargetKind::kRegistered;
-            const bool is_supported_target = (is_sip_target || is_registered_target) && !target.address.empty() &&
-                                             target.address.size() <= kMaxTargetAddressLength;
-            if (!is_supported_target) {
-                return std::unexpected(Error(
-                    std::make_error_code(std::errc::invalid_argument),
-                    "route rule '{}' has an unsupported target",
-                    rule.id));
+            const auto validation = validate_target(target, rule.id);
+            if (!validation) {
+                return std::unexpected(validation.error());
             }
         }
     }

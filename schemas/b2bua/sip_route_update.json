@@ -151,15 +151,16 @@
                               },
                               "timeout_ms": {
                                  "$ref": "#/$defs/int32_t",
-                                 "description": "Time to wait for this target before trying the next one"
+                                 "description": "Per-target failover timeout in milliseconds; defaults to 4 when omitted",
+                                 "default": 4,
+                                 "minimum": 1
                               }
                            },
                            "additionalProperties": false,
                            "required": [
                               "kind",
                               "address",
-                              "port",
-                              "timeout_ms"
+                              "port"
                            ]
                         },
                         "description": "Ordered route targets; one to five entries"

@@ -56,8 +56,7 @@ Protocols::SipRouteSnapshot make_snapshot(std::string table_id, int version, std
                 .kind = Protocols::SipRouteTargetKind::kSip,
                 .address = std::move(catch_all_address),
                 .port = kTestPort,
-                .codec = std::nullopt,
-                .timeout_ms = 0}},
+                .codec = std::nullopt}},
         });
     return snapshot;
 }
@@ -213,6 +212,22 @@ TEST_CASE("RoutesStore rejects malformed CIDRs and invalid action-target combina
     auto reject_with_target = make_snapshot("default", 1, "192.0.2.1");
     reject_with_target.routes.front().action = Protocols::SipRouteAction::kReject;
     REQUIRE_FALSE(routes.set_snapshot(std::move(reject_with_target)));
+}
+
+TEST_CASE("RoutesStore defaults and validates target failover timeouts", "[routes_store]") {
+    RoutesStore routes;
+    auto snapshot = make_snapshot("default", 1, "192.0.2.1");
+
+    REQUIRE(snapshot.routes.front().targets.front().timeout_ms == 4);
+    REQUIRE(routes.set_snapshot(snapshot));
+
+    auto zero_timeout = snapshot;
+    zero_timeout.routes.front().targets.front().timeout_ms = 0;
+    REQUIRE_FALSE(routes.set_snapshot(std::move(zero_timeout)));
+
+    auto negative_timeout = std::move(snapshot);
+    negative_timeout.routes.front().targets.front().timeout_ms = -1;
+    REQUIRE_FALSE(routes.set_snapshot(std::move(negative_timeout)));
 }
 
 TEST_CASE("RoutesStore rejects an unsupported snapshot schema version", "[routes_store]") {

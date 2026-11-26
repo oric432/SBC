@@ -539,7 +539,6 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
                 .address = "203.0.113.10",
                 .port = kRoutePort,
                 .codec = std::nullopt,
-                .timeout_ms = 0,
             }},
         });
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
@@ -596,7 +595,6 @@ TEST_CASE("SetupActions resolves a registered route target through its live bind
                 .kind = Protocols::SipRouteTargetKind::kRegistered,
                 .address = "alice@sbc.local",
                 .codec = std::nullopt,
-                .timeout_ms = 0,
             }},
         });
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
@@ -651,7 +649,6 @@ TEST_CASE("SetupActions fails registered route targets without a live binding", 
                 .kind = Protocols::SipRouteTargetKind::kRegistered,
                 .address = "alice@sbc.local",
                 .codec = std::nullopt,
-                .timeout_ms = 0,
             }},
         });
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
@@ -713,7 +710,6 @@ TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][
                         .address = "192.0.2.1",
                         .port = kTestRoutePort,
                         .codec = std::nullopt,
-                        .timeout_ms = 0,
                     },
                 },
         });

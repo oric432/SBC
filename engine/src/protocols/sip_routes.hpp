@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <glaze/glaze.hpp>
 #include "api.hpp"
@@ -30,7 +31,7 @@ struct SipRouteTarget {
     std::string address;
     int port{};
     std::optional<std::string> codec;
-    int timeout_ms{};
+    int timeout_ms{4};
 
     struct glaze_json_schema {
         glz::schema kind{.description = "Target kind: sip or registered"};
@@ -39,7 +40,10 @@ struct SipRouteTarget {
         glz::schema codec{
             .description = "Optional strict media codec requirement",
             .enumeration = supported_codec_names()};
-        glz::schema timeout_ms{.description = "Time to wait for this target before trying the next one"};
+        glz::schema timeout_ms{
+            .description = "Per-target failover timeout in milliseconds; defaults to 4 when omitted",
+            .defaultValue = 4,
+            .minimum = 1};
     };
 };
 
@@ -111,6 +115,13 @@ template <>
 struct glz::meta<SbcEngine::Protocols::SipRouteTargetKind> {
     using enum SbcEngine::Protocols::SipRouteTargetKind;
     static constexpr auto value = glz::enumerate("sip", kSip, "registered", kRegistered);
+};
+
+template <>
+struct glz::meta<SbcEngine::Protocols::SipRouteTarget> {
+    static constexpr bool requires_key(std::string_view key, bool is_nullable) {
+        return key != "timeout_ms" && !is_nullable;
+    }
 };
 
 template <>
