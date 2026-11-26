@@ -12,7 +12,7 @@ TEST_CASE("Setup starts an exchange and establishes only on commit", "[setup_sm]
     SetupSmRunner runner(actions, "setup");
     REQUIRE_FALSE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kCommitted}));
     REQUIRE(runner.process_event(Setup::Requested{}));
-    REQUIRE(actions.calls_ == std::vector<std::string>{"begin_setup", "resolve_route", "start_exchange:callee"});
+    REQUIRE(actions.calls_ == std::vector<std::string>{"begin_setup", "resolve_route:0", "start_exchange:callee"});
     SECTION("With progress") {
         REQUIRE(runner.process_event(Setup::ProgressReceived{.status_code_ = 180, .has_early_answer_ = false}));
         REQUIRE(runner.process_event(Setup::ProgressReceived{.status_code_ = 180, .has_early_answer_ = false}));
@@ -29,7 +29,7 @@ TEST_CASE("Setup starts an exchange and establishes only on commit", "[setup_sm]
         REQUIRE(
             actions.calls_ == std::vector<std::string>{
                                   "begin_setup",
-                                  "resolve_route",
+                                  "resolve_route:0",
                                   "start_exchange:callee",
                                   "report_progress:180:none",
                                   "report_progress:183:early"});
@@ -47,7 +47,7 @@ TEST_CASE("Setup starts an exchange and establishes only on commit", "[setup_sm]
         REQUIRE(
             actions.calls_ == std::vector<std::string>{
                                   "begin_setup",
-                                  "resolve_route",
+                                  "resolve_route:0",
                                   "start_exchange:callee",
                                   "report_progress:180:none",
                                   "report_progress:183:none"});
@@ -161,18 +161,26 @@ TEST_CASE("Setup never establishes after cancellation", "[setup_sm]") {
 
 TEST_CASE("Setup consumes synchronous exchange startup failure once", "[setup_sm]") {
     MockSetupActions actions;
+    std::vector<std::string> expected_calls;
     SECTION("Rollback") {
         actions.exchange_result_ = ExchangeOutcome::kRolledBack;
+        expected_calls = {
+            "begin_setup",
+            "resolve_route:0",
+            "start_exchange:callee",
+            "resolve_route:1",
+            "route_failed",
+            "terminate_call",
+            "cleanup"};
     }
     SECTION("Failure") {
         actions.exchange_result_ = ExchangeOutcome::kFailed;
+        expected_calls = {"begin_setup", "resolve_route:0", "start_exchange:callee", "terminate_call", "cleanup"};
     }
     SetupSmRunner runner(actions, "setup");
     REQUIRE(runner.process_event(Setup::Requested{}));
     REQUIRE(runner.is_done());
-    REQUIRE(
-        actions.calls_ ==
-        std::vector<std::string>{"begin_setup", "resolve_route", "start_exchange:callee", "terminate_call", "cleanup"});
+    REQUIRE(actions.calls_ == expected_calls);
     REQUIRE_FALSE(runner.is_processing());
 }
 
@@ -186,6 +194,61 @@ TEST_CASE("Setup completes synchronous cancellation without a callback", "[setup
     REQUIRE(runner.is_done());
     REQUIRE(actions.calls_ == std::vector<std::string>{"cancel_call", "cleanup"});
     REQUIRE_FALSE(runner.process_event(Setup::CancellationCompleted{}));
+}
+
+TEST_CASE("Setup retries the next route candidate only before progress", "[setup_sm]") {
+    MockSetupActions actions;
+    actions.route_resolutions_ = {
+        {.kind_ = RouteResolution::Kind::kFound, .destination_ = "first", .required_codec_ = {}},
+        {.kind_ = RouteResolution::Kind::kFound, .destination_ = "second", .required_codec_ = {}},
+    };
+    SetupSmRunner runner(actions, "setup");
+    REQUIRE(runner.process_event(Setup::Requested{}));
+    REQUIRE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kRolledBack}));
+    REQUIRE(
+        actions.calls_ == std::vector<std::string>{
+                              "begin_setup",
+                              "resolve_route:0",
+                              "start_exchange:first",
+                              "resolve_route:1",
+                              "start_exchange:second"});
+    REQUIRE_FALSE(actions.was_called("terminate_call"));
+    REQUIRE_FALSE(runner.is_done());
+
+    REQUIRE(runner.process_event(Setup::ProgressReceived{}));
+    REQUIRE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kRolledBack}));
+    REQUIRE(runner.is_done());
+    REQUIRE_FALSE(actions.was_called("resolve_route:2"));
+}
+
+TEST_CASE("Setup stops retrying when route candidates are exhausted", "[setup_sm]") {
+    MockSetupActions actions;
+    actions.route_resolutions_ = {
+        {.kind_ = RouteResolution::Kind::kFound, .destination_ = "only", .required_codec_ = {}},
+    };
+    SetupSmRunner runner(actions, "setup");
+    REQUIRE(runner.process_event(Setup::Requested{}));
+    REQUIRE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kRolledBack}));
+    REQUIRE(runner.is_done());
+    REQUIRE(
+        actions.calls_ == std::vector<std::string>{
+                              "begin_setup",
+                              "resolve_route:0",
+                              "start_exchange:only",
+                              "resolve_route:1",
+                              "route_failed",
+                              "terminate_call",
+                              "cleanup"});
+}
+
+TEST_CASE("Setup cancellation prevents a pending route retry", "[setup_sm]") {
+    MockSetupActions actions;
+    SetupSmRunner runner(actions, "setup");
+    REQUIRE(runner.process_event(Setup::Requested{}));
+    REQUIRE(runner.process_event(Setup::CancelRequested{}));
+    REQUIRE(runner.is_cancelling());
+    REQUIRE_FALSE(runner.process_event(Setup::RetryRoute{}));
+    REQUIRE_FALSE(actions.was_called("resolve_route:1"));
 }
 } // namespace SbcEngine
 // NOLINTEND(cppcoreguidelines-avoid-do-while,readability-function-cognitive-complexity,misc-use-anonymous-namespace)

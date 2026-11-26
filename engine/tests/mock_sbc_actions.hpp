@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <vector>
 #include <string>
 #include <string_view>
@@ -21,6 +22,7 @@ public:
         .kind_ = RouteResolution::Kind::kFound,
         .destination_ = "callee",
         .required_codec_ = {}};
+    std::vector<RouteResolution> route_resolutions_;
 
     ExchangeOutcome exchange_result_ = ExchangeOutcome::kPending;
     bool cancellation_complete_ = false;
@@ -28,9 +30,13 @@ public:
     int last_relayed_status_code_ = 0;
 
     void begin_setup() override { calls_.emplace_back("begin_setup"); }
-    RouteResolution resolve_route() override {
-        calls_.emplace_back("resolve_route");
-        return route_resolution_;
+    RouteResolution resolve_route(std::size_t candidate_index = 0) override {
+        calls_.emplace_back("resolve_route:" + std::to_string(candidate_index));
+        if (!route_resolutions_.empty()) {
+            return candidate_index < route_resolutions_.size() ? route_resolutions_.at(candidate_index)
+                                                               : RouteResolution{};
+        }
+        return candidate_index == 0 ? route_resolution_ : RouteResolution{};
     }
     void route_failed() override { calls_.emplace_back("route_failed"); }
     void route_rejected() override { calls_.emplace_back("route_rejected"); }

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstddef>
+#include <memory>
+
 #include "events.hpp"
 #include "i_setup_actions.hpp"
 #include "types.hpp"
@@ -21,6 +24,7 @@ struct Done {};
 // Exchange operations return a result before setup consumes it.
 using SetupSelfFireQueue = Sml::back::process<
     Setup::RouteFound,
+    Setup::RetryRoute,
     Setup::RouteFailed,
     Setup::RouteRejected,
     Setup::LoopDetected,
@@ -32,9 +36,9 @@ using SetupSelfFireQueue = Sml::back::process<
 template <typename Context>
 struct SetupSm {
     auto operator()() const {
-        const auto begin = [](Context& actions, SetupSelfFireQueue result) {
-            actions.begin_setup();
-            const RouteResolution route = actions.resolve_route();
+        const auto candidate_index = std::make_shared<std::size_t>(0);
+        const auto resolve_candidate = [candidate_index](Context& actions, SetupSelfFireQueue result) {
+            const RouteResolution route = actions.resolve_route(*candidate_index);
             switch (route.kind_) {
             case RouteResolution::Kind::kFound:
                 result(Setup::RouteFound{route.destination_, route.required_codec_});
@@ -44,6 +48,15 @@ struct SetupSm {
             case RouteResolution::Kind::kLoop: result(Setup::LoopDetected{}); break;
             case RouteResolution::Kind::kCodecMismatch: result(Setup::CodecMismatch{}); break;
             }
+        };
+        const auto begin = [candidate_index, resolve_candidate](Context& actions, SetupSelfFireQueue result) {
+            *candidate_index = 0;
+            actions.begin_setup();
+            resolve_candidate(actions, result);
+        };
+        const auto retry = [candidate_index, resolve_candidate](Context& actions, SetupSelfFireQueue result) {
+            ++*candidate_index;
+            resolve_candidate(actions, result);
         };
         const auto route_failed = [](Context& actions, SetupSelfFireQueue result) {
             actions.route_failed();
@@ -98,6 +111,10 @@ struct SetupSm {
         const auto fatal = [](const Setup::ExchangeFinished& event) {
             return event.outcome_ == ExchangeOutcome::kFailed;
         };
+        const auto retryable = [](const Setup::ExchangeFinished& event) {
+            return event.outcome_ == ExchangeOutcome::kRolledBack;
+        };
+        const auto retry_next_candidate = [](SetupSelfFireQueue result) { result(Setup::RetryRoute{}); };
         const auto failed = [](Context& actions, SetupSelfFireQueue result) {
             actions.terminate_call();
             result(Setup::Cleanup{});
@@ -114,6 +131,8 @@ struct SetupSm {
 
              // Routing state
              Sml::state<Setup::Routing>     + (Sml::event<Setup::RouteFound>    / start)          = Sml::state<Setup::Negotiating>,
+             Sml::state<Setup::Routing>     + (Sml::event<Setup::RetryRoute>    / retry)          = Sml::state<Setup::Routing>,
+             Sml::state<Setup::Routing>     + (Sml::event<Setup::CancelRequested> / cancel)        = Sml::state<Setup::Cancelling>,
              Sml::state<Setup::Routing>     + (Sml::event<Setup::RouteFailed>   / route_failed)   = Sml::state<Setup::Failed>,
              Sml::state<Setup::Routing>     + (Sml::event<Setup::RouteRejected> / route_rejected) = Sml::state<Setup::Failed>,
              Sml::state<Setup::Routing>     + (Sml::event<Setup::LoopDetected>  / loop)           = Sml::state<Setup::Failed>,
@@ -122,7 +141,7 @@ struct SetupSm {
              // Negotiating state
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ProgressReceived>              / progress)    = Sml::state<Setup::Ringing>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[committed]   / established) = Sml::state<Setup::Established>,
-             Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[rolled_back] / failed)      = Sml::state<Setup::Failed>,
+             Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[retryable]  / retry_next_candidate) = Sml::state<Setup::Routing>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[fatal]       / failed)      = Sml::state<Setup::Failed>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::CancelRequested>               / cancel)      = Sml::state<Setup::Cancelling>,
 

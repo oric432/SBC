@@ -81,6 +81,7 @@ void SmRunner<MachineDef, Actions>::reset(std::string_view call_id) {
 using SetupRunner = SmRunner<SetupSm<ISetupActions>, ISetupActions>;
 template class SmRunner<SetupSm<ISetupActions>, ISetupActions>;
 template bool SetupRunner::process_event(const Setup::Requested&);
+template bool SetupRunner::process_event(const Setup::RetryRoute&);
 template bool SetupRunner::process_event(const Setup::ProgressReceived&);
 template bool SetupRunner::process_event(const Setup::ExchangeFinished&);
 template bool SetupRunner::process_event(const Setup::CancelRequested&);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <cstdint>
 #include <optional>
@@ -18,6 +19,7 @@ struct RouteFound {
     std::string destination_;
     std::optional<Protocols::SupportedCodec> required_codec_;
 };
+struct RetryRoute {};
 struct RouteFailed {};
 struct RouteRejected {};
 struct LoopDetected {};

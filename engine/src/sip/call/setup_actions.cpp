@@ -44,7 +44,7 @@ void SetupActions::begin_setup() {
     }
 }
 
-RouteResolution SetupActions::resolve_route() {
+RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
     const PjContext* ctx = session_.ctx();
     const std::string& request_uri = session_.request_uri();
 
@@ -75,7 +75,11 @@ RouteResolution SetupActions::resolve_route() {
         Log::sip()->warn("[{}] route for {} has no target", session_.call_id(), request_uri);
         return {.kind_ = RouteResolution::Kind::kFailed, .destination_ = {}, .required_codec_ = {}};
     }
-    const auto& target = route.targets.front();
+    if (candidate_index >= route.targets.size()) {
+        Log::sip()->warn("[{}] route for {} has no remaining target", session_.call_id(), request_uri);
+        return {.kind_ = RouteResolution::Kind::kFailed, .destination_ = {}, .required_codec_ = {}};
+    }
+    const auto& target = route.targets.at(candidate_index);
 
     std::string target_address = target.address;
     int target_port = target.port;
