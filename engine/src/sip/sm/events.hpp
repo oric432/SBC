@@ -16,7 +16,7 @@ enum class ExchangeOutcome : std::uint8_t { kPending, kCommitted, kRolledBack, k
 // Fully resolved target data for one outbound setup attempt.
 struct RouteAttempt {
     Protocols::SipRouteTargetKind target_kind_ = Protocols::SipRouteTargetKind::kSip;
-    int timeout_ms_ = 4;
+    int timeout_ms_ = Protocols::kDefaultTargetTimeoutMs;
     std::string destination_;
     std::optional<Protocols::SupportedCodec> required_codec_;
     bool failoverable_ = true;

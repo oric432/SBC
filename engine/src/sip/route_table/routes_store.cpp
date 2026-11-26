@@ -22,7 +22,7 @@ constexpr std::size_t kMaxCidrLength = 64;
 constexpr std::size_t kMaxTargets = 5;
 constexpr std::size_t kMaxTargetAddressLength = 256;
 constexpr int kMaxSipPort = 65535;
-constexpr int kMinTargetTimeoutMs = 1;
+constexpr int kMinTargetTimeoutMs = 0;
 
 struct Cidr {
     boost::asio::ip::address address_;

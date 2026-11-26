@@ -214,16 +214,16 @@ TEST_CASE("RoutesStore rejects malformed CIDRs and invalid action-target combina
     REQUIRE_FALSE(routes.set_snapshot(std::move(reject_with_target)));
 }
 
-TEST_CASE("RoutesStore defaults and validates target failover timeouts", "[routes_store]") {
+TEST_CASE("RoutesStore accepts target failover timeout defaults and rejects negative values", "[routes_store]") {
     RoutesStore routes;
     auto snapshot = make_snapshot("default", 1, "192.0.2.1");
 
-    REQUIRE(snapshot.routes.front().targets.front().timeout_ms == 4);
+    REQUIRE(snapshot.routes.front().targets.front().timeout_ms == 4000);
     REQUIRE(routes.set_snapshot(snapshot));
 
     auto zero_timeout = snapshot;
     zero_timeout.routes.front().targets.front().timeout_ms = 0;
-    REQUIRE_FALSE(routes.set_snapshot(std::move(zero_timeout)));
+    REQUIRE(routes.set_snapshot(std::move(zero_timeout)));
 
     auto negative_timeout = std::move(snapshot);
     negative_timeout.routes.front().targets.front().timeout_ms = -1;

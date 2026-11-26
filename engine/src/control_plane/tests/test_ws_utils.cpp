@@ -66,7 +66,7 @@ TEST_CASE("parse_envelope parses a snapshot envelope") {
     CHECK(result->routes_snapshot->routes.front().match.dest_pattern == "sip:alice@example.com");
 }
 
-TEST_CASE("parse_envelope defaults an omitted route target timeout to 4ms") {
+TEST_CASE("parse_envelope defaults an omitted route target timeout to four seconds") {
     const auto result = parse_envelope(R"({
         "type": "snapshot",
         "routes_snapshot": {
@@ -87,7 +87,7 @@ TEST_CASE("parse_envelope defaults an omitted route target timeout to 4ms") {
     REQUIRE(result.has_value());
     REQUIRE(result->routes_snapshot.has_value());
     REQUIRE(result->routes_snapshot->routes.size() == 1);
-    CHECK(result->routes_snapshot->routes.front().targets.front().timeout_ms == 4);
+    CHECK(result->routes_snapshot->routes.front().targets.front().timeout_ms == 4000);
 }
 
 TEST_CASE("parse_envelope parses a seq field when present") {

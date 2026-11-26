@@ -12,6 +12,8 @@
 // NOLINTBEGIN(readability-identifier-naming)
 
 namespace SbcEngine::Protocols {
+inline constexpr int kDefaultTargetTimeoutMs = 4000;
+
 struct SipRouteMatch {
     std::string dest_pattern;
     std::vector<std::string> source_cidr;
@@ -31,7 +33,7 @@ struct SipRouteTarget {
     std::string address;
     int port{};
     std::optional<std::string> codec;
-    int timeout_ms{4};
+    int timeout_ms{kDefaultTargetTimeoutMs};
 
     struct glaze_json_schema {
         glz::schema kind{.description = "Target kind: sip or registered"};
@@ -41,9 +43,9 @@ struct SipRouteTarget {
             .description = "Optional strict media codec requirement",
             .enumeration = supported_codec_names()};
         glz::schema timeout_ms{
-            .description = "Per-target failover timeout in milliseconds; defaults to 4 when omitted",
-            .defaultValue = 4,
-            .minimum = 1};
+            .description = "Per-target failover timeout in milliseconds; defaults to 4000 when omitted or zero",
+            .defaultValue = kDefaultTargetTimeoutMs,
+            .minimum = 0};
     };
 };
 

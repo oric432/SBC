@@ -590,16 +590,19 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
             .match = {.dest_pattern = "bob", .source_cidr = {}, .source_user = std::nullopt},
             .action = Protocols::SipRouteAction::kRoute,
             .priority = 1,
-            .targets = {
-                {.kind = Protocols::SipRouteTargetKind::kSip,
-                 .address = "203.0.113.10",
-                 .port = 5070,
-                 .timeout_ms = 10},
-                {.kind = Protocols::SipRouteTargetKind::kSip,
-                 .address = "203.0.113.11",
-                 .port = 5080,
-                 .timeout_ms = 20},
-            },
+            .targets =
+                {
+                    {.kind = Protocols::SipRouteTargetKind::kSip,
+                     .address = "203.0.113.10",
+                     .port = 5070,
+                     .codec = std::nullopt,
+                     .timeout_ms = 2500},
+                    {.kind = Protocols::SipRouteTargetKind::kSip,
+                     .address = "203.0.113.11",
+                     .port = 5080,
+                     .codec = std::nullopt,
+                     .timeout_ms = 0},
+                },
         });
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
@@ -619,11 +622,11 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
 
     REQUIRE(first.kind_ == RouteResolution::Kind::kFound);
     CHECK(first.attempt_.target_kind_ == Protocols::SipRouteTargetKind::kSip);
-    CHECK(first.attempt_.timeout_ms_ == 10);
+    CHECK(first.attempt_.timeout_ms_ == 2500);
     CHECK(first.attempt_.destination_ == "sip:bob@203.0.113.10:5070");
     CHECK(first.attempt_.failoverable_);
     REQUIRE(second.kind_ == RouteResolution::Kind::kFound);
-    CHECK(second.attempt_.timeout_ms_ == 20);
+    CHECK(second.attempt_.timeout_ms_ == 4000);
     CHECK(second.attempt_.destination_ == "sip:bob@203.0.113.11:5080");
     CHECK(second.attempt_.failoverable_);
     CHECK(session->setup_actions().resolve_route(2).kind_ == RouteResolution::Kind::kFailed);
@@ -682,7 +685,7 @@ TEST_CASE("SetupActions resolves a registered route target through its live bind
 
     CHECK(resolution.kind_ == RouteResolution::Kind::kFound);
     CHECK(resolution.attempt_.target_kind_ == Protocols::SipRouteTargetKind::kRegistered);
-    CHECK(resolution.attempt_.timeout_ms_ == 4);
+    CHECK(resolution.attempt_.timeout_ms_ == 4000);
     CHECK(resolution.attempt_.destination_ == "sip:bob@198.51.100.25:5070");
     CHECK_FALSE(resolution.attempt_.failoverable_);
     manager.schedule_remove("registered-route");
