@@ -9,10 +9,22 @@ namespace SbcEngine {
 
 TEST_CASE("Setup starts an exchange and establishes only on commit", "[setup_sm]") {
     MockSetupActions actions;
+    actions.route_resolution_.attempt_ = {
+        .target_kind_ = Protocols::SipRouteTargetKind::kSip,
+        .timeout_ms_ = 25,
+        .destination_ = "callee",
+        .required_codec_ = Protocols::kSupportedCodecs.at(1),
+        .failoverable_ = true,
+    };
     SetupSmRunner runner(actions, "setup");
     REQUIRE_FALSE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kCommitted}));
     REQUIRE(runner.process_event(Setup::Requested{}));
     REQUIRE(actions.calls_ == std::vector<std::string>{"begin_setup", "resolve_route:0", "start_exchange:callee"});
+    REQUIRE(actions.started_attempts_.size() == 1);
+    CHECK(actions.started_attempts_.front().target_kind_ == Protocols::SipRouteTargetKind::kSip);
+    CHECK(actions.started_attempts_.front().timeout_ms_ == 25);
+    REQUIRE(actions.started_attempts_.front().required_codec_.has_value());
+    CHECK(actions.started_attempts_.front().required_codec_->name_ == "PCMU");
     SECTION("With progress") {
         REQUIRE(runner.process_event(Setup::ProgressReceived{.status_code_ = 180, .has_early_answer_ = false}));
         REQUIRE(runner.process_event(Setup::ProgressReceived{.status_code_ = 180, .has_early_answer_ = false}));
@@ -199,8 +211,8 @@ TEST_CASE("Setup completes synchronous cancellation without a callback", "[setup
 TEST_CASE("Setup retries the next route candidate only before progress", "[setup_sm]") {
     MockSetupActions actions;
     actions.route_resolutions_ = {
-        {.kind_ = RouteResolution::Kind::kFound, .destination_ = "first", .required_codec_ = {}},
-        {.kind_ = RouteResolution::Kind::kFound, .destination_ = "second", .required_codec_ = {}},
+        {.kind_ = RouteResolution::Kind::kFound, .attempt_ = {.timeout_ms_ = 10, .destination_ = "first"}},
+        {.kind_ = RouteResolution::Kind::kFound, .attempt_ = {.timeout_ms_ = 20, .destination_ = "second"}},
     };
     SetupSmRunner runner(actions, "setup");
     REQUIRE(runner.process_event(Setup::Requested{}));
@@ -214,6 +226,8 @@ TEST_CASE("Setup retries the next route candidate only before progress", "[setup
                               "start_exchange:second"});
     REQUIRE_FALSE(actions.was_called("terminate_call"));
     REQUIRE_FALSE(runner.is_done());
+    REQUIRE(actions.started_attempts_.at(0).timeout_ms_ == 10);
+    REQUIRE(actions.started_attempts_.at(1).timeout_ms_ == 20);
 
     REQUIRE(runner.process_event(Setup::ProgressReceived{}));
     REQUIRE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kRolledBack}));
@@ -224,7 +238,7 @@ TEST_CASE("Setup retries the next route candidate only before progress", "[setup
 TEST_CASE("Setup stops retrying when route candidates are exhausted", "[setup_sm]") {
     MockSetupActions actions;
     actions.route_resolutions_ = {
-        {.kind_ = RouteResolution::Kind::kFound, .destination_ = "only", .required_codec_ = {}},
+        {.kind_ = RouteResolution::Kind::kFound, .attempt_ = {.destination_ = "only"}},
     };
     SetupSmRunner runner(actions, "setup");
     REQUIRE(runner.process_event(Setup::Requested{}));
@@ -239,6 +253,24 @@ TEST_CASE("Setup stops retrying when route candidates are exhausted", "[setup_sm
                               "route_failed",
                               "terminate_call",
                               "cleanup"});
+}
+
+TEST_CASE("Setup does not fail over a registered target", "[setup_sm]") {
+    MockSetupActions actions;
+    actions.route_resolutions_ = {
+        {.kind_ = RouteResolution::Kind::kFound,
+         .attempt_ = {.target_kind_ = Protocols::SipRouteTargetKind::kRegistered,
+                      .destination_ = "registered",
+                      .failoverable_ = false}},
+        {.kind_ = RouteResolution::Kind::kFound, .attempt_ = {.destination_ = "next"}},
+    };
+    SetupSmRunner runner(actions, "setup");
+
+    REQUIRE(runner.process_event(Setup::Requested{}));
+    REQUIRE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kRolledBack}));
+    REQUIRE(runner.is_done());
+    REQUIRE_FALSE(actions.was_called("resolve_route:1"));
+    REQUIRE_FALSE(actions.was_called("start_exchange:next"));
 }
 
 TEST_CASE("Setup cancellation prevents a pending route retry", "[setup_sm]") {

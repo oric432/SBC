@@ -29,9 +29,7 @@ public:
     void route_rejected() override;
     void routing_loop_detected() override;
     void codec_mismatch_detected() override;
-    ExchangeOutcome start_exchange(
-        const std::string& destination,
-        std::optional<Protocols::SupportedCodec> required_codec) override;
+    ExchangeOutcome start_exchange(const RouteAttempt& attempt) override;
     void report_progress(int status_code, bool has_early_answer) override;
     [[nodiscard]] bool is_new_progress(int status_code, bool has_early_answer) const override;
     bool cancel_call() override;

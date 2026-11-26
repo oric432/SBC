@@ -37,11 +37,15 @@ template <typename Context>
 struct SetupSm {
     auto operator()() const {
         const auto candidate_index = std::make_shared<std::size_t>(0);
-        const auto resolve_candidate = [candidate_index](Context& actions, SetupSelfFireQueue result) {
+        const auto current_attempt_is_failoverable = std::make_shared<bool>(true);
+        const auto resolve_candidate = [candidate_index, current_attempt_is_failoverable](
+                                           Context& actions,
+                                           SetupSelfFireQueue result) {
             const RouteResolution route = actions.resolve_route(*candidate_index);
             switch (route.kind_) {
             case RouteResolution::Kind::kFound:
-                result(Setup::RouteFound{route.destination_, route.required_codec_});
+                *current_attempt_is_failoverable = route.attempt_.failoverable_;
+                result(Setup::RouteFound{route.attempt_});
                 break;
             case RouteResolution::Kind::kFailed: result(Setup::RouteFailed{}); break;
             case RouteResolution::Kind::kRejected: result(Setup::RouteRejected{}); break;
@@ -79,7 +83,7 @@ struct SetupSm {
             result(Setup::Cleanup{});
         };
         const auto start = [](Context& actions, const Setup::RouteFound& event, SetupSelfFireQueue result) {
-            const auto outcome = actions.start_exchange(event.destination_, event.required_codec_);
+            const auto outcome = actions.start_exchange(event.attempt_);
             if (outcome != ExchangeOutcome::kPending) {
                 result(Setup::ExchangeFinished{outcome});
             }
@@ -111,8 +115,11 @@ struct SetupSm {
         const auto fatal = [](const Setup::ExchangeFinished& event) {
             return event.outcome_ == ExchangeOutcome::kFailed;
         };
-        const auto retryable = [](const Setup::ExchangeFinished& event) {
-            return event.outcome_ == ExchangeOutcome::kRolledBack;
+        const auto retryable = [current_attempt_is_failoverable](const Setup::ExchangeFinished& event) {
+            return event.outcome_ == ExchangeOutcome::kRolledBack && *current_attempt_is_failoverable;
+        };
+        const auto non_failoverable_rollback = [current_attempt_is_failoverable](const Setup::ExchangeFinished& event) {
+            return event.outcome_ == ExchangeOutcome::kRolledBack && !*current_attempt_is_failoverable;
         };
         const auto retry_next_candidate = [](SetupSelfFireQueue result) { result(Setup::RetryRoute{}); };
         const auto failed = [](Context& actions, SetupSelfFireQueue result) {
@@ -142,6 +149,7 @@ struct SetupSm {
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ProgressReceived>              / progress)    = Sml::state<Setup::Ringing>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[committed]   / established) = Sml::state<Setup::Established>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[retryable]  / retry_next_candidate) = Sml::state<Setup::Routing>,
+             Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[non_failoverable_rollback] / failed) = Sml::state<Setup::Failed>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[fatal]       / failed)      = Sml::state<Setup::Failed>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::CancelRequested>               / cancel)      = Sml::state<Setup::Cancelling>,
 

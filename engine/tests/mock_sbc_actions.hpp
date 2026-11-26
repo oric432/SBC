@@ -20,9 +20,9 @@ public:
 
     RouteResolution route_resolution_{
         .kind_ = RouteResolution::Kind::kFound,
-        .destination_ = "callee",
-        .required_codec_ = {}};
+        .attempt_ = {.destination_ = "callee"}};
     std::vector<RouteResolution> route_resolutions_;
+    std::vector<RouteAttempt> started_attempts_;
 
     ExchangeOutcome exchange_result_ = ExchangeOutcome::kPending;
     bool cancellation_complete_ = false;
@@ -42,10 +42,9 @@ public:
     void route_rejected() override { calls_.emplace_back("route_rejected"); }
     void routing_loop_detected() override { calls_.emplace_back("routing_loop_detected"); }
     void codec_mismatch_detected() override { calls_.emplace_back("codec_mismatch_detected"); }
-    ExchangeOutcome start_exchange(
-        const std::string& destination,
-        [[maybe_unused]] std::optional<Protocols::SupportedCodec> required_codec) override {
-        calls_.push_back("start_exchange:" + destination);
+    ExchangeOutcome start_exchange(const RouteAttempt& attempt) override {
+        started_attempts_.push_back(attempt);
+        calls_.push_back("start_exchange:" + attempt.destination_);
         return exchange_result_;
     }
     static constexpr int kSessionProgress = 183;
@@ -77,7 +76,10 @@ public:
         return std::ranges::any_of(calls_, [name](const auto& call) { return call.starts_with(name); });
     }
 
-    void reset() { calls_.clear(); }
+    void reset() {
+        calls_.clear();
+        started_attempts_.clear();
+    }
 };
 
 class MockDialogActions : public IDialogActions {

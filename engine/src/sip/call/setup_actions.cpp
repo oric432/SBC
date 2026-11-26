@@ -66,18 +66,18 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
                                                      : RouteDecision{};
     if (decision.kind_ == RouteDecision::Kind::kReject || !decision.rule_) {
         Log::sip()->warn("[{}] route policy rejected {}", session_.call_id(), request_uri);
-        return {.kind_ = RouteResolution::Kind::kRejected, .destination_ = {}, .required_codec_ = {}};
+        return {.kind_ = RouteResolution::Kind::kRejected, .attempt_ = {}};
     }
 
     const auto& route = *decision.rule_;
 
     if (route.targets.empty()) {
         Log::sip()->warn("[{}] route for {} has no target", session_.call_id(), request_uri);
-        return {.kind_ = RouteResolution::Kind::kFailed, .destination_ = {}, .required_codec_ = {}};
+        return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
     }
     if (candidate_index >= route.targets.size()) {
         Log::sip()->warn("[{}] route for {} has no remaining target", session_.call_id(), request_uri);
-        return {.kind_ = RouteResolution::Kind::kFailed, .destination_ = {}, .required_codec_ = {}};
+        return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
     }
     const auto& target = route.targets.at(candidate_index);
 
@@ -92,7 +92,7 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
                 "[{}] registered route target {} has no active binding",
                 session_.call_id(),
                 target.address);
-            return {.kind_ = RouteResolution::Kind::kFailed, .destination_ = {}, .required_codec_ = {}};
+            return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
         }
         target_address = binding->source_address_;
         target_port = binding->source_port_;
@@ -112,7 +112,7 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
             request_uri,
             target_address,
             target_port);
-        return {.kind_ = RouteResolution::Kind::kLoop, .destination_ = {}, .required_codec_ = {}};
+        return {.kind_ = RouteResolution::Kind::kLoop, .attempt_ = {}};
     }
 
     std::optional<Protocols::SupportedCodec> required_codec;
@@ -129,7 +129,7 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
                 session_.call_id(),
                 request_uri,
                 *target.codec);
-            return {.kind_ = RouteResolution::Kind::kCodecMismatch, .destination_ = {}, .required_codec_ = {}};
+            return {.kind_ = RouteResolution::Kind::kCodecMismatch, .attempt_ = {}};
         }
         const pjmedia_sdp_session* caller_offer = Sdp::parse(session_.pool(), session_.caller_offer_sdp());
         const auto offered = Sdp::extract_all_audio_codecs(caller_offer);
@@ -141,7 +141,7 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
                 session_.call_id(),
                 request_uri,
                 supported->name_);
-            return {.kind_ = RouteResolution::Kind::kCodecMismatch, .destination_ = {}, .required_codec_ = {}};
+            return {.kind_ = RouteResolution::Kind::kCodecMismatch, .attempt_ = {}};
         }
         required_codec = *supported;
     }
@@ -150,7 +150,15 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
     const std::string dest = user.empty() ? std::format("sip:{}:{}", target_address, target_port)
                                           : std::format("sip:{}@{}:{}", user, target_address, target_port);
     Log::sip()->debug("Found route for request uri {}, route target: {}:{}", request_uri, target_address, target_port);
-    return {.kind_ = RouteResolution::Kind::kFound, .destination_ = dest, .required_codec_ = required_codec};
+    return {.kind_ = RouteResolution::Kind::kFound,
+            .attempt_ =
+                {.target_kind_ = target.kind,
+                 .timeout_ms_ = target.timeout_ms,
+                 .destination_ = dest,
+                 .required_codec_ = required_codec,
+                 .failoverable_ = target.kind != Protocols::SipRouteTargetKind::kRegistered,
+                },
+            };
 }
 
 void SetupActions::note_failure(std::string_view status, std::string reason) {
@@ -188,14 +196,12 @@ void SetupActions::codec_mismatch_detected() {
     note_failure(Protocols::CallStatus::kFailed, "no codec in common with the route");
     Inv::answer(session_.inv_caller(), PJSIP_SC_NOT_ACCEPTABLE_HERE);
 }
-ExchangeOutcome SetupActions::start_exchange(
-    const std::string& destination,
-    std::optional<Protocols::SupportedCodec> required_codec) {
+ExchangeOutcome SetupActions::start_exchange(const RouteAttempt& attempt) {
     if (session_.inv_callee() != nullptr) {
         // Prevent delayed callbacks from the failed B-leg reaching this retry.
         session_.discard_outbound_attempt();
     }
-    if (!session_.create_exchange(destination, required_codec)) {
+    if (!session_.create_exchange(attempt.destination_, attempt.required_codec_)) {
         return ExchangeOutcome::kFailed;
     }
     const auto outcome = session_.exchange()->start(session_.caller_offer_sdp());
@@ -330,10 +336,8 @@ void SetupActions::on_leg_state_changed(pjsip_inv_session* inv, pjsip_rx_data* r
 
     case PJSIP_INV_STATE_CONFIRMED:
         // ACK from the caller → dialog established.
-        if (leg == Leg::kCaller) {
-            if (session_.exchange() != nullptr) {
-                finish_exchange(session_, session_.exchange()->confirm());
-            }
+        if (leg == Leg::kCaller && session_.exchange() != nullptr) {
+            finish_exchange(session_, session_.exchange()->confirm());
         }
         break;
 

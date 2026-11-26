@@ -17,8 +17,7 @@ struct RouteResolution {
     enum class Kind : std::uint8_t { kFound, kFailed, kRejected, kLoop, kCodecMismatch };
 
     Kind kind_ = Kind::kFailed;
-    std::string destination_; // only meaningful when kind_ == kFound
-    std::optional<Protocols::SupportedCodec> required_codec_; // only meaningful when kind_ == kFound
+    RouteAttempt attempt_; // only meaningful when kind_ == kFound
 };
 
 // Actions driven by SetupSm: routing, the initial offer/answer exchange and
@@ -39,9 +38,7 @@ public:
     virtual void routing_loop_detected() = 0;
     virtual void codec_mismatch_detected() = 0;
     // Starts a fresh exchange. Completion is delivered as a logical setup event.
-    virtual ExchangeOutcome start_exchange(
-        const std::string& destination,
-        std::optional<Protocols::SupportedCodec> required_codec) = 0;
+    virtual ExchangeOutcome start_exchange(const RouteAttempt& attempt) = 0;
     // status_code_ is the callee's own provisional code (180/183/...);
     // has_early_answer_ says whether an early SDP answer is staged and ready
     // to relay (see OfferAnswerExchange::held_answer()).

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "protocols/sip_routes.hpp"
 #include "protocols/supported_codecs.hpp"
 #include "sip/sm/leg.hpp"
 
@@ -12,12 +13,20 @@ namespace SbcEngine {
 
 enum class ExchangeOutcome : std::uint8_t { kPending, kCommitted, kRolledBack, kFailed };
 
+// Fully resolved target data for one outbound setup attempt.
+struct RouteAttempt {
+    Protocols::SipRouteTargetKind target_kind_ = Protocols::SipRouteTargetKind::kSip;
+    int timeout_ms_ = 4;
+    std::string destination_;
+    std::optional<Protocols::SupportedCodec> required_codec_;
+    bool failoverable_ = true;
+};
+
 // Protocol-independent setup lifecycle and exchange outcomes.
 namespace Setup {
 struct Requested {};
 struct RouteFound {
-    std::string destination_;
-    std::optional<Protocols::SupportedCodec> required_codec_;
+    RouteAttempt attempt_;
 };
 struct RetryRoute {};
 struct RouteFailed {};
