@@ -147,7 +147,7 @@ TEST_CASE("Setup only fails for the active outbound attempt timeout", "[setup_sm
         REQUIRE_FALSE(actions.was_called("cleanup"));
     }
 
-    SECTION("Active expiry fails setup") {
+    SECTION("Active expiry exhausts the route") {
         REQUIRE(actions.is_current_outbound_attempt(2));
         static_cast<void>(runner.process_event(Setup::AttemptTimedOut{2}));
         REQUIRE(runner.is_done());
@@ -160,8 +160,79 @@ TEST_CASE("Setup only fails for the active outbound attempt timeout", "[setup_sm
                                   "resolve_route:0",
                                   "start_exchange:callee",
                                   "abort_timed_out_attempt",
+                                  "resolve_route:1",
+                                  "route_failed",
                                   "terminate_call",
                                   "cleanup"});
+    }
+}
+
+TEST_CASE("Setup classifies active target timeouts for failover", "[setup_sm]") {
+    constexpr std::uint64_t kGeneration = 1;
+
+    SECTION("Normal SIP target retries before progress") {
+        MockSetupActions actions;
+        actions.active_attempt_generation_ = kGeneration;
+        actions.route_resolutions_ = {
+            {.kind_ = RouteResolution::Kind::kFound,
+             .attempt_ = {.destination_ = "first", .required_codec_ = std::nullopt, .failoverable_ = true}},
+            {.kind_ = RouteResolution::Kind::kFound,
+             .attempt_ = {.destination_ = "second", .required_codec_ = std::nullopt, .failoverable_ = true}},
+        };
+        SetupSmRunner runner(actions, "setup");
+
+        REQUIRE(runner.process_event(Setup::Requested{}));
+        REQUIRE(runner.process_event(Setup::AttemptTimedOut{kGeneration}));
+        REQUIRE_FALSE(runner.is_done());
+        REQUIRE(
+            actions.calls_ == std::vector<std::string>{
+                                  "begin_setup",
+                                  "resolve_route:0",
+                                  "start_exchange:first",
+                                  "abort_timed_out_attempt",
+                                  "resolve_route:1",
+                                  "start_exchange:second"});
+    }
+
+    SECTION("Relayed progress makes the timeout terminal") {
+        MockSetupActions actions;
+        actions.active_attempt_generation_ = kGeneration;
+        actions.route_resolutions_ = {
+            {.kind_ = RouteResolution::Kind::kFound,
+             .attempt_ = {.destination_ = "first", .required_codec_ = std::nullopt, .failoverable_ = true}},
+            {.kind_ = RouteResolution::Kind::kFound,
+             .attempt_ = {.destination_ = "second", .required_codec_ = std::nullopt, .failoverable_ = true}},
+        };
+        SetupSmRunner runner(actions, "setup");
+
+        REQUIRE(runner.process_event(Setup::Requested{}));
+        REQUIRE(runner.process_event(Setup::ProgressReceived{.status_code_ = 180, .has_early_answer_ = false}));
+        REQUIRE(runner.process_event(Setup::AttemptTimedOut{kGeneration}));
+        REQUIRE(runner.is_done());
+        REQUIRE_FALSE(actions.was_called("resolve_route:1"));
+        REQUIRE(actions.was_called("terminate_call"));
+    }
+
+    SECTION("Registered target timeout is terminal") {
+        MockSetupActions actions;
+        actions.active_attempt_generation_ = kGeneration;
+        actions.route_resolutions_ = {
+            {.kind_ = RouteResolution::Kind::kFound,
+             .attempt_ =
+                 {.target_kind_ = Protocols::SipRouteTargetKind::kRegistered,
+                  .destination_ = "registered",
+                  .required_codec_ = std::nullopt,
+                  .failoverable_ = false}},
+            {.kind_ = RouteResolution::Kind::kFound,
+             .attempt_ = {.destination_ = "next", .required_codec_ = std::nullopt, .failoverable_ = true}},
+        };
+        SetupSmRunner runner(actions, "setup");
+
+        REQUIRE(runner.process_event(Setup::Requested{}));
+        REQUIRE(runner.process_event(Setup::AttemptTimedOut{kGeneration}));
+        REQUIRE(runner.is_done());
+        REQUIRE_FALSE(actions.was_called("resolve_route:1"));
+        REQUIRE(actions.was_called("terminate_call"));
     }
 }
 

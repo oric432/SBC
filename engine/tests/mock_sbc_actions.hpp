@@ -25,6 +25,7 @@ public:
     std::vector<RouteAttempt> started_attempts_;
 
     ExchangeOutcome exchange_result_ = ExchangeOutcome::kPending;
+    ExchangeOutcome timeout_result_ = ExchangeOutcome::kRolledBack;
     std::optional<std::uint64_t> active_attempt_generation_;
     bool cancellation_complete_ = false;
     bool early_media_relayed_ = false;
@@ -51,7 +52,10 @@ public:
     [[nodiscard]] bool is_current_outbound_attempt(std::uint64_t generation) const override {
         return active_attempt_generation_ == generation;
     }
-    void abort_timed_out_attempt() override { calls_.emplace_back("abort_timed_out_attempt"); }
+    ExchangeOutcome abort_timed_out_attempt() override {
+        calls_.emplace_back("abort_timed_out_attempt");
+        return timeout_result_;
+    }
     static constexpr int kSessionProgress = 183;
     static constexpr int kRinging = 180;
     static int mirrored_progress_code(int status_code) {

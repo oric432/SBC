@@ -229,6 +229,7 @@ void SetupActions::codec_mismatch_detected() {
     Inv::answer(session_.inv_caller(), PJSIP_SC_NOT_ACCEPTABLE_HERE);
 }
 ExchangeOutcome SetupActions::start_exchange(const RouteAttempt& attempt) {
+    last_attempt_failure_.reset();
     current_attempt_ = attempt;
     if (session_.inv_callee() != nullptr) {
         // Prevent delayed callbacks from the failed B-leg reaching this retry.
@@ -250,13 +251,15 @@ bool SetupActions::is_current_outbound_attempt(std::uint64_t generation) const {
     return session_.outbound_attempt_timer().is_current(generation);
 }
 
-void SetupActions::abort_timed_out_attempt() {
-    fail_setup("outbound attempt timed out locally");
+ExchangeOutcome SetupActions::abort_timed_out_attempt() {
+    last_attempt_failure_ =
+        AttemptFailure{.status_code_ = PJSIP_SC_REQUEST_TIMEOUT, .reason_ = "callee did not answer in time"};
     if (session_.exchange() != nullptr) {
         session_.exchange()->stop();
     }
     Inv::end_session(session_.inv_callee(), PJSIP_SC_REQUEST_TIMEOUT);
     session_.discard_outbound_attempt();
+    return ExchangeOutcome::kRolledBack;
 }
 
 void SetupActions::on_outbound_attempt_timeout(std::uint64_t generation) {
@@ -335,7 +338,12 @@ void SetupActions::establish_call() {
 }
 
 void SetupActions::terminate_call() {
-    note_failure(Protocols::CallStatus::kFailed, "call setup failed");
+    if (last_attempt_failure_) {
+        note_failure(Protocols::CallStatus::kFailed, last_attempt_failure_->reason_);
+    }
+    else {
+        note_failure(Protocols::CallStatus::kFailed, "call setup failed");
+    }
     if (session_.exchange() != nullptr) {
         session_.exchange()->stop();
         session_.release_exchange();

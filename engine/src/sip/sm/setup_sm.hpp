@@ -94,8 +94,7 @@ struct SetupSm {
             return actions.is_current_outbound_attempt(event.generation_);
         };
         const auto attempt_timed_out = [](Context& actions, SetupSelfFireQueue result) {
-            actions.abort_timed_out_attempt();
-            result(Setup::ExchangeFinished{ExchangeOutcome::kFailed});
+            result(Setup::ExchangeFinished{actions.abort_timed_out_attempt()});
         };
         // Guards the Ringing self-loop so a genuinely new provisional --
         // whether it's a 183+SDP arriving after an earlier bodiless 180
