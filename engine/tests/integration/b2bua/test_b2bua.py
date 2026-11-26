@@ -953,7 +953,9 @@ class _RawSipPeer:
                 pytest.fail(f"unexpected {method}:\n{datagram.text}")
             self._pending.append(datagram)
 
-    def invite(self, *, replaces: str | None = None, early_only: bool = False) -> _InboundDialog:
+    def invite(
+        self, *, destination: str = "service", replaces: str | None = None, early_only: bool = False
+    ) -> _InboundDialog:
         call_id = f"raw-{uuid.uuid4().hex}@127.0.0.1"
         from_tag = f"peer-{uuid.uuid4().hex[:12]}"
         branch = f"z9hG4bK-{uuid.uuid4().hex[:12]}"
@@ -970,6 +972,7 @@ class _RawSipPeer:
             branch,
             extra_headers,
             _raw_sdp(41000),
+            destination,
         )
         self._sock.sendto(invite.encode(), self._sbc)
         return _InboundDialog(call_id, from_tag, invite)
@@ -1021,6 +1024,7 @@ class _RawSipPeer:
             481: "Call/Transaction Does Not Exist",
             486: "Busy Here",
             487: "Request Terminated",
+            408: "Request Timeout",
         }
         to_line = _header_line(request.text, "To")
         if to_tag is not None and ";tag=" not in to_line:
@@ -1050,14 +1054,15 @@ class _RawSipPeer:
         branch: str,
         extra_headers: list[str],
         body: str,
+        destination: str = "service",
     ) -> str:
         tagged_to = f";tag={to_tag}" if to_tag else ""
         lines = [
-            f"{method} sip:service@127.0.0.1:{self._sbc[1]} SIP/2.0",
+            f"{method} sip:{destination}@127.0.0.1:{self._sbc[1]} SIP/2.0",
             f"Via: SIP/2.0/UDP 127.0.0.1:{self._port};branch={branch}",
             "Max-Forwards: 70",
             f"From: <sip:peer@127.0.0.1:{self._port}>;tag={from_tag}",
-            f"To: <sip:service@127.0.0.1:{self._sbc[1]}>{tagged_to}",
+            f"To: <sip:{destination}@127.0.0.1:{self._sbc[1]}>{tagged_to}",
             f"Call-ID: {call_id}",
             f"CSeq: {cseq} {method}",
             f"Contact: <sip:peer@127.0.0.1:{self._port}>",
@@ -1120,6 +1125,93 @@ def _start_raw_call(caller: _RawSipPeer, callee: _RawSipPeer, *, confirm: bool) 
         incoming.final = caller.response("INVITE", incoming.call_id, 200).text
         caller.ack(incoming)
     return call
+
+
+def _answer_failover_attempt(caller: _RawSipPeer, callee: _RawSipPeer, incoming: _InboundDialog) -> _SipDatagram:
+    outbound = callee.request("INVITE")
+    callee.reply(outbound, 200, to_tag=f"callee-{uuid.uuid4().hex[:10]}", body=_raw_sdp(42000))
+    callee.request("ACK", _header_value(outbound.text, "Call-ID"))
+    incoming.final = caller.response("INVITE", incoming.call_id, 200).text
+    caller.ack(incoming)
+    return outbound
+
+
+def test_b2bua_target_timeout_fails_over_to_next_target(sbc_engine, ports):
+    caller = _RawSipPeer(ports.sbc_port)
+    silent_first_target = _RawSipPeer(ports.sbc_port, ports.first_target_port)
+    callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
+    try:
+        started = time.monotonic()
+        incoming = caller.invite(destination="failover-timeout")
+        silent_first_target.request("INVITE")
+        outbound = _answer_failover_attempt(caller, callee, incoming)
+        assert time.monotonic() - started >= 0.25
+        _end_call_from_caller(caller, callee, incoming, _header_value(outbound.text, "Call-ID"))
+    finally:
+        caller.close()
+        silent_first_target.close()
+        callee.close()
+
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+def test_b2bua_target_408_fails_over_to_next_target(sbc_engine, ports):
+    caller = _RawSipPeer(ports.sbc_port)
+    first_target = _RawSipPeer(ports.sbc_port, ports.first_target_port)
+    callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
+    try:
+        incoming = caller.invite(destination="failover-408")
+        first_outbound = first_target.request("INVITE")
+        first_target.reply(first_outbound, 408, to_tag=f"timeout-{uuid.uuid4().hex[:10]}")
+        outbound = _answer_failover_attempt(caller, callee, incoming)
+        _end_call_from_caller(caller, callee, incoming, _header_value(outbound.text, "Call-ID"))
+    finally:
+        caller.close()
+        first_target.close()
+        callee.close()
+
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+def test_b2bua_stale_target_deadline_does_not_end_replacement_attempt(sbc_engine, ports):
+    caller = _RawSipPeer(ports.sbc_port)
+    first_target = _RawSipPeer(ports.sbc_port, ports.first_target_port)
+    callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
+    try:
+        incoming = caller.invite(destination="failover-stale")
+        first_outbound = first_target.request("INVITE")
+        first_target.reply(first_outbound, 408, to_tag=f"timeout-{uuid.uuid4().hex[:10]}")
+        outbound = _answer_failover_attempt(caller, callee, incoming)
+        time.sleep(0.4)
+        caller.assert_no_request("BYE", incoming.call_id)
+        callee.assert_no_request("BYE", _header_value(outbound.text, "Call-ID"))
+        _end_call_from_caller(caller, callee, incoming, _header_value(outbound.text, "Call-ID"))
+    finally:
+        caller.close()
+        first_target.close()
+        callee.close()
+
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+def test_b2bua_progress_before_target_deadline_prevents_failover(sbc_engine, ports):
+    caller = _RawSipPeer(ports.sbc_port)
+    first_target = _RawSipPeer(ports.sbc_port, ports.first_target_port)
+    second_target = _RawSipPeer(ports.sbc_port, ports.callee_port)
+    try:
+        incoming = caller.invite(destination="failover-progress")
+        first_outbound = first_target.request("INVITE")
+        first_target.reply(first_outbound, 180, to_tag=f"ringing-{uuid.uuid4().hex[:10]}")
+        incoming.provisional = caller.response("INVITE", incoming.call_id, 180).text
+        incoming.final = caller.response("INVITE", incoming.call_id, 408, timeout_s=2).text
+        caller.ack(incoming)
+        second_target.assert_no_request("INVITE", timeout_s=0.5)
+    finally:
+        caller.close()
+        first_target.close()
+        second_target.close()
+
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
 def _accept_replacement(

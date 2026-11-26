@@ -39,6 +39,7 @@ class Ports:
     callee_port: int = 5061
     caller_port: int = 5062
     register_port: int = 5063
+    first_target_port: int = 5064
     callee_media_port: int = 6006
     caller_media_port: int = 6002
 
@@ -91,6 +92,8 @@ def sip_users(registered_user: SipUserFixture, other_registered_user: SipUserFix
 @pytest.fixture(scope="session")
 def initial_routes(ports: Ports, registered_user: SipUserFixture) -> list[RouteRule]:
     callee = RouteTarget(kind="sip", address=ports.local_ip, port=ports.callee_port)
+    first_target = RouteTarget(kind="sip", address=ports.local_ip, port=ports.first_target_port, timeout_ms=300)
+    failover_targets = (first_target, RouteTarget(kind="sip", address=ports.local_ip, port=ports.callee_port, timeout_ms=1000))
     return [
         RouteRule(id="allowed-service", dest_pattern="service", priority=20, targets=(callee,)),
         RouteRule(
@@ -101,6 +104,10 @@ def initial_routes(ports: Ports, registered_user: SipUserFixture) -> list[RouteR
             source_cidr=(f"{ports.local_ip}/32",),
         ),
         RouteRule(id="pattern-service", dest_pattern="_12X", priority=20, targets=(callee,)),
+        RouteRule(id="failover-timeout", dest_pattern="failover-timeout", priority=20, targets=failover_targets),
+        RouteRule(id="failover-408", dest_pattern="failover-408", priority=20, targets=failover_targets),
+        RouteRule(id="failover-stale", dest_pattern="failover-stale", priority=20, targets=failover_targets),
+        RouteRule(id="failover-progress", dest_pattern="failover-progress", priority=20, targets=failover_targets),
         RouteRule(
             id="registered-alice",
             dest_pattern="registered",

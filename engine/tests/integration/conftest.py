@@ -44,6 +44,7 @@ class RouteTarget:
     address: str
     port: int = 0
     codec: str | None = None
+    timeout_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -203,7 +204,7 @@ class RoutesStubServer:
                                         "address": target.address,
                                         "port": target.port,
                                         "codec": target.codec,
-                                        "timeout_ms": 1000,
+                                        **({"timeout_ms": target.timeout_ms} if target.timeout_ms is not None else {}),
                                     }
                                     for target in rule.targets
                                 ],
