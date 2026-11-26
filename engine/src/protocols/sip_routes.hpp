@@ -43,11 +43,15 @@ struct SipRouteTarget {
             .description = "Optional strict media codec requirement",
             .enumeration = supported_codec_names()};
         glz::schema timeout_ms{
-            .description = "Per-target failover timeout in milliseconds; defaults to 4000 when omitted or zero",
+            .description = "Per-target failover timeout in milliseconds; zero uses the 4000 default",
             .defaultValue = kDefaultTargetTimeoutMs,
             .minimum = 0};
     };
 };
+
+[[nodiscard]] constexpr int effective_timeout(const SipRouteTarget& target) noexcept {
+    return target.timeout_ms > 0 ? target.timeout_ms : kDefaultTargetTimeoutMs;
+}
 
 struct SipRouteRewrite {
     std::optional<std::string> strip_prefix;

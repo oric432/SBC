@@ -230,6 +230,18 @@ TEST_CASE("RoutesStore accepts target failover timeout defaults and rejects nega
     REQUIRE_FALSE(routes.set_snapshot(std::move(negative_timeout)));
 }
 
+TEST_CASE("SipRouteTarget derives its effective failover timeout", "[sip_routes]") {
+    Protocols::SipRouteTarget target;
+
+    CHECK(Protocols::effective_timeout(target) == Protocols::kDefaultTargetTimeoutMs);
+    target.timeout_ms = 2500;
+    CHECK(Protocols::effective_timeout(target) == 2500);
+    target.timeout_ms = 0;
+    CHECK(Protocols::effective_timeout(target) == Protocols::kDefaultTargetTimeoutMs);
+    target.timeout_ms = -1;
+    CHECK(Protocols::effective_timeout(target) == Protocols::kDefaultTargetTimeoutMs);
+}
+
 TEST_CASE("RoutesStore rejects an unsupported snapshot schema version", "[routes_store]") {
     RoutesStore routes;
     auto unsupported = make_snapshot("default", 1, "192.0.2.1");

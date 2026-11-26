@@ -162,7 +162,7 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
         .attempt_ =
             {
                 .target_kind_ = target.kind,
-                .timeout_ms_ = target.timeout_ms == 0 ? Protocols::kDefaultTargetTimeoutMs : target.timeout_ms,
+                .timeout_ms_ = Protocols::effective_timeout(target),
                 .destination_ = dest,
                 .required_codec_ = required_codec,
                 .failoverable_ = target.kind != Protocols::SipRouteTargetKind::kRegistered,
