@@ -106,6 +106,8 @@ def initial_routes(ports: Ports, registered_user: SipUserFixture) -> list[RouteR
         RouteRule(id="pattern-service", dest_pattern="_12X", priority=20, targets=(callee,)),
         RouteRule(id="failover-timeout", dest_pattern="failover-timeout", priority=20, targets=failover_targets),
         RouteRule(id="failover-408", dest_pattern="failover-408", priority=20, targets=failover_targets),
+        RouteRule(id="failover-503", dest_pattern="failover-503", priority=20, targets=failover_targets),
+        RouteRule(id="failover-486", dest_pattern="failover-486", priority=20, targets=failover_targets),
         RouteRule(id="failover-stale", dest_pattern="failover-stale", priority=20, targets=failover_targets),
         RouteRule(id="failover-progress", dest_pattern="failover-progress", priority=20, targets=failover_targets),
         RouteRule(
@@ -159,11 +161,14 @@ def _run_sipp(
     message_file: Path | None = None,
     *,
     trace: bool = False,
+    ignore_unexpected: bool = False,
 ):
     args = [str(sipp_binary), "-sf", str(scenario)]
     if target is not None:
         args.append(target)
     args += ["-i", local_ip, "-p", str(local_port), "-mp", str(media_port), "-m", "1", "-nostdin"]
+    if ignore_unexpected:
+        args.append("-nd")
     if trace:
         message_log = scenario.with_suffix(".messages.log")
         error_log = scenario.with_suffix(".errors.log")
@@ -277,6 +282,67 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
             callee_trace = _sipp_trace(callee_scenario, "callee") if trace else ""
             pytest.fail(f"callee sipp failed ({callee.returncode}):\n{callee_output}{callee_trace}")
         return callee_message_file.read_text() if callee_message_file is not None else None
+
+    return _run
+
+
+@pytest.fixture
+def run_sipp_failover(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[[Path, Path, Path], None]:
+    """Runs a caller plus both ordered route targets as independent SIPp UASes."""
+
+    def _run(caller_scenario: Path, first_target_scenario: Path, second_target_scenario: Path) -> None:
+        sbc_engine.log_start = len(sbc_engine.log_lines)
+        caller = None
+        first_target = _run_sipp(
+            sipp_binary,
+            first_target_scenario,
+            None,
+            ports.local_ip,
+            ports.first_target_port,
+            ports.callee_media_port,
+            ignore_unexpected=True,
+        )
+        second_target = _run_sipp(
+            sipp_binary,
+            second_target_scenario,
+            None,
+            ports.local_ip,
+            ports.callee_port,
+            ports.callee_media_port,
+        )
+        try:
+            time.sleep(1)
+            for role, process in (("first target", first_target), ("second target", second_target)):
+                if process.poll() is not None and process.returncode != 0:
+                    output, _ = process.communicate()
+                    pytest.fail(f"{role} sipp exited early ({process.returncode}):\n{output}")
+
+            caller = _run_sipp(
+                sipp_binary,
+                caller_scenario,
+                f"{ports.local_ip}:{ports.sbc_port}",
+                ports.local_ip,
+                ports.caller_port,
+                ports.caller_media_port,
+            )
+            caller_output = _communicate_sipp(caller, caller_scenario, "caller", sbc_engine, trace=False)
+            for role, process, scenario in (
+                ("first target", first_target, first_target_scenario),
+                ("second target", second_target, second_target_scenario),
+            ):
+                output = _communicate_sipp(
+                    process, scenario, role, sbc_engine, trace=False, caller_output=caller_output
+                )
+                if process.returncode != 0:
+                    pytest.fail(f"{role} sipp failed ({process.returncode}):\n{output}")
+        finally:
+            if caller is not None:
+                _stop(caller)
+            _stop(first_target)
+            _stop(second_target)
+
+        if caller is not None and caller.returncode != 0:
+            pytest.fail(f"caller sipp failed ({caller.returncode}):\n{caller_output}\nSbcEngine log:\n{sbc_engine.log_tail()}")
 
     return _run
 

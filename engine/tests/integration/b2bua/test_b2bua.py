@@ -1173,6 +1173,63 @@ def test_b2bua_target_408_fails_over_to_next_target(sbc_engine, ports):
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
+@pytest.mark.parametrize("status", [408, 503])
+def test_b2bua_sipp_final_target_failure_fails_over(
+    sbc_engine, render_scenario, run_sipp_failover, status
+):
+    destination = f"failover-{status}"
+    caller_xml = render_scenario(
+        "caller.xml.j2", scenario_name=f"{destination}-caller", destination=destination, holds_ms=[100]
+    )
+    first_target_xml = render_scenario(
+        "failover_uas.xml.j2", scenario_name=f"{destination}-first", status=status
+    )
+    second_target_xml = render_scenario("callee.xml.j2", scenario_name=f"{destination}-second")
+
+    run_sipp_failover(caller_xml, first_target_xml, second_target_xml)
+
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+def test_b2bua_sipp_target_timeout_fails_over(sbc_engine, render_scenario, run_sipp_failover):
+    caller_xml = render_scenario(
+        "caller.xml.j2", scenario_name="failover-timeout-caller", destination="failover-timeout", holds_ms=[100]
+    )
+    first_target_xml = render_scenario("timeout_uas.xml.j2", scenario_name="failover-timeout-first")
+    second_target_xml = render_scenario("callee.xml.j2", scenario_name="failover-timeout-second")
+
+    run_sipp_failover(caller_xml, first_target_xml, second_target_xml)
+
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+@pytest.mark.parametrize(
+    ("destination", "status", "send_progress"),
+    [("failover-progress", 503, True), ("failover-486", 486, False)],
+    ids=["progress-then-failure", "busy"],
+)
+def test_b2bua_sipp_terminal_target_failure_does_not_try_successor(
+    sbc_engine, render_scenario, run_sipp_failover, destination, status, send_progress
+):
+    caller_xml = render_scenario(
+        "caller.xml.j2",
+        scenario_name=f"{destination}-caller",
+        destination=destination,
+        expected_status=status,
+    )
+    first_target_xml = render_scenario(
+        "failover_uas.xml.j2",
+        scenario_name=f"{destination}-first",
+        status=status,
+        send_progress=send_progress,
+    )
+    second_target_xml = render_scenario("idle_uas.xml.j2", scenario_name=f"{destination}-second")
+
+    run_sipp_failover(caller_xml, first_target_xml, second_target_xml)
+
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
 def test_b2bua_stale_target_deadline_does_not_end_replacement_attempt(sbc_engine, ports):
     caller = _RawSipPeer(ports.sbc_port)
     first_target = _RawSipPeer(ports.sbc_port, ports.first_target_port)
