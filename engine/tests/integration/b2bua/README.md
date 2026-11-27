@@ -55,6 +55,32 @@ Its policy cases cover allowed, source-CIDR-rejected (`403`), dial-pattern,
 and registered-user routes; they share the same engine fixture and use
 separate dialed destinations so their state stays isolated.
 
+## Setup failover policy and invariants
+
+Route targets are tried in their configured order. Each target has an
+independent setup deadline: `timeout_ms` is expressed in milliseconds, and an
+omitted or zero value uses the default of **4,000 ms**. A deadline that expires
+before progress is received ends that B-leg with `408` and proceeds to the next
+target, when one is available.
+
+Failover is deliberately limited to the pre-`18x` phase. Before the SBC
+receives any `180` or `183`, it tries the next SIP target after a timeout,
+transport failure, or one of these final responses: `408`, `500`, `502`,
+`503`, or `504`. Any other final response is terminal. Once a `180` or `183`
+has been received, no outcome can select a successor: the active target's
+final response or deadline is returned to the caller. This preserves the
+caller's early-dialog semantics; it never receives progress from one target
+and a final answer from another. Registered targets are also non-failoverable.
+
+Every retry is a fresh outbound attempt. The failed B-leg is detached and its
+invite-session and dialog `mod_data` slots are cleared before a replacement
+B-leg claims its own slots. The associated media bridge is closed and recreated
+as well, so no RTP sockets, negotiated media state, or callbacks from the
+failed leg can bleed into the next target. On final call teardown, both legs'
+invite-session and dialog slots are cleared before the `CallSession` is
+destroyed. These ownership rules keep PJSIP callbacks from recovering a
+freed session through stale `mod_data` pointers.
+
 ## Adding a new scenario
 
 Scenario XML lives in `templates/*.xml.j2` (Jinja2), rendered per test case by
