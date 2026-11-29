@@ -75,11 +75,15 @@ void on_inv_state_changed(pjsip_inv_session* inv, pjsip_event* event) {
 
     // NOLINTBEGIN(cppcoreguidelines-pro-type-union-access) — PJSIP C event API
     pjsip_rx_data* rdata = nullptr;
-    if (event != nullptr && event->type == PJSIP_EVENT_TSX_STATE && event->body.tsx_state.type == PJSIP_EVENT_RX_MSG) {
-        rdata = event->body.tsx_state.src.rdata;
+    auto source = PJSIP_EVENT_UNKNOWN;
+    if (event != nullptr && event->type == PJSIP_EVENT_TSX_STATE) {
+        source = event->body.tsx_state.type;
+        if (source == PJSIP_EVENT_RX_MSG) {
+            rdata = event->body.tsx_state.src.rdata;
+        }
     }
     // NOLINTEND(cppcoreguidelines-pro-type-union-access)
-    router->on_inv_state_changed(inv, rdata);
+    router->on_inv_state_changed(inv, rdata, source);
 }
 
 void on_inv_new_session(pjsip_inv_session* /*inv*/, pjsip_event* /*e*/) {}

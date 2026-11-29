@@ -17,6 +17,7 @@
 #include "sip/engine_stores.hpp"
 #include "sip/sm/leg.hpp"
 #include "sip/call/dialog_actions.hpp"
+#include "sip/call/outbound_attempt_timer.hpp"
 #include "sip/call/setup_actions.hpp"
 #include "net/rtp/media_bridge.hpp"
 #include "sip/sm/dialog_sm_runner.hpp"
@@ -111,6 +112,9 @@ public:
         leg(Leg::kCallee).disconnected_ = false;
         claim_mod_data(inv);
     }
+    OutboundAttemptTimer& outbound_attempt_timer() { return outbound_attempt_timer_; }
+    // Detaches a PJSIP-owned outbound attempt so late callbacks cannot recover this session.
+    void discard_outbound_attempt();
 
     // Indexed access for call sites that resolve "which leg" generically
     // (as opposed to a call site that always means one specific leg, which
@@ -132,6 +136,7 @@ public:
     // Request-URI and offer SDP of the original inbound INVITE — extracted from
     // rx_data once, at construction, and read-only from then on.
     [[nodiscard]] const std::string& caller_offer_sdp() const { return caller_offer_sdp_; }
+    [[nodiscard]] pj_uint32_t inbound_max_forwards() const { return inbound_max_forwards_; }
     [[nodiscard]] const std::string& request_uri() const { return request_uri_; }
     [[nodiscard]] const std::string& caller_uri() const { return caller_uri_; }
     [[nodiscard]] const std::string& caller_display_name() const { return caller_display_name_; }
@@ -166,6 +171,7 @@ private:
     friend struct CallSessionTestAccess;
 
     void send_call_updated();
+    [[nodiscard]] std::shared_ptr<MediaBridge> make_media_bridge() const;
     void claim_mod_data(pjsip_inv_session* inv) {
         if (inv != nullptr && ctx_->module_id_ >= 0) {
             // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index) - PJSIP C API, not a constant expr
@@ -195,6 +201,7 @@ private:
     PjContext* ctx_;
     CallManager* call_manager_;
     pj_pool_t* pool_ = nullptr;
+    boost::asio::any_io_executor executor_;
 
     std::array<CallLeg, 2> legs_;
 
@@ -202,6 +209,7 @@ private:
 
     std::string caller_offer_sdp_;
     pjsip_rx_data* current_rdata_;
+    pj_uint32_t inbound_max_forwards_;
 
     std::string request_uri_;
     std::string caller_uri_;
@@ -217,6 +225,7 @@ private:
     DialogSmRunner dialog_sm_;
 
     std::unique_ptr<OfferAnswerExchange> exchange_;
+    OutboundAttemptTimer outbound_attempt_timer_;
     std::string negotiated_offer_;
     std::string negotiated_answer_;
 

@@ -26,6 +26,14 @@ struct CallSessionTestAccess {
     static std::optional<std::chrono::steady_clock::time_point>& hold_started_at(CallSession& session) {
         return session.hold_started_at_;
     }
+
+    static std::chrono::steady_clock::time_point outbound_attempt_timer_expiry(const CallSession& session) {
+        return session.outbound_attempt_timer_.timer_.expiry();
+    }
+
+    static std::size_t outbound_attempt_timeout_count(const CallSession& session) {
+        return session.outbound_attempt_timer_.deadline_->timeout_count_;
+    }
 };
 
 struct SipRequestActionsTestAccess {
@@ -514,6 +522,257 @@ TEST_CASE("make_aor composes user@host", "[extract_utils]") {
     CHECK(make_aor("alice", "sbc.local") == "alice@sbc.local");
 }
 
+TEST_CASE("extract_user_from_aor extracts the user from a bare AOR", "[extract_utils]") {
+    CHECK(extract_user_from_aor("alice@sbc.local") == "alice");
+    CHECK(extract_user_from_aor("sbc.local").empty());
+    CHECK(extract_user_from_aor("@sbc.local").empty());
+}
+
+TEST_CASE("SetupActions matches a route source user from a registered AOR", "[setup_actions]") {
+    constexpr int kRoutePort = 5070;
+    constexpr char kSourceAddress[] = "198.51.100.25";
+    boost::asio::io_context ioc;
+    PjContext context;
+    context.endpt_ = kPjEndpoint.get();
+    RoutesStore routes;
+    Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
+    snapshot.routes.emplace_back(
+        Protocols::SipRouteRule{
+            .id = "alice-source",
+            .match = {.dest_pattern = "bob", .source_cidr = {}, .source_user = "alice"},
+            .action = Protocols::SipRouteAction::kRoute,
+            .priority = 1,
+            .targets =
+                {
+                    {
+                        .kind = Protocols::SipRouteTargetKind::kSip,
+                        .address = "203.0.113.10",
+                        .port = kRoutePort,
+                        .codec = std::nullopt,
+                    },
+                    {
+                        .kind = Protocols::SipRouteTargetKind::kSip,
+                        .address = "203.0.113.11",
+                        .port = kRoutePort,
+                        .codec = std::nullopt,
+                    },
+                },
+        });
+    REQUIRE(routes.set_snapshot(std::move(snapshot)));
+    UsersStore users;
+    BindingStore bindings;
+    const auto now = std::chrono::steady_clock::now();
+    REQUIRE(
+        bindings.apply_contacts(
+            "alice@sbc.local",
+            {Binding{
+                .contact_uri_ = "sip:alice@192.0.2.25",
+                .source_address_ = kSourceAddress,
+                .source_port_ = 5060,
+                .transport_ = "udp",
+                .call_id_ = "register-1",
+                .cseq_ = 1,
+                .expires_at_ = now + std::chrono::minutes(1),
+                .refreshed_at_ = now,
+                .mirrored_at_ = {},
+            }}) == BindingStore::ApplyResult::kApplied);
+    CallManager manager;
+    const ScopedPool pool;
+    auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    std::memcpy(request.pkt_info.src_name, kSourceAddress, sizeof(kSourceAddress));
+    auto* session = manager.create_session(
+        "source-user-route",
+        &context,
+        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        ioc.get_executor(),
+        &request);
+
+    session->setup_actions().begin_setup();
+    const auto resolution = session->setup_actions().resolve_route();
+
+    CHECK(resolution.kind_ == RouteResolution::Kind::kFound);
+    CHECK(resolution.attempt_.destination_ == "sip:bob@203.0.113.10:5070");
+    session->clear_rdata();
+    const auto successor = session->setup_actions().resolve_route(1);
+    CHECK(successor.kind_ == RouteResolution::Kind::kFound);
+    CHECK(successor.attempt_.destination_ == "sip:bob@203.0.113.11:5070");
+    manager.schedule_remove("source-user-route");
+    manager.purge_scheduled();
+}
+
+TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", "[setup_actions]") {
+    boost::asio::io_context ioc;
+    PjContext context;
+    context.endpt_ = kPjEndpoint.get();
+    RoutesStore routes;
+    Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
+    snapshot.routes.emplace_back(
+        Protocols::SipRouteRule{
+            .id = "ordered-targets",
+            .match = {.dest_pattern = "bob", .source_cidr = {}, .source_user = std::nullopt},
+            .action = Protocols::SipRouteAction::kRoute,
+            .priority = 1,
+            .targets =
+                {
+                    {.kind = Protocols::SipRouteTargetKind::kSip,
+                     .address = "203.0.113.10",
+                     .port = 5070,
+                     .codec = std::nullopt,
+                     .timeout_ms = 2500},
+                    {.kind = Protocols::SipRouteTargetKind::kSip,
+                     .address = "203.0.113.11",
+                     .port = 5080,
+                     .codec = std::nullopt,
+                     .timeout_ms = 0},
+                },
+        });
+    REQUIRE(routes.set_snapshot(std::move(snapshot)));
+    UsersStore users;
+    BindingStore bindings;
+    CallManager manager;
+    const ScopedPool pool;
+    auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    auto* session = manager.create_session(
+        "ordered-route",
+        &context,
+        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        ioc.get_executor(),
+        &request);
+
+    session->setup_actions().begin_setup();
+    const auto first = session->setup_actions().resolve_route(0);
+    const auto second = session->setup_actions().resolve_route(1);
+
+    REQUIRE(first.kind_ == RouteResolution::Kind::kFound);
+    CHECK(first.attempt_.target_kind_ == Protocols::SipRouteTargetKind::kSip);
+    CHECK(first.attempt_.timeout_ms_ == 2500);
+    CHECK(first.attempt_.destination_ == "sip:bob@203.0.113.10:5070");
+    CHECK(first.attempt_.failoverable_);
+    REQUIRE(second.kind_ == RouteResolution::Kind::kFound);
+    CHECK(second.attempt_.timeout_ms_ == 4000);
+    CHECK(second.attempt_.destination_ == "sip:bob@203.0.113.11:5080");
+    CHECK(second.attempt_.failoverable_);
+    CHECK(session->setup_actions().resolve_route(2).kind_ == RouteResolution::Kind::kFailed);
+    manager.schedule_remove("ordered-route");
+    manager.purge_scheduled();
+}
+
+TEST_CASE("SetupActions resolves a registered route target through its live binding", "[setup_actions]") {
+    constexpr int kRegisteredPort = 5070;
+    boost::asio::io_context ioc;
+    PjContext context;
+    context.endpt_ = kPjEndpoint.get();
+    RoutesStore routes;
+    Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
+    snapshot.routes.emplace_back(
+        Protocols::SipRouteRule{
+            .id = "registered-alice",
+            .match = {.dest_pattern = "bob", .source_cidr = {}, .source_user = std::nullopt},
+            .action = Protocols::SipRouteAction::kRoute,
+            .priority = 1,
+            .targets = {Protocols::SipRouteTarget{
+                .kind = Protocols::SipRouteTargetKind::kRegistered,
+                .address = "alice@sbc.local",
+                .codec = std::nullopt,
+            }},
+        });
+    REQUIRE(routes.set_snapshot(std::move(snapshot)));
+    UsersStore users;
+    BindingStore bindings;
+    const auto now = std::chrono::steady_clock::now();
+    REQUIRE(
+        bindings.apply_contacts(
+            "alice@sbc.local",
+            {Binding{
+                .contact_uri_ = "sip:alice@192.0.2.25",
+                .source_address_ = "198.51.100.25",
+                .source_port_ = kRegisteredPort,
+                .transport_ = "udp",
+                .call_id_ = "register-1",
+                .cseq_ = 1,
+                .expires_at_ = now + std::chrono::minutes(1),
+                .refreshed_at_ = now,
+                .mirrored_at_ = {},
+            }}) == BindingStore::ApplyResult::kApplied);
+    CallManager manager;
+    const ScopedPool pool;
+    auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    auto* session = manager.create_session(
+        "registered-route",
+        &context,
+        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        ioc.get_executor(),
+        &request);
+
+    session->setup_actions().begin_setup();
+    const auto resolution = session->setup_actions().resolve_route();
+
+    CHECK(resolution.kind_ == RouteResolution::Kind::kFound);
+    CHECK(resolution.attempt_.target_kind_ == Protocols::SipRouteTargetKind::kRegistered);
+    CHECK(resolution.attempt_.timeout_ms_ == 4000);
+    CHECK(resolution.attempt_.destination_ == "sip:bob@198.51.100.25:5070");
+    CHECK_FALSE(resolution.attempt_.failoverable_);
+    manager.schedule_remove("registered-route");
+    manager.purge_scheduled();
+}
+
+TEST_CASE("SetupActions fails registered route targets without a live binding", "[setup_actions]") {
+    boost::asio::io_context ioc;
+    PjContext context;
+    context.endpt_ = kPjEndpoint.get();
+    RoutesStore routes;
+    Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
+    snapshot.routes.emplace_back(
+        Protocols::SipRouteRule{
+            .id = "registered-alice",
+            .match = {.dest_pattern = "bob", .source_cidr = {}, .source_user = std::nullopt},
+            .action = Protocols::SipRouteAction::kRoute,
+            .priority = 1,
+            .targets = {Protocols::SipRouteTarget{
+                .kind = Protocols::SipRouteTargetKind::kRegistered,
+                .address = "alice@sbc.local",
+                .codec = std::nullopt,
+            }},
+        });
+    REQUIRE(routes.set_snapshot(std::move(snapshot)));
+    UsersStore users;
+    BindingStore bindings;
+    CallManager manager;
+    const ScopedPool pool;
+    auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    auto* session = manager.create_session(
+        "expired-registered-route",
+        &context,
+        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        ioc.get_executor(),
+        &request);
+
+    session->setup_actions().begin_setup();
+    const auto missing_resolution = session->setup_actions().resolve_route();
+    CHECK(missing_resolution.kind_ == RouteResolution::Kind::kFailed);
+
+    const auto now = std::chrono::steady_clock::now();
+    REQUIRE(
+        bindings.apply_contacts(
+            "alice@sbc.local",
+            {Binding{
+                .contact_uri_ = "sip:alice@192.0.2.25",
+                .source_address_ = "198.51.100.25",
+                .source_port_ = 5070,
+                .transport_ = "udp",
+                .call_id_ = "register-1",
+                .cseq_ = 1,
+                .expires_at_ = now - std::chrono::seconds(1),
+                .refreshed_at_ = now - std::chrono::minutes(1),
+                .mirrored_at_ = {},
+            }}) == BindingStore::ApplyResult::kApplied);
+    const auto expired_resolution = session->setup_actions().resolve_route();
+
+    CHECK(expired_resolution.kind_ == RouteResolution::Kind::kFailed);
+    manager.schedule_remove("expired-registered-route");
+    manager.purge_scheduled();
+}
+
 TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][call_session]") {
     constexpr int kTestRoutePort = 5060;
     boost::asio::io_context ioc;
@@ -521,10 +780,24 @@ TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][
     context.endpt_ = kPjEndpoint.get();
     RoutesStore routes;
     Protocols::SipRouteSnapshot snapshot;
-    snapshot.routes.emplace(
-        1,
-        Protocols::SipRouteRule{.uri = "*", .sip_address = "192.0.2.1", .port = kTestRoutePort, .codec = std::nullopt});
-    routes.set_snapshot(std::move(snapshot));
+    snapshot.schema_version = 2;
+    snapshot.routes.emplace_back(
+        Protocols::SipRouteRule{
+            .id = "catch-all",
+            .match = {.dest_pattern = "_.", .source_cidr = {}, .source_user = std::nullopt},
+            .action = Protocols::SipRouteAction::kRoute,
+            .priority = 1,
+            .targets =
+                {
+                    Protocols::SipRouteTarget{
+                        .kind = Protocols::SipRouteTargetKind::kSip,
+                        .address = "192.0.2.1",
+                        .port = kTestRoutePort,
+                        .codec = std::nullopt,
+                    },
+                },
+        });
+    REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
@@ -598,6 +871,151 @@ TEST_CASE("CallSession releases a leg's mod_data slot on destruction", "[call_se
     CHECK(callee_inv.mod_data[0] == nullptr);
     CHECK(caller_dialog.mod_data[0] == nullptr);
     CHECK(callee_dialog.mod_data[0] == nullptr);
+}
+
+TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call_session]") {
+    boost::asio::io_context ioc;
+    PjContext context;
+    context.endpt_ = kPjEndpoint.get();
+    context.module_id_ = 0;
+    RoutesStore routes;
+    UsersStore users;
+    BindingStore bindings;
+    CallManager manager;
+    const ScopedPool pool;
+    auto request = parse_rdata(pool.get(), kInviteWithSdp);
+
+    pjsip_dialog caller_dialog{};
+    pjsip_dialog old_callee_dialog{};
+    pjsip_dialog replacement_callee_dialog{};
+    pjsip_inv_session caller_inv{};
+    pjsip_inv_session old_callee_inv{};
+    pjsip_inv_session replacement_callee_inv{};
+    caller_inv.dlg = &caller_dialog;
+    old_callee_inv.dlg = &old_callee_dialog;
+    replacement_callee_inv.dlg = &replacement_callee_dialog;
+
+    auto* session = manager.create_session(
+        "mod-data-attempt-replacement",
+        &context,
+        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        ioc.get_executor(),
+        &request);
+    session->set_inv_caller(&caller_inv);
+    session->set_inv_callee(&old_callee_inv);
+    session->leg(Leg::kCallee).disconnected_ = true;
+    session->leg(Leg::kCallee).codec_ = Sdp::AudioCodecInfo{.payload_type_ = 0, .name_ = "PCMU", .clock_rate_ = 8000};
+    session->leg(Leg::kCallee).dtmf_pt_ = 101;
+    session->apply_media_direction(Leg::kCallee, Sdp::MediaDirection::kInactive);
+
+    session->discard_outbound_attempt();
+
+    CHECK(caller_inv.mod_data[0] == session);
+    CHECK(caller_dialog.mod_data[0] == session);
+    CHECK(old_callee_inv.mod_data[0] == nullptr);
+    CHECK(old_callee_dialog.mod_data[0] == nullptr);
+    CHECK(session->inv_callee() == nullptr);
+    CHECK(session->leg(Leg::kCallee).dialog_ == nullptr);
+    CHECK_FALSE(session->leg(Leg::kCallee).disconnected_);
+    CHECK_FALSE(session->leg(Leg::kCallee).codec_.has_value());
+    CHECK_FALSE(session->leg(Leg::kCallee).dtmf_pt_.has_value());
+    CHECK(session->leg(Leg::kCallee).media_direction_ == Sdp::MediaDirection::kSendRecv);
+
+    session->discard_outbound_attempt();
+    CHECK(old_callee_inv.mod_data[0] == nullptr);
+    CHECK(old_callee_dialog.mod_data[0] == nullptr);
+
+    session->set_inv_callee(&replacement_callee_inv);
+    CHECK(replacement_callee_inv.mod_data[0] == session);
+    CHECK(replacement_callee_dialog.mod_data[0] == session);
+
+    manager.schedule_remove("mod-data-attempt-replacement");
+    manager.purge_scheduled();
+
+    CHECK(caller_inv.mod_data[0] == nullptr);
+    CHECK(caller_dialog.mod_data[0] == nullptr);
+    CHECK(replacement_callee_inv.mod_data[0] == nullptr);
+    CHECK(replacement_callee_dialog.mod_data[0] == nullptr);
+}
+
+TEST_CASE("CallSession invalidates replaced outbound attempt generations", "[call_session]") {
+    boost::asio::io_context ioc;
+    PjContext context;
+    context.endpt_ = kPjEndpoint.get();
+    RoutesStore routes;
+    UsersStore users;
+    BindingStore bindings;
+    CallManager manager;
+    const ScopedPool pool;
+    auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    auto* session = manager.create_session(
+        "attempt-generation",
+        &context,
+        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        ioc.get_executor(),
+        &request);
+
+    using namespace std::chrono_literals;
+
+    const auto first_generation = session->outbound_attempt_timer().arm(1s);
+    CHECK(first_generation == 1);
+    CHECK(session->outbound_attempt_timer().is_current(first_generation));
+    CHECK(CallSessionTestAccess::outbound_attempt_timer_expiry(*session) > std::chrono::steady_clock::now());
+
+    session->discard_outbound_attempt();
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(first_generation));
+
+    const auto second_generation = session->outbound_attempt_timer().arm(1s);
+    CHECK(second_generation == first_generation + 1);
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(first_generation));
+    CHECK(session->outbound_attempt_timer().is_current(second_generation));
+
+    session->outbound_attempt_timer().cancel();
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(second_generation));
+
+    manager.schedule_remove("attempt-generation");
+    manager.purge_scheduled();
+}
+
+TEST_CASE("CallSession reports only active outbound attempt deadlines", "[call_session]") {
+    boost::asio::io_context ioc;
+    PjContext context;
+    context.endpt_ = kPjEndpoint.get();
+    RoutesStore routes;
+    UsersStore users;
+    BindingStore bindings;
+    CallManager manager;
+    const ScopedPool pool;
+    auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    auto* session = manager.create_session(
+        "attempt-deadline",
+        &context,
+        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        ioc.get_executor(),
+        &request);
+
+    using namespace std::chrono_literals;
+    const auto generation = session->outbound_attempt_timer().arm(1ms);
+    CHECK(session->outbound_attempt_timer().is_current(generation));
+    ioc.run();
+    CHECK(CallSessionTestAccess::outbound_attempt_timeout_count(*session) == 1);
+
+    ioc.restart();
+    const auto replacement = session->outbound_attempt_timer().arm(1ms);
+    session->discard_outbound_attempt();
+    ioc.run();
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(replacement));
+    CHECK(CallSessionTestAccess::outbound_attempt_timeout_count(*session) == 1);
+
+    ioc.restart();
+    const auto cancelled = session->outbound_attempt_timer().arm(1ms);
+    session->outbound_attempt_timer().cancel();
+    ioc.run();
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(cancelled));
+    CHECK(CallSessionTestAccess::outbound_attempt_timeout_count(*session) == 1);
+
+    manager.schedule_remove("attempt-deadline");
+    manager.purge_scheduled();
 }
 
 TEST_CASE("CallSession pauses RTP inactivity during hold and restarts it on resume", "[call_session][hold]") {
