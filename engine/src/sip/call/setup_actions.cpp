@@ -5,6 +5,7 @@
 #include <format>
 #include <iterator>
 #include <utility>
+#include <pjsip/sip_transaction.h>
 #include <pjsip_ua.h>
 
 #include "sip/call/call_manager.hpp"
@@ -268,7 +269,15 @@ ExchangeOutcome SetupActions::abort_timed_out_attempt() {
     if (session_.exchange() != nullptr) {
         session_.exchange()->stop();
     }
-    Inv::end_session(session_.inv_callee(), PJSIP_SC_REQUEST_TIMEOUT);
+    auto* inv = session_.inv_callee();
+    if (inv != nullptr && inv->invite_tsx != nullptr && inv->invite_tsx->status_code < PJSIP_SC_TRYING) {
+        // Keep the transaction alive for late responses while CANCEL is deferred.
+        const auto status = pjsip_tsx_stop_retransmit(inv->invite_tsx);
+        if (status != PJ_SUCCESS) {
+            Log::sip()->warn("[{}] stopping timed-out INVITE retransmissions failed ({})", session_.call_id(), status);
+        }
+    }
+    Inv::end_session(inv, PJSIP_SC_REQUEST_TIMEOUT);
     session_.discard_outbound_attempt();
     return ExchangeOutcome::kRolledBack;
 }

@@ -1166,6 +1166,8 @@ def test_b2bua_target_timeout_fails_over_to_next_target(sbc_engine, ports, after
         successor_call_id = _header_value(outbound.text, "Call-ID")
         assert first_call_id != successor_call_id
         assert time.monotonic() - started >= 0.25
+        # The 300 ms route deadline precedes PJSIP's first 500 ms UDP retransmission.
+        silent_first_target.assert_no_request("INVITE", first_call_id, timeout_s=1.0)
         if after_teardown:
             _end_call_from_caller(caller, callee, incoming, successor_call_id)
             assert _wait_for_log(sbc_engine, f"[{incoming.call_id}] CallSession destroyed", 0), sbc_engine.log_tail()
