@@ -1,11 +1,48 @@
 // NOLINTBEGIN(cppcoreguidelines-avoid-do-while,readability-function-cognitive-complexity,misc-use-anonymous-namespace)
 #include <algorithm>
+#include <queue>
 #include <catch2/catch_test_macros.hpp>
 
+#include "sip/sm/setup_sm.hpp"
 #include "sip/sm/setup_sm_runner.hpp"
 #include "mock_sbc_actions.hpp"
 
 namespace SbcEngine {
+
+TEST_CASE("Setup drains route retry and cleanup without nested dispatch", "[setup_sm]") {
+    // SML holds this lock across process_event() and its queued follow-ups.
+    struct SetupDispatchLock {
+        void lock() {
+            REQUIRE_FALSE(locked_);
+            locked_ = true;
+        }
+
+        void unlock() { locked_ = false; }
+
+        bool locked_ = false;
+    };
+
+    MockSetupActions actions;
+    constexpr std::uint64_t kGeneration = 1;
+    actions.active_attempt_generation_ = kGeneration;
+    Sml::sm<SetupSm<ISetupActions>, Sml::process_queue<std::queue>, Sml::thread_safe<SetupDispatchLock>> machine(
+        static_cast<ISetupActions&>(actions));
+    REQUIRE(machine.process_event(Setup::Requested{}));
+    actions.reset();
+    std::vector<std::string> expected_calls;
+
+    SECTION("Outbound timer expiry") {
+        static_cast<void>(machine.process_event(Setup::AttemptTimedOut{kGeneration}));
+        expected_calls.emplace_back("abort_timed_out_attempt");
+    }
+    SECTION("Outbound exchange rollback") {
+        REQUIRE(machine.process_event(Setup::ExchangeFinished{ExchangeOutcome::kRolledBack}));
+    }
+
+    expected_calls.insert(expected_calls.end(), {"resolve_route:1", "route_failed", "terminate_call", "cleanup"});
+    CHECK(machine.is(Sml::state<Setup::Done>));
+    CHECK(actions.calls_ == expected_calls);
+}
 
 TEST_CASE("Setup starts an exchange and establishes only on commit", "[setup_sm]") {
     MockSetupActions actions;
