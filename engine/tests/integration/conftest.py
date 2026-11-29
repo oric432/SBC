@@ -118,6 +118,8 @@ class RoutesStubServer:
         self._routes: list[RouteRule] = []
         self._users: list[SipUserFixture] = []
         self._lock = threading.Lock()
+        self._call_terminated: list[dict] = []
+        self._call_terminated_received = threading.Condition(self._lock)
         stub = self
 
         class Handler(socketserver.BaseRequestHandler):
@@ -254,6 +256,11 @@ class RoutesStubServer:
                         } or not envelope.get(message_type):
                             continue
 
+                        if message_type == "call_terminated":
+                            with stub._call_terminated_received:
+                                stub._call_terminated.append(envelope["call_terminated"])
+                                stub._call_terminated_received.notify_all()
+
                         ack = json.dumps(
                             {"type": "ack", "success": True}, separators=(",", ":")
                         ).encode()
@@ -294,6 +301,15 @@ class RoutesStubServer:
     def set_users(self, users: list[SipUserFixture]) -> None:
         with self._lock:
             self._users = list(users)
+
+    def wait_for_call_terminated(self, call_id: str, timeout_s: float = 5.0) -> dict:
+        def matching_event() -> dict | None:
+            return next((event for event in self._call_terminated if event["sip_call_id"] == call_id), None)
+
+        with self._call_terminated_received:
+            event = self._call_terminated_received.wait_for(matching_event, timeout=timeout_s)
+        assert event is not None, f"timed out waiting for call_terminated for {call_id}"
+        return event
 
     def stop(self) -> None:
         self._server.shutdown()

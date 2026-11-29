@@ -1025,6 +1025,7 @@ class _RawSipPeer:
             486: "Busy Here",
             487: "Request Terminated",
             408: "Request Timeout",
+            503: "Service Unavailable",
         }
         to_line = _header_line(request.text, "To")
         if to_tag is not None and ";tag=" not in to_line:
@@ -1171,6 +1172,38 @@ def test_b2bua_target_408_fails_over_to_next_target(sbc_engine, ports):
         callee.close()
 
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+def test_b2bua_reports_final_target_failure(sbc_engine, ports, routes_stub_server):
+    if sbc_engine.process is None:
+        pytest.skip("requires termination events from the control-plane stub")
+
+    caller = _RawSipPeer(ports.sbc_port)
+    first_target = _RawSipPeer(ports.sbc_port, ports.first_target_port)
+    second_target = _RawSipPeer(ports.sbc_port, ports.callee_port)
+    try:
+        incoming = caller.invite(destination="failover-503")
+        first_outbound = first_target.request("INVITE")
+        first_target.reply(first_outbound, 503, to_tag="first-target")
+        first_target.request("ACK", _header_value(first_outbound.text, "Call-ID"))
+
+        second_outbound = second_target.request("INVITE")
+        second_target.reply(second_outbound, 486, to_tag="second-target")
+        incoming.final = caller._receive(
+            lambda message: (_sip_status(message) or 0) >= 200
+            and _sip_cseq(message)[1] == "INVITE"
+            and _header_value(message, "Call-ID") == incoming.call_id
+        ).text
+        caller.ack(incoming)
+        assert _sip_status(incoming.final) == 486, incoming.final
+
+        terminated = routes_stub_server.wait_for_call_terminated(incoming.call_id)
+        assert terminated["status"] == "Failed", terminated
+        assert terminated["failure_reason"] == "callee rejected the call with 486", terminated
+    finally:
+        caller.close()
+        first_target.close()
+        second_target.close()
 
 
 @pytest.mark.parametrize("status", [408, 503, 500, 502, 504])
