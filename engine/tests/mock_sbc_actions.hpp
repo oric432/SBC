@@ -28,6 +28,7 @@ public:
     ExchangeOutcome timeout_result_ = ExchangeOutcome::kRolledBack;
     std::optional<std::uint64_t> active_attempt_generation_;
     bool cancellation_complete_ = false;
+    bool progress_relay_succeeds_ = true;
     bool early_media_relayed_ = false;
     int last_relayed_status_code_ = 0;
 
@@ -61,13 +62,17 @@ public:
     static int mirrored_progress_code(int status_code) {
         return status_code == kSessionProgress ? kSessionProgress : kRinging;
     }
-    void report_progress(int status_code, bool has_early_answer) override {
+    bool report_progress(int status_code, bool has_early_answer) override {
         calls_.push_back(
             "report_progress:" + std::to_string(status_code) + ":" + (has_early_answer ? "early" : "none"));
+        if (!progress_relay_succeeds_) {
+            return false;
+        }
         if (has_early_answer) {
             early_media_relayed_ = true;
         }
-        last_relayed_status_code_ = mirrored_progress_code(status_code);
+        last_relayed_status_code_ = has_early_answer ? kSessionProgress : mirrored_progress_code(status_code);
+        return true;
     }
     [[nodiscard]] bool is_new_progress(int status_code, bool has_early_answer) const override {
         const bool has_unrelayed_early_answer = has_early_answer && !early_media_relayed_;

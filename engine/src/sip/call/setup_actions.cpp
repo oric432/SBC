@@ -286,22 +286,21 @@ int mirrored_progress_code(int status_code) {
 }
 } // namespace
 
-void SetupActions::report_progress(int status_code, bool has_early_answer) {
+bool SetupActions::report_progress(int status_code, bool has_early_answer) {
     const pjmedia_sdp_session* early_sdp =
         has_early_answer && session_.exchange() != nullptr ? session_.exchange()->held_answer() : nullptr;
-    if (early_sdp != nullptr) {
-        if (Inv::answer(session_.inv_caller(), PJSIP_SC_PROGRESS, early_sdp)) {
-            session_.exchange()->mark_early_media_relayed();
-            last_relayed_status_code_ = PJSIP_SC_PROGRESS;
-        }
-        else {
+    const int code = early_sdp != nullptr ? PJSIP_SC_PROGRESS : mirrored_progress_code(status_code);
+    if (!Inv::answer(session_.inv_caller(), code, early_sdp)) {
+        if (early_sdp != nullptr) {
             Log::sip()->warn("[{}] failed to relay early media SDP to caller", session_.call_id());
         }
-        return;
+        return false;
     }
-    const int code = mirrored_progress_code(status_code);
-    Inv::answer(session_.inv_caller(), code);
+    if (early_sdp != nullptr) {
+        session_.exchange()->mark_early_media_relayed();
+    }
     last_relayed_status_code_ = code;
+    return true;
 }
 
 bool SetupActions::is_new_progress(int status_code, bool has_early_answer) const {

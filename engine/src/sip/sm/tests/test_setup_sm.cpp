@@ -104,6 +104,18 @@ TEST_CASE("Setup starts an exchange and establishes only on commit", "[setup_sm]
         REQUIRE(runner.process_event(Setup::ProgressReceived{.status_code_ = 183, .has_early_answer_ = false}));
         REQUIRE(std::ranges::count(actions.calls_, "report_progress:183:none") == 1);
     }
+    SECTION("With a retransmitted bodiless status change after a failed relay") {
+        const Setup::ProgressReceived ringing{.status_code_ = 180};
+        const Setup::ProgressReceived progress{.status_code_ = 183};
+        REQUIRE(runner.process_event(ringing));
+        actions.progress_relay_succeeds_ = false;
+        REQUIRE(runner.process_event(progress));
+        CHECK(runner.is_ringing());
+        actions.progress_relay_succeeds_ = true;
+        REQUIRE(runner.process_event(progress));
+        REQUIRE(runner.process_event(progress));
+        CHECK(std::ranges::count(actions.calls_, "report_progress:183:none") == 2);
+    }
     SECTION("Without progress") {}
     REQUIRE_FALSE(runner.is_established());
     REQUIRE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kCommitted}));
@@ -416,6 +428,46 @@ TEST_CASE("Setup retries the next route candidate only before progress", "[setup
     REQUIRE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kRolledBack}));
     REQUIRE(runner.is_done());
     REQUIRE_FALSE(actions.was_called("resolve_route:2"));
+}
+
+TEST_CASE("Setup failover depends on whether progress was relayed", "[setup_sm]") {
+    MockSetupActions actions;
+    actions.route_resolutions_ = {
+        {
+            .kind_ = RouteResolution::Kind::kFound,
+            .attempt_ = {.destination_ = "first", .required_codec_ = std::nullopt, .has_successor_ = true},
+        },
+        {
+            .kind_ = RouteResolution::Kind::kFound,
+            .attempt_ = {.destination_ = "second", .required_codec_ = std::nullopt},
+        },
+    };
+    const auto progress = GENERATE(
+        Setup::ProgressReceived{.status_code_ = 180},
+        (Setup::ProgressReceived{.status_code_ = 183, .has_early_answer_ = true}));
+
+    SetupSmRunner runner(actions, "setup");
+    REQUIRE(runner.process_event(Setup::Requested{}));
+    // A retryable callee response such as 503 is modeled as an exchange rollback.
+    const Setup::ExchangeFinished failure{ExchangeOutcome::kRolledBack};
+
+    SECTION("Failed relay allows failover") {
+        actions.progress_relay_succeeds_ = false;
+        REQUIRE(runner.process_event(progress));
+        CHECK_FALSE(runner.is_ringing());
+        REQUIRE(runner.process_event(failure));
+        CHECK(actions.was_called("start_exchange:second"));
+        CHECK_FALSE(actions.was_called("terminate_call"));
+        CHECK_FALSE(runner.is_done());
+    }
+    SECTION("Successful relay prevents failover") {
+        REQUIRE(runner.process_event(progress));
+        CHECK(runner.is_ringing());
+        REQUIRE(runner.process_event(failure));
+        CHECK_FALSE(actions.was_called("resolve_route:1"));
+        CHECK(actions.was_called("terminate_call"));
+        CHECK(runner.is_done());
+    }
 }
 
 TEST_CASE("Setup stops retrying when route candidates are exhausted", "[setup_sm]") {

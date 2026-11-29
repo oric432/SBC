@@ -29,6 +29,7 @@ using SetupSelfFireQueue = Sml::back::process<
     Setup::RouteRejected,
     Setup::LoopDetected,
     Setup::CodecMismatch,
+    Setup::ProgressRelayed,
     Setup::ExchangeFinished,
     Setup::CancellationCompleted,
     Setup::Cleanup>;
@@ -94,8 +95,14 @@ struct SetupSm {
                 result(Setup::ExchangeFinished{outcome});
             }
         };
-        const auto progress = [](const Setup::ProgressReceived& event, Context& actions) {
-            actions.report_progress(event.status_code_, event.has_early_answer_);
+        const auto first_progress =
+            [](const Setup::ProgressReceived& event, Context& actions, SetupSelfFireQueue result) {
+                if (actions.report_progress(event.status_code_, event.has_early_answer_)) {
+                    result(Setup::ProgressRelayed{});
+                }
+            };
+        const auto subsequent_progress = [](const Setup::ProgressReceived& event, Context& actions) {
+            static_cast<void>(actions.report_progress(event.status_code_, event.has_early_answer_));
         };
         const auto current_attempt_timeout = [](const Setup::AttemptTimedOut& event, const Context& actions) {
             return actions.is_current_outbound_attempt(event.generation_);
@@ -162,7 +169,8 @@ struct SetupSm {
 
              // Negotiating state
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::RetryRoute> / retry) = Sml::state<Setup::Routing>,
-             Sml::state<Setup::Negotiating> + (Sml::event<Setup::ProgressReceived>              / progress)    = Sml::state<Setup::Ringing>,
+             Sml::state<Setup::Negotiating> + (Sml::event<Setup::ProgressReceived> / first_progress),
+             Sml::state<Setup::Negotiating> + Sml::event<Setup::ProgressRelayed> = Sml::state<Setup::Ringing>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[committed]   / established) = Sml::state<Setup::Established>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[retryable]  / retry_next_candidate) = Sml::state<Setup::Routing>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[transport_failure] / route_failed) = Sml::state<Setup::Failed>,
@@ -177,7 +185,7 @@ struct SetupSm {
              // gets a second one out if it's a genuine change -- a newly
              // relayable early answer or a different bodiless status (see
              // #214) -- otherwise it's a retransmission of what we already sent.
-             Sml::state<Setup::Ringing>     + (Sml::event<Setup::ProgressReceived>[has_new_progress]  / progress) = Sml::state<Setup::Ringing>,
+             Sml::state<Setup::Ringing>     + (Sml::event<Setup::ProgressReceived>[has_new_progress]  / subsequent_progress) = Sml::state<Setup::Ringing>,
              Sml::state<Setup::Ringing>     + Sml::event<Setup::ProgressReceived>[!has_new_progress]                = Sml::state<Setup::Ringing>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[committed]   / established) = Sml::state<Setup::Established>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[transport_failure] / route_failed) = Sml::state<Setup::Failed>,

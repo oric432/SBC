@@ -46,7 +46,7 @@ public:
     // status_code_ is the callee's own provisional code (180/183/...);
     // has_early_answer_ says whether an early SDP answer is staged and ready
     // to relay (see OfferAnswerExchange::held_answer()).
-    virtual void report_progress(int status_code, bool has_early_answer) = 0;
+    virtual bool report_progress(int status_code, bool has_early_answer) = 0;
     // Whether report_progress(status_code, has_early_answer) would actually
     // change what the caller has already been sent -- guards SetupSm's
     // Ringing self-loop against relaying a retransmitted provisional again,
