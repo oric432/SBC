@@ -51,7 +51,7 @@
     ]]>
   </send>
 {% else %}
-  <recv response="200" rtd="true"></recv>
+  <recv response="200" rtd="true"{% if answer_timeout_ms is defined %} timeout="{{ answer_timeout_ms }}"{% endif %}></recv>
 
   <send>
     <![CDATA[

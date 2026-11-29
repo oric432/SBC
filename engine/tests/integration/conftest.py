@@ -385,11 +385,18 @@ def sip_users() -> list[SipUserFixture]:
 
 
 @pytest.fixture(scope="session")
-def sbc_engine(request, tmp_path_factory, routes_stub_server, sip_port, initial_routes, sip_users):
+def engine_command_prefix() -> list[str]:
+    return []
+
+
+@pytest.fixture(scope="session")
+def sbc_engine(
+    request, tmp_path_factory, routes_stub_server, sip_port, initial_routes, sip_users, engine_command_prefix
+):
     settings_overrides = getattr(request, "param", {})
     if request.config.getoption("--live-engine"):
-        if settings_overrides:
-            pytest.skip("settings overrides require an owned engine with controlled settings and captured logs")
+        if settings_overrides or engine_command_prefix:
+            pytest.skip("engine overrides require an owned engine with controlled settings and captured logs")
         _log.info(
             "--live-engine set: assuming SbcEngine + Backend are already running "
             "on port %d; skipping engine startup and route/user seeding "
@@ -420,7 +427,7 @@ def sbc_engine(request, tmp_path_factory, routes_stub_server, sip_port, initial_
 
     _log.info("starting SbcEngine...")
     process = subprocess.Popen(
-        [str(engine_binary)],
+        [*engine_command_prefix, str(engine_binary)],
         cwd=work_dir,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

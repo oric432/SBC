@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -42,6 +43,7 @@ class Ports:
     first_target_port: int = 5064
     raw_silent_target_port: int = 5065
     sipp_silent_target_port: int = 5066
+    transport_failure_target_port: int = 5067
     callee_media_port: int = 6006
     caller_media_port: int = 6002
 
@@ -54,6 +56,21 @@ def ports() -> Ports:
 @pytest.fixture(scope="session")
 def sip_port(ports: Ports) -> int:
     return ports.sbc_port
+
+
+@pytest.fixture(scope="session")
+def engine_command_prefix(request) -> list[str]:
+    if not getattr(request, "param", False):
+        return []
+    if request.config.getoption("--live-engine") or sys.platform != "linux":
+        pytest.skip("UDP fault injection requires a suite-owned Linux engine")
+
+    strace = shutil.which("strace")
+    if strace is None:
+        pytest.skip("UDP fault injection requires strace")
+
+    # The main thread sends 100 Trying, the initial outbound INVITE, and then its retransmission.
+    return [strace, "-D", "-s", "80", "-e", "trace=sendto", "-e", "inject=sendto:error=EACCES:when=3"]
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -121,6 +138,18 @@ def initial_routes(ports: Ports, registered_user: SipUserFixture) -> list[RouteR
         ),
         RouteRule(id="failover-408", dest_pattern="failover-408", priority=20, targets=failover_targets),
         RouteRule(id="failover-503", dest_pattern="failover-503", priority=20, targets=failover_targets),
+        RouteRule(id="failover-500", dest_pattern="failover-500", priority=20, targets=failover_targets),
+        RouteRule(id="failover-502", dest_pattern="failover-502", priority=20, targets=failover_targets),
+        RouteRule(id="failover-504", dest_pattern="failover-504", priority=20, targets=failover_targets),
+        RouteRule(
+            id="failover-transport",
+            dest_pattern="failover-transport",
+            priority=20,
+            targets=(
+                replace(first_target, port=ports.transport_failure_target_port, timeout_ms=10000),
+                failover_targets[1],
+            ),
+        ),
         RouteRule(id="failover-486", dest_pattern="failover-486", priority=20, targets=failover_targets),
         RouteRule(id="failover-stale", dest_pattern="failover-stale", priority=20, targets=failover_targets),
         RouteRule(id="failover-progress", dest_pattern="failover-progress", priority=20, targets=failover_targets),

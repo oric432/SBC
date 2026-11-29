@@ -1173,7 +1173,7 @@ def test_b2bua_target_408_fails_over_to_next_target(sbc_engine, ports):
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
-@pytest.mark.parametrize("status", [408, 503])
+@pytest.mark.parametrize("status", [408, 503, 500, 502, 504])
 def test_b2bua_sipp_final_target_failure_fails_over(
     sbc_engine, render_scenario, run_sipp_failover, status
 ):
@@ -1188,6 +1188,31 @@ def test_b2bua_sipp_final_target_failure_fails_over(
 
     run_sipp_failover(caller_xml, first_target_xml, second_target_xml)
 
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+@pytest.mark.parametrize("engine_command_prefix", [True], indirect=True, ids=["udp-send-error"])
+@pytest.mark.parametrize("sbc_engine", [{"logging": {"pjsip_level": "3"}}], indirect=True)
+def test_b2bua_sipp_transport_failure_fails_over(sbc_engine, ports, render_scenario, run_sipp_pair):
+    destination = "failover-transport"
+    caller_xml = render_scenario(
+        "caller.xml.j2",
+        scenario_name=f"{destination}-caller",
+        destination=destination,
+        holds_ms=[100],
+        answer_timeout_ms=2500,
+    )
+    second_target_xml = render_scenario("callee.xml.j2", scenario_name=f"{destination}-second")
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as first_target:
+        first_target.bind((ports.local_ip, ports.transport_failure_target_port))
+        run_sipp_pair(caller_xml, second_target_xml)
+
+    failure = _wait_for_log(sbc_engine, "(INJECTED)", sbc_engine.log_start)
+    assert failure is not None, sbc_engine.log_tail()
+    assert "INVITE sip:failover-transport@" in failure, failure
+    assert f"sin_port=htons({ports.transport_failure_target_port})" in failure, failure
+    assert "EACCES" in failure, failure
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 

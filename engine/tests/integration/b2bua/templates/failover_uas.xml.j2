@@ -46,7 +46,7 @@
 
   <send>
     <![CDATA[
-      SIP/2.0 {{ status }} {% if status == 408 %}Request Timeout{% elif status == 486 %}Busy Here{% else %}Service Unavailable{% endif %}
+      SIP/2.0 {{ status }} {{ {408: "Request Timeout", 486: "Busy Here", 500: "Server Internal Error", 502: "Bad Gateway", 503: "Service Unavailable", 504: "Server Time-out"}[status] }}
       Via: [$invite_via]
       [last_From:]
       To: [$invite_to];tag=[pid]SIPpTag01[call_number]
