@@ -136,6 +136,7 @@ public:
     // Request-URI and offer SDP of the original inbound INVITE — extracted from
     // rx_data once, at construction, and read-only from then on.
     [[nodiscard]] const std::string& caller_offer_sdp() const { return caller_offer_sdp_; }
+    [[nodiscard]] pj_uint32_t inbound_max_forwards() const { return inbound_max_forwards_; }
     [[nodiscard]] const std::string& request_uri() const { return request_uri_; }
     [[nodiscard]] const std::string& caller_uri() const { return caller_uri_; }
     [[nodiscard]] const std::string& caller_display_name() const { return caller_display_name_; }
@@ -208,6 +209,7 @@ private:
 
     std::string caller_offer_sdp_;
     pjsip_rx_data* current_rdata_;
+    pj_uint32_t inbound_max_forwards_;
 
     std::string request_uri_;
     std::string caller_uri_;

@@ -37,6 +37,9 @@ CallSession::CallSession(
     , media_bridge_(make_media_bridge())
     , caller_offer_sdp_(extract_sdp(rdata))
     , current_rdata_(rdata)
+    , inbound_max_forwards_(
+          rdata != nullptr && rdata->msg_info.max_fwd != nullptr ? rdata->msg_info.max_fwd->ivalue
+                                                                 : PJSIP_MAX_FORWARDS_VALUE)
     , request_uri_(extract_request_uri(rdata))
     , caller_uri_(extract_from_uri(rdata))
     , caller_display_name_(extract_from_display_name(rdata))

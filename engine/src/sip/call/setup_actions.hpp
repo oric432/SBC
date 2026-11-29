@@ -7,6 +7,7 @@
 #include <pjsip_ua.h>
 
 #include "protocols/call_event.hpp"
+#include "protocols/sip_routes.hpp"
 #include "protocols/supported_codecs.hpp"
 #include "sip/engine_stores.hpp"
 #include "sip/sm/i_setup_actions.hpp"
@@ -65,6 +66,7 @@ private:
     int last_relayed_status_code_ = 0;
     std::string_view failure_status_ = Protocols::CallStatus::kFailed;
     std::string failure_reason_;
+    std::optional<Protocols::SipRouteRule> selected_route_;
     std::optional<RouteAttempt> current_attempt_;
     std::optional<AttemptFailure> last_attempt_failure_;
 };

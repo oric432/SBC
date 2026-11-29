@@ -542,12 +542,21 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
             .match = {.dest_pattern = "bob", .source_cidr = {}, .source_user = "alice"},
             .action = Protocols::SipRouteAction::kRoute,
             .priority = 1,
-            .targets = {Protocols::SipRouteTarget{
-                .kind = Protocols::SipRouteTargetKind::kSip,
-                .address = "203.0.113.10",
-                .port = kRoutePort,
-                .codec = std::nullopt,
-            }},
+            .targets =
+                {
+                    {
+                        .kind = Protocols::SipRouteTargetKind::kSip,
+                        .address = "203.0.113.10",
+                        .port = kRoutePort,
+                        .codec = std::nullopt,
+                    },
+                    {
+                        .kind = Protocols::SipRouteTargetKind::kSip,
+                        .address = "203.0.113.11",
+                        .port = kRoutePort,
+                        .codec = std::nullopt,
+                    },
+                },
         });
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
@@ -578,10 +587,15 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
         ioc.get_executor(),
         &request);
 
+    session->setup_actions().begin_setup();
     const auto resolution = session->setup_actions().resolve_route();
 
     CHECK(resolution.kind_ == RouteResolution::Kind::kFound);
     CHECK(resolution.attempt_.destination_ == "sip:bob@203.0.113.10:5070");
+    session->clear_rdata();
+    const auto successor = session->setup_actions().resolve_route(1);
+    CHECK(successor.kind_ == RouteResolution::Kind::kFound);
+    CHECK(successor.attempt_.destination_ == "sip:bob@203.0.113.11:5070");
     manager.schedule_remove("source-user-route");
     manager.purge_scheduled();
 }
@@ -625,6 +639,7 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
         ioc.get_executor(),
         &request);
 
+    session->setup_actions().begin_setup();
     const auto first = session->setup_actions().resolve_route(0);
     const auto second = session->setup_actions().resolve_route(1);
 
@@ -689,6 +704,7 @@ TEST_CASE("SetupActions resolves a registered route target through its live bind
         ioc.get_executor(),
         &request);
 
+    session->setup_actions().begin_setup();
     const auto resolution = session->setup_actions().resolve_route();
 
     CHECK(resolution.kind_ == RouteResolution::Kind::kFound);
@@ -731,6 +747,7 @@ TEST_CASE("SetupActions fails registered route targets without a live binding", 
         ioc.get_executor(),
         &request);
 
+    session->setup_actions().begin_setup();
     const auto missing_resolution = session->setup_actions().resolve_route();
     CHECK(missing_resolution.kind_ == RouteResolution::Kind::kFailed);
 

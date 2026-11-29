@@ -954,7 +954,12 @@ class _RawSipPeer:
             self._pending.append(datagram)
 
     def invite(
-        self, *, destination: str = "service", replaces: str | None = None, early_only: bool = False
+        self,
+        *,
+        destination: str = "service",
+        replaces: str | None = None,
+        early_only: bool = False,
+        max_forwards: int = 70,
     ) -> _InboundDialog:
         call_id = f"raw-{uuid.uuid4().hex}@127.0.0.1"
         from_tag = f"peer-{uuid.uuid4().hex[:12]}"
@@ -973,6 +978,7 @@ class _RawSipPeer:
             extra_headers,
             _raw_sdp(41000),
             destination,
+            max_forwards=max_forwards,
         )
         self._sock.sendto(invite.encode(), self._sbc)
         return _InboundDialog(call_id, from_tag, invite)
@@ -1056,12 +1062,14 @@ class _RawSipPeer:
         extra_headers: list[str],
         body: str,
         destination: str = "service",
+        *,
+        max_forwards: int = 70,
     ) -> str:
         tagged_to = f";tag={to_tag}" if to_tag else ""
         lines = [
             f"{method} sip:{destination}@127.0.0.1:{self._sbc[1]} SIP/2.0",
             f"Via: SIP/2.0/UDP 127.0.0.1:{self._port};branch={branch}",
-            "Max-Forwards: 70",
+            f"Max-Forwards: {max_forwards}",
             f"From: <sip:peer@127.0.0.1:{self._port}>;tag={from_tag}",
             f"To: <sip:{destination}@127.0.0.1:{self._sbc[1]}>{tagged_to}",
             f"Call-ID: {call_id}",
@@ -1161,10 +1169,12 @@ def test_b2bua_target_408_fails_over_to_next_target(sbc_engine, ports):
     first_target = _RawSipPeer(ports.sbc_port, ports.first_target_port)
     callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
     try:
-        incoming = caller.invite(destination="failover-408")
+        incoming = caller.invite(destination="failover-408", max_forwards=7)
         first_outbound = first_target.request("INVITE")
+        assert _header_value(first_outbound.text, "Max-Forwards") == "6"
         first_target.reply(first_outbound, 408, to_tag=f"timeout-{uuid.uuid4().hex[:10]}")
         outbound = _answer_failover_attempt(caller, callee, incoming)
+        assert _header_value(outbound.text, "Max-Forwards") == "6"
         _end_call_from_caller(caller, callee, incoming, _header_value(outbound.text, "Call-ID"))
     finally:
         caller.close()

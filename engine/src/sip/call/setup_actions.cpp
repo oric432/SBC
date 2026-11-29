@@ -50,12 +50,6 @@ void SetupActions::begin_setup() {
     if (!Inv::answer_request(session_.inv_caller(), session_.current_rdata(), PJSIP_SC_TRYING)) {
         Log::sip()->warn("[{}] initial 100 Trying failed", session_.call_id());
     }
-}
-
-RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
-    const PjContext* ctx = session_.ctx();
-    const std::string& request_uri = session_.request_uri();
-
     const std::string source_address = extract_source_address(session_.current_rdata());
     const auto source_aor =
         stores_.bindings_ != nullptr
@@ -65,19 +59,26 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
     if (source_aor) {
         source_user = extract_user_from_aor(source_aor.value());
     }
-    const auto decision = stores_.routes_ != nullptr ? stores_.routes_->decide(
-                                                           RouteQuery{
-                                                               .destination_ = extract_uri_user(request_uri),
-                                                               .source_address_ = source_address,
-                                                               .source_user_ = source_user,
-                                                           })
-                                                     : RouteDecision{};
-    if (decision.kind_ == RouteDecision::Kind::kReject || !decision.rule_) {
+    auto decision = stores_.routes_ != nullptr ? stores_.routes_->decide(
+                                                     RouteQuery{
+                                                         .destination_ = extract_uri_user(session_.request_uri()),
+                                                         .source_address_ = source_address,
+                                                         .source_user_ = source_user,
+                                                     })
+                                               : RouteDecision{};
+    selected_route_ = decision.kind_ == RouteDecision::Kind::kRoute ? std::move(decision.rule_) : std::nullopt;
+}
+
+RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
+    const PjContext* ctx = session_.ctx();
+    const std::string& request_uri = session_.request_uri();
+
+    if (!selected_route_) {
         Log::sip()->warn("[{}] route policy rejected {}", session_.call_id(), request_uri);
         return {.kind_ = RouteResolution::Kind::kRejected, .attempt_ = {}};
     }
 
-    const auto& route = *decision.rule_;
+    const auto& route = *selected_route_;
 
     if (route.targets.empty()) {
         Log::sip()->warn("[{}] route for {} has no target", session_.call_id(), request_uri);

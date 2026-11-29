@@ -183,17 +183,8 @@ bool OfferAnswerActions::send_outbound_invite() {
         return false;
     }
 
-    // pjsip_inv_invite() does not carry over or insert a Max-Forwards header on
-    // the new leg's request, so left alone every hop this B2BUA originates
-    // would reset to no limit — a self-routing loop would spin forever, never
-    // getting rejected, exhausting sockets/ports. Stamp inbound-1 (or the
-    // RFC 3261 default of 70-1 if the inbound request had no header of its
-    // own) so the hop count still bounds the loop.
-    pj_uint32_t inbound_max_fwd = PJSIP_MAX_FORWARDS_VALUE;
-    const pjsip_rx_data* rdata = session_.current_rdata();
-    if (rdata != nullptr && rdata->msg_info.max_fwd != nullptr) {
-        inbound_max_fwd = rdata->msg_info.max_fwd->ivalue;
-    }
+    // Every target attempt consumes the same hop from the original INVITE.
+    const pj_uint32_t inbound_max_fwd = session_.inbound_max_forwards();
     const pj_uint32_t outbound_max_fwd = inbound_max_fwd > 0 ? inbound_max_fwd - 1 : 0;
 
     auto* max_fwd_hdr = static_cast<pjsip_max_fwd_hdr*>(pjsip_msg_find_hdr(tdata->msg, PJSIP_H_MAX_FORWARDS, nullptr));
