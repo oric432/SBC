@@ -354,19 +354,20 @@ TEST_CASE("Setup never establishes after cancellation", "[setup_sm]") {
 TEST_CASE("Setup consumes synchronous exchange startup failure once", "[setup_sm]") {
     MockSetupActions actions;
     std::vector<std::string> expected_calls;
-    SECTION("Rollback") {
-        actions.exchange_result_ = ExchangeOutcome::kRolledBack;
-        expected_calls = {
-            "begin_setup",
-            "resolve_route:0",
-            "start_exchange:callee",
-            "resolve_route:1",
-            "route_failed",
-            "terminate_call",
-            "cleanup"};
+    SECTION("Transport failure with no eligible successor") {
+        SECTION("Targets exhausted") {
+            actions.route_resolution_.attempt_.has_successor_ = false;
+        }
+        SECTION("Registered target") {
+            actions.route_resolution_.attempt_.failoverable_ = false;
+            actions.route_resolution_.attempt_.has_successor_ = true;
+        }
+        actions.exchange_result_ = ExchangeOutcome::kRetryableTransportFailure;
+        expected_calls =
+            {"begin_setup", "resolve_route:0", "start_exchange:callee", "route_failed", "terminate_call", "cleanup"};
     }
-    SECTION("Failure") {
-        actions.exchange_result_ = ExchangeOutcome::kFailed;
+    SECTION("Terminal failure") {
+        actions.exchange_result_ = ExchangeOutcome::kRolledBack;
         expected_calls = {"begin_setup", "resolve_route:0", "start_exchange:callee", "terminate_call", "cleanup"};
     }
     SetupSmRunner runner(actions, "setup");

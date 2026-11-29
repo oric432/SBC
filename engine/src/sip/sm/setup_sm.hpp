@@ -83,7 +83,14 @@ struct SetupSm {
         };
         const auto start = [](Context& actions, const Setup::RouteFound& event, SetupSelfFireQueue result) {
             const auto outcome = actions.start_exchange(event.attempt_);
-            if (outcome != ExchangeOutcome::kPending) {
+            if (outcome == ExchangeOutcome::kRetryableTransportFailure && event.attempt_.failoverable_ &&
+                event.attempt_.has_successor_) {
+                result(Setup::RetryRoute{});
+            }
+            else if (outcome == ExchangeOutcome::kRolledBack) {
+                result(Setup::ExchangeFinished{ExchangeOutcome::kFailed});
+            }
+            else if (outcome != ExchangeOutcome::kPending) {
                 result(Setup::ExchangeFinished{outcome});
             }
         };
@@ -120,6 +127,9 @@ struct SetupSm {
         const auto fatal = [](const Setup::ExchangeFinished& event) {
             return event.outcome_ == ExchangeOutcome::kFailed;
         };
+        const auto transport_failure = [](const Setup::ExchangeFinished& event) {
+            return event.outcome_ == ExchangeOutcome::kRetryableTransportFailure;
+        };
         const auto retryable = [current_attempt_is_failoverable](const Setup::ExchangeFinished& event) {
             return event.outcome_ == ExchangeOutcome::kRolledBack && *current_attempt_is_failoverable;
         };
@@ -151,9 +161,11 @@ struct SetupSm {
              Sml::state<Setup::Routing>     + (Sml::event<Setup::CodecMismatch> / codec_mismatch) = Sml::state<Setup::Failed>,
 
              // Negotiating state
+             Sml::state<Setup::Negotiating> + (Sml::event<Setup::RetryRoute> / retry) = Sml::state<Setup::Routing>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ProgressReceived>              / progress)    = Sml::state<Setup::Ringing>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[committed]   / established) = Sml::state<Setup::Established>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[retryable]  / retry_next_candidate) = Sml::state<Setup::Routing>,
+             Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[transport_failure] / route_failed) = Sml::state<Setup::Failed>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[non_failoverable_rollback] / failed) = Sml::state<Setup::Failed>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[fatal]       / failed)      = Sml::state<Setup::Failed>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::AttemptTimedOut>[current_attempt_timeout] / attempt_timed_out) = Sml::state<Setup::Negotiating>,
@@ -168,6 +180,7 @@ struct SetupSm {
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ProgressReceived>[has_new_progress]  / progress) = Sml::state<Setup::Ringing>,
              Sml::state<Setup::Ringing>     + Sml::event<Setup::ProgressReceived>[!has_new_progress]                = Sml::state<Setup::Ringing>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[committed]   / established) = Sml::state<Setup::Established>,
+             Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[transport_failure] / route_failed) = Sml::state<Setup::Failed>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[rolled_back] / failed)      = Sml::state<Setup::Failed>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[fatal]       / failed)      = Sml::state<Setup::Failed>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::AttemptTimedOut>[current_attempt_timeout] / attempt_timed_out) = Sml::state<Setup::Ringing>,

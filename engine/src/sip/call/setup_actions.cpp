@@ -168,6 +168,7 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
                 .destination_ = dest,
                 .required_codec_ = required_codec,
                 .failoverable_ = target.kind != Protocols::SipRouteTargetKind::kRegistered,
+                .has_successor_ = candidate_index + 1 < route.targets.size(),
             },
     };
 }
@@ -241,7 +242,16 @@ ExchangeOutcome SetupActions::start_exchange(const RouteAttempt& attempt) {
     }
     static_cast<void>(session_.outbound_attempt_timer().arm(std::chrono::milliseconds(attempt.timeout_ms_)));
     const auto outcome = session_.exchange()->start(session_.caller_offer_sdp());
-    if (outcome != ExchangeOutcome::kPending) {
+    if (outcome == ExchangeOutcome::kRetryableTransportFailure) {
+        last_attempt_failure_ =
+            AttemptFailure{.status_code_ = kTransportFailureCode, .reason_ = "outbound INVITE send failed"};
+        auto* inv = session_.inv_callee();
+        session_.discard_outbound_attempt();
+        if (inv != nullptr && inv->state != PJSIP_INV_STATE_DISCONNECTED) {
+            pjsip_inv_terminate(inv, kTransportFailureCode, PJ_FALSE);
+        }
+    }
+    else if (outcome != ExchangeOutcome::kPending) {
         session_.release_exchange();
         session_.outbound_attempt_timer().cancel();
     }

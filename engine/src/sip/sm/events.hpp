@@ -11,7 +11,7 @@
 
 namespace SbcEngine {
 
-enum class ExchangeOutcome : std::uint8_t { kPending, kCommitted, kRolledBack, kFailed };
+enum class ExchangeOutcome : std::uint8_t { kPending, kCommitted, kRolledBack, kFailed, kRetryableTransportFailure };
 
 // Fully resolved target data for one outbound setup attempt.
 struct RouteAttempt {
@@ -20,6 +20,7 @@ struct RouteAttempt {
     std::string destination_;
     std::optional<Protocols::SupportedCodec> required_codec_;
     bool failoverable_ = true;
+    bool has_successor_ = false;
 };
 
 // Protocol-independent setup lifecycle and exchange outcomes.

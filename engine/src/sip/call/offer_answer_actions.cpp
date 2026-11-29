@@ -43,8 +43,9 @@ bool OfferAnswerActions::answer_usable(const std::string& sdp) const {
 void OfferAnswerActions::relay_offer(const std::string& sdp) {
     offer_ = sdp;
     const auto* caller = session_.inv_caller();
-    offer_sent_ = caller != nullptr && caller->state != PJSIP_INV_STATE_DISCONNECTED &&
-                  create_outbound_leg(destination_) && send_outbound_invite();
+    if (caller != nullptr && caller->state != PJSIP_INV_STATE_DISCONNECTED && create_outbound_leg(destination_)) {
+        offer_outcome_ = send_outbound_invite();
+    }
 }
 
 bool OfferAnswerActions::create_outbound_leg(const std::string& destination) {
@@ -170,17 +171,17 @@ bool OfferAnswerActions::create_outbound_leg(const std::string& destination) {
     return true;
 }
 
-bool OfferAnswerActions::send_outbound_invite() {
+ExchangeOutcome OfferAnswerActions::send_outbound_invite() {
     pjsip_inv_session* inv = session_.inv_callee();
     if (inv == nullptr) {
         Log::sip()->error("[{}] send_outbound_invite: no callee leg", session_.call_id());
-        return false;
+        return ExchangeOutcome::kFailed;
     }
     pjsip_tx_data* tdata = nullptr;
     pj_status_t status = pjsip_inv_invite(inv, &tdata);
     if (status != PJ_SUCCESS) {
         Log::sip()->error("[{}] pjsip_inv_invite failed ({})", session_.call_id(), status);
-        return false;
+        return ExchangeOutcome::kFailed;
     }
 
     // Every target attempt consumes the same hop from the original INVITE.
@@ -209,7 +210,7 @@ bool OfferAnswerActions::send_outbound_invite() {
         pjsip_msg_add_hdr(tdata->msg, reinterpret_cast<pjsip_hdr*>(replaces));
     }
 
-    return Inv::send(inv, tdata);
+    return Inv::send(inv, tdata) ? ExchangeOutcome::kPending : ExchangeOutcome::kRetryableTransportFailure;
 }
 
 

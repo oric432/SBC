@@ -60,7 +60,8 @@ def sip_port(ports: Ports) -> int:
 
 @pytest.fixture(scope="session")
 def engine_command_prefix(request) -> list[str]:
-    if not getattr(request, "param", False):
+    mode = getattr(request, "param", False)
+    if not mode:
         return []
     if request.config.getoption("--live-engine") or sys.platform != "linux":
         pytest.skip("UDP fault injection requires a suite-owned Linux engine")
@@ -69,8 +70,9 @@ def engine_command_prefix(request) -> list[str]:
     if strace is None:
         pytest.skip("UDP fault injection requires strace")
 
-    # The main thread sends 100 Trying, the initial outbound INVITE, and then its retransmission.
-    return [strace, "-D", "-s", "80", "-e", "trace=sendto", "-e", "inject=sendto:error=EACCES:when=3"]
+    # The main thread sends 100 Trying before the initial outbound INVITE.
+    send_number = 2 if mode in ("initial-send-failover", "initial-send-exhausted") else 3
+    return [strace, "-D", "-s", "80", "-e", "trace=sendto", "-e", f"inject=sendto:error=EACCES:when={send_number}"]
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -155,6 +157,12 @@ def initial_routes(ports: Ports, registered_user: SipUserFixture) -> list[RouteR
                 replace(first_target, port=ports.transport_failure_target_port, timeout_ms=10000),
                 failover_targets[1],
             ),
+        ),
+        RouteRule(
+            id="transport-exhausted",
+            dest_pattern="transport-exhausted",
+            priority=20,
+            targets=(replace(first_target, port=ports.transport_failure_target_port, timeout_ms=10000),),
         ),
         RouteRule(id="failover-486", dest_pattern="failover-486", priority=20, targets=failover_targets),
         RouteRule(id="failover-stale", dest_pattern="failover-stale", priority=20, targets=failover_targets),

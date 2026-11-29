@@ -1285,6 +1285,49 @@ def test_b2bua_sipp_transport_failure_fails_over(sbc_engine, ports, render_scena
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
+# Each fault is injected once per engine process.
+@pytest.mark.parametrize(
+    ("engine_command_prefix", "destination"),
+    [("initial-send-failover", "failover-transport"), ("initial-send-exhausted", "transport-exhausted")],
+    indirect=["engine_command_prefix"],
+)
+def test_b2bua_synchronous_invite_send_error(sbc_engine, ports, routes_stub_server, destination):
+    caller = _RawSipPeer(ports.sbc_port)
+    callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
+    try:
+        incoming = caller.invite(destination=destination)
+        if destination == "failover-transport":
+            outbound = callee.request("INVITE")
+            callee.reply(outbound, 200, to_tag="successor", body=_raw_sdp(42000))
+
+        incoming.final = caller._receive(
+            lambda message: (_sip_status(message) or 0) >= 200
+            and _sip_cseq(message)[1] == "INVITE"
+            and _header_value(message, "Call-ID") == incoming.call_id
+        ).text
+        caller.ack(incoming)
+
+        if destination == "failover-transport":
+            assert _sip_status(incoming.final) == 200, incoming.final
+            outbound_id = _header_value(outbound.text, "Call-ID")
+            callee.request("ACK", outbound_id)
+            _end_call_from_caller(caller, callee, incoming, outbound_id)
+        else:
+            assert _sip_status(incoming.final) == 503, incoming.final
+            terminated = routes_stub_server.wait_for_call_terminated(incoming.call_id)
+            assert terminated["status"] == "Failed", terminated
+            assert terminated["failure_reason"] == "outbound INVITE send failed", terminated
+    finally:
+        caller.close()
+        callee.close()
+
+    failure = _wait_for_log(sbc_engine, "(INJECTED)", sbc_engine.log_start)
+    assert failure is not None, sbc_engine.log_tail()
+    assert f"INVITE sip:{destination}@" in failure, failure
+    assert f"sin_port=htons({ports.transport_failure_target_port})" in failure, failure
+    assert _wait_for_log(sbc_engine, "pjsip_inv_send_msg failed", sbc_engine.log_start), sbc_engine.log_tail()
+
+
 def test_b2bua_sipp_target_timeout_fails_over(sbc_engine, ports, render_scenario, run_sipp_failover):
     caller_xml = render_scenario(
         "caller.xml.j2", scenario_name="failover-timeout-caller", destination="failover-timeout", holds_ms=[100]

@@ -5,6 +5,7 @@
 #include <pjsip_ua.h>
 
 #include "protocols/supported_codecs.hpp"
+#include "sip/sm/events.hpp"
 #include "sip/sm/i_offer_answer_actions.hpp"
 
 namespace SbcEngine {
@@ -35,7 +36,7 @@ public:
     void rollback(OfferAnswer::Reason reason) override;
     void fail(OfferAnswer::Reason reason) override;
     void cleanup() override;
-    [[nodiscard]] bool offer_sent() const { return offer_sent_; }
+    [[nodiscard]] ExchangeOutcome offer_outcome() const { return offer_outcome_; }
     [[nodiscard]] bool answer_sent() const { return answer_sent_; }
     // The caller-facing answer staged by hold_answer(), ready to relay on an
     // early (18x) provisional; nullptr before an early answer is held, or if
@@ -54,7 +55,7 @@ private:
 
     static void require_replaces(pjsip_msg* message, pj_pool_t* pool);
     bool create_outbound_leg(const std::string& destination);
-    bool send_outbound_invite();
+    ExchangeOutcome send_outbound_invite();
     void capture_callee_media(pjmedia_sdp_session* callee_answer);
     // Caller-facing answer built from the caller's original offer; nullptr when
     // no codec is common to both legs.
@@ -85,7 +86,7 @@ private:
     // will actually trigger it. Allocated from session_.pool(), which
     // outlives this exchange.
     pjmedia_sdp_session* held_caller_answer_ = nullptr;
-    bool offer_sent_ = false;
+    ExchangeOutcome offer_outcome_ = ExchangeOutcome::kFailed;
     bool answer_sent_ = false;
     bool early_media_relayed_ = false;
 };
