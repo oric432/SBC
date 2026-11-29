@@ -26,7 +26,11 @@
   </send>
 
   <recv response="100" optional="true"></recv>
+{% if require_progress | default(false) %}
+  <recv response="180"></recv>
+{% else %}
   <recv response="180" optional="true"></recv>
+{% endif %}
   <!-- A callee answering reliably (183 + SDP, e.g. callee_prack_183.xml.j2)
        now gets relayed here as its own 183 (#214) instead of staying stuck
        behind the 200 OK -- optional since most callees still just ring. -->

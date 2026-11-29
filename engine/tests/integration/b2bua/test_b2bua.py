@@ -1138,11 +1138,11 @@ def _answer_failover_attempt(caller: _RawSipPeer, callee: _RawSipPeer, incoming:
 
 def test_b2bua_target_timeout_fails_over_to_next_target(sbc_engine, ports):
     caller = _RawSipPeer(ports.sbc_port)
-    silent_first_target = _RawSipPeer(ports.sbc_port, ports.first_target_port)
+    silent_first_target = _RawSipPeer(ports.sbc_port, ports.raw_silent_target_port)
     callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
     try:
         started = time.monotonic()
-        incoming = caller.invite(destination="failover-timeout")
+        incoming = caller.invite(destination="failover-raw-timeout")
         silent_first_target.request("INVITE")
         outbound = _answer_failover_attempt(caller, callee, incoming)
         assert time.monotonic() - started >= 0.25
@@ -1191,14 +1191,16 @@ def test_b2bua_sipp_final_target_failure_fails_over(
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
-def test_b2bua_sipp_target_timeout_fails_over(sbc_engine, render_scenario, run_sipp_failover):
+def test_b2bua_sipp_target_timeout_fails_over(sbc_engine, ports, render_scenario, run_sipp_failover):
     caller_xml = render_scenario(
         "caller.xml.j2", scenario_name="failover-timeout-caller", destination="failover-timeout", holds_ms=[100]
     )
     first_target_xml = render_scenario("timeout_uas.xml.j2", scenario_name="failover-timeout-first")
     second_target_xml = render_scenario("callee.xml.j2", scenario_name="failover-timeout-second")
 
-    run_sipp_failover(caller_xml, first_target_xml, second_target_xml)
+    run_sipp_failover(
+        caller_xml, first_target_xml, second_target_xml, first_target_port=ports.sipp_silent_target_port
+    )
 
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
@@ -1216,6 +1218,7 @@ def test_b2bua_sipp_terminal_target_failure_does_not_try_successor(
         scenario_name=f"{destination}-caller",
         destination=destination,
         expected_status=status,
+        require_progress=send_progress,
     )
     first_target_xml = render_scenario(
         "failover_uas.xml.j2",
@@ -1225,7 +1228,7 @@ def test_b2bua_sipp_terminal_target_failure_does_not_try_successor(
     )
     second_target_xml = render_scenario("idle_uas.xml.j2", scenario_name=f"{destination}-second")
 
-    run_sipp_failover(caller_xml, first_target_xml, second_target_xml)
+    run_sipp_failover(caller_xml, first_target_xml, second_target_xml, expect_idle_successor=True)
 
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
@@ -1379,7 +1382,11 @@ def test_b2bua_invite_replaces_destination_acceptance_ends_old_call_before_repla
         caller_bye = caller.request("BYE", old_call.incoming.call_id)
         caller.reply(caller_bye, 200)
         callee.response("BYE", old_call.outgoing_call_id, 200)
-        callee.assert_no_request("BYE", _header_value(outbound.text, "Call-ID"))
+        outbound_call_id = _header_value(outbound.text, "Call-ID")
+        # Delay the ACK past the service route's 4-second outbound deadline.
+        callee.assert_no_request("BYE", outbound_call_id, timeout_s=4.25)
+        caller.ack(replacement)
+        _end_call_from_caller(caller, callee, replacement, outbound_call_id)
     finally:
         caller.close()
         callee.close()

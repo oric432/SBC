@@ -392,6 +392,7 @@ void SetupActions::on_leg_state_changed(pjsip_inv_session* inv, pjsip_rx_data* r
             }
             else {
                 if (session_.exchange() != nullptr) {
+                    session_.outbound_attempt_timer().cancel();
                     finish_exchange(session_, session_.exchange()->receive_answer(extract_sdp(rdata)));
                 }
             }

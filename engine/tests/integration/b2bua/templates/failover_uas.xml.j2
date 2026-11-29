@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="ISO-8859-1" ?>
 <!DOCTYPE scenario SYSTEM "sipp.dtd">
 <scenario name="{{ scenario_name }}">
-  <recv request="INVITE" crlf="true"></recv>
+  <recv request="INVITE" crlf="true">
+    <action>
+      <ereg regexp="(.*)" search_in="hdr" header="Via:" check_it="true" assign_to="invite_via"/>
+      <ereg regexp="(.*)" search_in="hdr" header="CSeq:" check_it="true" assign_to="invite_cseq"/>
+      <ereg regexp="(.*)" search_in="hdr" header="To:" check_it="true" assign_to="invite_to"/>
+    </action>
+  </recv>
 
 {% if send_progress | default(false) %}
   <send>
@@ -12,6 +18,27 @@
       [last_To:];tag=[pid]SIPpTag01[call_number]
       [last_Call-ID:]
       [last_CSeq:]
+      Require: 100rel
+      RSeq: 1
+      Content-Length: 0
+    ]]>
+  </send>
+
+  <recv request="PRACK" crlf="true">
+    <action>
+      <ereg regexp="1 [0-9]+ INVITE" search_in="hdr" header="RAck:" check_it="true" assign_to="rack"/>
+      <log message="received PRACK with RAck=[$rack]"/>
+    </action>
+  </recv>
+
+  <send>
+    <![CDATA[
+      SIP/2.0 200 OK
+      [last_Via:]
+      [last_From:]
+      [last_To:]
+      [last_Call-ID:]
+      [last_CSeq:]
       Content-Length: 0
     ]]>
   </send>
@@ -20,11 +47,11 @@
   <send>
     <![CDATA[
       SIP/2.0 {{ status }} {% if status == 408 %}Request Timeout{% elif status == 486 %}Busy Here{% else %}Service Unavailable{% endif %}
-      [last_Via:]
+      Via: [$invite_via]
       [last_From:]
-      [last_To:];tag=[pid]SIPpTag01[call_number]
+      To: [$invite_to];tag=[pid]SIPpTag01[call_number]
       [last_Call-ID:]
-      [last_CSeq:]
+      CSeq: [$invite_cseq]
       Content-Length: 0
     ]]>
   </send>
