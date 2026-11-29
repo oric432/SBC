@@ -1145,17 +1145,43 @@ def _answer_failover_attempt(caller: _RawSipPeer, callee: _RawSipPeer, incoming:
     return outbound
 
 
-def test_b2bua_target_timeout_fails_over_to_next_target(sbc_engine, ports):
+@pytest.mark.parametrize(
+    ("sbc_engine", "after_teardown"),
+    [
+        pytest.param({}, False, id="successor-active"),
+        pytest.param({"logging": {"level": "trace"}}, True, id="successor-ended"),
+    ],
+    indirect=["sbc_engine"],
+)
+def test_b2bua_target_timeout_fails_over_to_next_target(sbc_engine, ports, after_teardown):
     caller = _RawSipPeer(ports.sbc_port)
     silent_first_target = _RawSipPeer(ports.sbc_port, ports.raw_silent_target_port)
     callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
     try:
         started = time.monotonic()
         incoming = caller.invite(destination="failover-raw-timeout")
-        silent_first_target.request("INVITE")
+        first_outbound = silent_first_target.request("INVITE")
+        first_call_id = _header_value(first_outbound.text, "Call-ID")
         outbound = _answer_failover_attempt(caller, callee, incoming)
+        successor_call_id = _header_value(outbound.text, "Call-ID")
+        assert first_call_id != successor_call_id
         assert time.monotonic() - started >= 0.25
-        _end_call_from_caller(caller, callee, incoming, _header_value(outbound.text, "Call-ID"))
+        if after_teardown:
+            _end_call_from_caller(caller, callee, incoming, successor_call_id)
+            assert _wait_for_log(sbc_engine, f"[{incoming.call_id}] CallSession destroyed", 0), sbc_engine.log_tail()
+
+        first_tag = f"late-{uuid.uuid4().hex[:10]}"
+        silent_first_target.reply(first_outbound, 200, to_tag=first_tag, body=_raw_sdp(42000))
+        ack = silent_first_target.request("ACK", first_call_id)
+        bye = silent_first_target.request("BYE", first_call_id)
+        assert _sip_cseq(ack.text) == (_sip_cseq(first_outbound.text)[0], "ACK")
+        assert _sip_tag(ack.text, "To") == _sip_tag(bye.text, "To") == first_tag
+        silent_first_target.reply(bye, 200)
+
+        if not after_teardown:
+            caller.assert_no_request("BYE", incoming.call_id)
+            callee.assert_no_request("BYE", successor_call_id)
+            _end_call_from_caller(caller, callee, incoming, successor_call_id)
     finally:
         caller.close()
         silent_first_target.close()
