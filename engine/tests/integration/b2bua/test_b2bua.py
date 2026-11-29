@@ -1285,6 +1285,53 @@ def test_b2bua_sipp_transport_failure_fails_over(sbc_engine, ports, render_scena
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
+@pytest.mark.parametrize(
+    ("engine_command_prefix", "expected_reason"),
+    [
+        pytest.param(
+            "retransmission-exhausted", "callee transport failure (cause 503)", id="async-transport-error"
+        ),
+        pytest.param(False, "callee rejected the call with 503", id="received-503"),
+    ],
+    indirect=["engine_command_prefix"],
+)
+def test_b2bua_exhausted_outbound_invite_503(
+    sbc_engine, ports, routes_stub_server, engine_command_prefix, expected_reason
+):
+    if sbc_engine.process is None:
+        pytest.skip("requires termination events from the control-plane stub")
+
+    caller = _RawSipPeer(ports.sbc_port)
+    callee = _RawSipPeer(ports.sbc_port, ports.transport_failure_target_port)
+    try:
+        incoming = caller.invite(destination="transport-exhausted")
+        outbound = callee.request("INVITE")
+        if not engine_command_prefix:
+            callee.reply(outbound, 503, to_tag="unavailable")
+
+        incoming.final = caller._receive(
+            lambda message: (_sip_status(message) or 0) >= 200
+            and _sip_cseq(message)[1] == "INVITE"
+            and _header_value(message, "Call-ID") == incoming.call_id
+        ).text
+        caller.ack(incoming)
+        assert _sip_status(incoming.final) == 503, incoming.final
+
+        terminated = routes_stub_server.wait_for_call_terminated(incoming.call_id)
+        assert terminated["status"] == "Failed", terminated
+        assert terminated["failure_reason"] == expected_reason, terminated
+    finally:
+        caller.close()
+        callee.close()
+
+    if engine_command_prefix:
+        failure = _wait_for_log(sbc_engine, "(INJECTED)", sbc_engine.log_start)
+        assert failure is not None, sbc_engine.log_tail()
+        assert "INVITE sip:transport-exhausted@" in failure, failure
+        assert f"sin_port=htons({ports.transport_failure_target_port})" in failure, failure
+        assert "EACCES" in failure, failure
+
+
 # Each fault is injected once per engine process.
 @pytest.mark.parametrize(
     ("engine_command_prefix", "destination"),

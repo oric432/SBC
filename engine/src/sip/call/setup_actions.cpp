@@ -374,7 +374,7 @@ void SetupActions::cleanup() {
     Log::call()->trace("[{}] setup cleanup complete", session_.call_id());
 }
 
-void SetupActions::on_leg_state_changed(pjsip_inv_session* inv, pjsip_rx_data* rdata) {
+void SetupActions::on_leg_state_changed(pjsip_inv_session* inv, pjsip_rx_data* rdata, pjsip_event_id_e source) {
     const Leg leg = session_.leg_for(inv);
     auto& setup = session_.setup_sm();
     // PJSIP reports local state changes synchronously during sends/termination.
@@ -418,7 +418,7 @@ void SetupActions::on_leg_state_changed(pjsip_inv_session* inv, pjsip_rx_data* r
 
     case PJSIP_INV_STATE_DISCONNECTED:
         if (!setup.is_done()) {
-            handle_disconnect(inv);
+            handle_disconnect(inv, source);
         }
         break;
 
@@ -444,7 +444,7 @@ void SetupActions::handle_early(pjsip_rx_data* rdata) {
         Setup::ProgressReceived{.status_code_ = extract_status_code(rdata), .has_early_answer_ = has_early_answer});
 }
 
-void SetupActions::handle_disconnect(pjsip_inv_session* inv) {
+void SetupActions::handle_disconnect(pjsip_inv_session* inv, pjsip_event_id_e source) {
     auto& setup = session_.setup_sm();
     const Leg leg = session_.leg_for(inv);
     const int cause = static_cast<int>(inv->cause);
@@ -466,14 +466,14 @@ void SetupActions::handle_disconnect(pjsip_inv_session* inv) {
         return;
     }
     if (leg == Leg::kCallee) {
-        handle_callee_disconnect(cause);
+        handle_callee_disconnect(cause, source);
     }
     else {
         setup.process_event(Setup::CancelRequested{});
     }
 }
 
-void SetupActions::handle_callee_disconnect(int cause) {
+void SetupActions::handle_callee_disconnect(int cause, pjsip_event_id_e source) {
     const bool can_retry = current_attempt_ && current_attempt_->failoverable_ && !session_.setup_sm().is_ringing();
     if (cause == PJSIP_SC_REQUEST_TIMEOUT) {
         const std::string reason = "callee did not answer in time";
@@ -484,7 +484,8 @@ void SetupActions::handle_callee_disconnect(int cause) {
         terminate_failed_attempt(cause, reason);
         return;
     }
-    if (cause >= kMinFinalErrorCode) {
+    const bool local_transport_failure = cause == kTransportFailureCode && source == PJSIP_EVENT_TRANSPORT_ERROR;
+    if (cause >= kMinFinalErrorCode && !local_transport_failure) {
         const std::string reason = std::format("callee rejected the call with {}", cause);
         if (can_retry && is_retryable_status(cause)) {
             retry_failed_attempt(cause, reason);
