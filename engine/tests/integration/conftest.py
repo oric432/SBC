@@ -56,6 +56,8 @@ class RouteRule:
     action: str = "route"
     source_cidr: tuple[str, ...] = ()
     source_user: str | None = None
+    strip_prefix: str | None = None
+    add_prefix: str | None = None
 
 
 @dataclass(frozen=True)
@@ -210,7 +212,10 @@ class RoutesStubServer:
                                     }
                                     for target in rule.targets
                                 ],
-                                "rewrite": {},
+                                "rewrite": {
+                                    **({"strip_prefix": rule.strip_prefix} if rule.strip_prefix is not None else {}),
+                                    **({"add_prefix": rule.add_prefix} if rule.add_prefix is not None else {}),
+                                },
                             }
                             for rule in routes
                         ],
