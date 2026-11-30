@@ -157,6 +157,12 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
     }
 
     std::string user = extract_uri_user(request_uri);
+    if (route.rewrite.strip_prefix && user.starts_with(*route.rewrite.strip_prefix)) {
+        user.erase(0, route.rewrite.strip_prefix->size());
+    }
+    if (route.rewrite.add_prefix) {
+        user.insert(0, *route.rewrite.add_prefix);
+    }
     const std::string dest = user.empty() ? std::format("sip:{}:{}", target_address, target_port)
                                           : std::format("sip:{}@{}:{}", user, target_address, target_port);
     Log::sip()->debug("Found route for request uri {}, route target: {}:{}", request_uri, target_address, target_port);
