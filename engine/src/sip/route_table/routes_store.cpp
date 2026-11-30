@@ -172,6 +172,12 @@ struct SourceRank {
 }
 
 [[nodiscard]] Result<PreparedRule> prepare_rule(const Protocols::SipRouteRule& rule) {
+    if (rule.rewrite.from_rewrite || rule.rewrite.to_rewrite) {
+        return std::unexpected(Error(
+            std::make_error_code(std::errc::invalid_argument),
+            "route rule '{}' has an unsupported From or To rewrite",
+            rule.id));
+    }
     const bool has_oversized_input = rule.id.size() > kMaxMatchInputLength ||
                                      rule.match.dest_pattern.size() > kMaxMatchInputLength ||
                                      (rule.match.source_user && rule.match.source_user->size() > kMaxMatchInputLength);

@@ -214,6 +214,18 @@ TEST_CASE("RoutesStore rejects malformed CIDRs and invalid action-target combina
     REQUIRE_FALSE(routes.set_snapshot(std::move(reject_with_target)));
 }
 
+TEST_CASE("RoutesStore rejects reserved From and To rewrites", "[routes_store]") {
+    RoutesStore routes;
+
+    auto from_rewrite = make_snapshot("default", 1, "192.0.2.1");
+    from_rewrite.routes.front().rewrite.from_rewrite = "caller";
+    REQUIRE_FALSE(routes.set_snapshot(std::move(from_rewrite)));
+
+    auto to_rewrite = make_snapshot("default", 1, "192.0.2.1");
+    to_rewrite.routes.front().rewrite.to_rewrite = "recipient";
+    REQUIRE_FALSE(routes.set_snapshot(std::move(to_rewrite)));
+}
+
 TEST_CASE("RoutesStore accepts target failover timeout defaults and rejects negative values", "[routes_store]") {
     RoutesStore routes;
     auto snapshot = make_snapshot("default", 1, "192.0.2.1");
