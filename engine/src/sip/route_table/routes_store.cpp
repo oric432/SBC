@@ -1,5 +1,6 @@
 #include "routes_store.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -280,6 +281,9 @@ Result<std::shared_ptr<RoutesStore::PreparedSnapshot>> RoutesStore::prepare_snap
         }
         prepared_snapshot->rules_.push_back(std::move(*prepared_rule));
     }
+    std::ranges::stable_sort(prepared_snapshot->rules_, [](const PreparedRule& lhs, const PreparedRule& rhs) {
+        return DialPattern::compare(lhs.destination_pattern_, rhs.destination_pattern_) < 0;
+    });
     return prepared_snapshot;
 }
 
@@ -297,7 +301,7 @@ VoidResult RoutesStore::set_snapshot(Protocols::SipRouteSnapshot snapshot) {
 RouteDecision RoutesStore::decide(const RouteQuery& query) const {
     const std::shared_lock lock(mutex_);
     const Protocols::SipRouteRule* best_rule = nullptr;
-    DialPattern best_pattern;
+    const DialPattern* best_pattern = nullptr;
     SourceRank best_source_rank;
 
     boost::system::error_code error;
@@ -309,6 +313,9 @@ RouteDecision RoutesStore::decide(const RouteQuery& query) const {
         return {.kind_ = RouteDecision::Kind::kReject, .rule_ = std::nullopt};
     }
     for (const PreparedRule& rule : prepared_snapshot_->rules_) {
+        if (best_pattern != nullptr && DialPattern::compare(rule.destination_pattern_, *best_pattern) > 0) {
+            break;
+        }
         if (!rule.destination_pattern_.matches(query.destination_)) {
             continue;
         }
@@ -318,28 +325,23 @@ RouteDecision RoutesStore::decide(const RouteQuery& query) const {
         }
         if (best_rule == nullptr) {
             best_rule = &rule.rule_;
-            best_pattern = rule.destination_pattern_;
+            best_pattern = &rule.destination_pattern_;
             best_source_rank = *candidate_source_rank;
             continue;
         }
-        const bool is_better_destination = DialPattern::compare(rule.destination_pattern_, best_pattern) < 0;
-        const bool has_same_destination = DialPattern::compare(rule.destination_pattern_, best_pattern) == 0;
-        const bool is_better_source =
-            has_same_destination &&
-            (candidate_source_rank->kind_ > best_source_rank.kind_ ||
-             (candidate_source_rank->kind_ == best_source_rank.kind_ &&
-              candidate_source_rank->cidr_prefix_length_ > best_source_rank.cidr_prefix_length_));
-        const bool has_same_source = has_same_destination && candidate_source_rank->kind_ == best_source_rank.kind_ &&
-                                     candidate_source_rank->cidr_prefix_length_ == best_source_rank.cidr_prefix_length_;
+        const auto source_order =
+            std::pair{candidate_source_rank->kind_, candidate_source_rank->cidr_prefix_length_} <=>
+            std::pair{best_source_rank.kind_, best_source_rank.cidr_prefix_length_};
+        const bool has_same_source = source_order == 0;
         const bool is_better_priority = has_same_source && rule.rule_.priority < best_rule->priority;
         const bool is_reject_tie = has_same_source && rule.rule_.priority == best_rule->priority &&
                                    rule.rule_.action == Protocols::SipRouteAction::kReject &&
                                    best_rule->action != Protocols::SipRouteAction::kReject;
         const bool has_same_action_tie = has_same_source && rule.rule_.priority == best_rule->priority &&
                                          rule.rule_.action == best_rule->action && rule.rule_.id < best_rule->id;
-        if (is_better_destination || is_better_source || is_better_priority || is_reject_tie || has_same_action_tie) {
+        if (source_order > 0 || is_better_priority || is_reject_tie || has_same_action_tie) {
             best_rule = &rule.rule_;
-            best_pattern = rule.destination_pattern_;
+            best_pattern = &rule.destination_pattern_;
             best_source_rank = *candidate_source_rank;
         }
     }
