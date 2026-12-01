@@ -303,7 +303,7 @@ RouteDecision RoutesStore::decide(const RouteQuery& query) const {
     boost::system::error_code error;
     const auto source_address = boost::asio::ip::make_address(query.source_address_, error);
     const std::optional<boost::asio::ip::address> parsed_source_address =
-        error || !source_address.is_v4() ? std::nullopt : std::optional{source_address};
+        error ? std::nullopt : std::optional{source_address};
 
     if (!prepared_snapshot_) {
         return {.kind_ = RouteDecision::Kind::kReject, .rule_ = std::nullopt};
