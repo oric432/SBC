@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { isDeepStrictEqual } from 'node:util';
+import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -117,6 +118,7 @@ async function runMigrations() {
 }
 
 runMigrations().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
+  const cause = error instanceof DrizzleQueryError && error.cause ? error.cause : error;
+  console.error(cause instanceof Error ? cause.message : cause);
   process.exitCode = 1;
 });
