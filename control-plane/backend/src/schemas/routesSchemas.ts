@@ -9,6 +9,7 @@ const codecSchema = z.enum(SUPPORTED_CODECS).nullable().optional();
 const maxDestinationPatternBytes = 256;
 const maxSourceCidrs = 16;
 const maxSourceCidrBytes = 64;
+const maxSourceUserBytes = 256;
 
 const sourceCidrSchema = z
   .string()
@@ -60,6 +61,18 @@ export const destinationPatternSchema = z
       }
     }
   });
+
+export const routeMatchSchema = z.strictObject({
+  dest_pattern: destinationPatternSchema,
+  source_cidr: sourceCidrListSchema,
+  source_user: z
+    .string()
+    .refine((value) => Buffer.byteLength(value, 'utf8') <= maxSourceUserBytes, {
+      message: 'Source user must be at most 256 bytes',
+    })
+    .nullable()
+    .optional(),
+});
 
 export const routeBodySchema = z.object({
   priority: z.coerce.number().int().min(1),
