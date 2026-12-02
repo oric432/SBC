@@ -3,17 +3,18 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
 import pytest
 from jinja2 import Environment, FileSystemLoader
 
-from ..conftest import RouteRule, SipUserFixture
+from ..conftest import RouteRule, RouteTarget, SipUserFixture
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
 _BACKEND_TIMEOUT_S = 5
@@ -39,6 +40,10 @@ class Ports:
     callee_port: int = 5061
     caller_port: int = 5062
     register_port: int = 5063
+    first_target_port: int = 5064
+    raw_silent_target_port: int = 5065
+    sipp_silent_target_port: int = 5066
+    transport_failure_target_port: int = 5067
     callee_media_port: int = 6006
     caller_media_port: int = 6002
 
@@ -51,6 +56,23 @@ def ports() -> Ports:
 @pytest.fixture(scope="session")
 def sip_port(ports: Ports) -> int:
     return ports.sbc_port
+
+
+@pytest.fixture(scope="session")
+def engine_command_prefix(request) -> list[str]:
+    mode = getattr(request, "param", False)
+    if not mode:
+        return []
+    if request.config.getoption("--live-engine") or sys.platform != "linux":
+        pytest.skip("UDP fault injection requires a suite-owned Linux engine")
+
+    strace = shutil.which("strace")
+    if strace is None:
+        pytest.skip("UDP fault injection requires strace")
+
+    # The main thread sends 100 Trying before the initial outbound INVITE.
+    send_number = 2 if mode in ("initial-send-failover", "initial-send-exhausted") else 3
+    return [strace, "-D", "-s", "80", "-e", "trace=sendto", "-e", f"inject=sendto:error=EACCES:when={send_number}"]
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -89,16 +111,77 @@ def sip_users(registered_user: SipUserFixture, other_registered_user: SipUserFix
 
 
 @pytest.fixture(scope="session")
-def initial_routes(ports: Ports) -> dict[int, RouteRule]:
-    # SIPp's [service] macro defaults to the literal "service", so this is
-    # the exact request-URI the caller scenario will send.
-    return {
-        2: RouteRule(
-            uri=f"sip:service@{ports.local_ip}:{ports.sbc_port}",
-            sip_address=ports.local_ip,
-            port=ports.callee_port,
+def initial_routes(ports: Ports, registered_user: SipUserFixture) -> list[RouteRule]:
+    callee = RouteTarget(kind="sip", address=ports.local_ip, port=ports.callee_port)
+    first_target = RouteTarget(kind="sip", address=ports.local_ip, port=ports.first_target_port, timeout_ms=300)
+    failover_targets = (first_target, RouteTarget(kind="sip", address=ports.local_ip, port=ports.callee_port, timeout_ms=1000))
+    return [
+        RouteRule(id="allowed-service", dest_pattern="service", priority=20, targets=(callee,)),
+        RouteRule(
+            id="rewrite-request-uri",
+            dest_pattern="rewrite-123",
+            priority=20,
+            targets=(callee,),
+            strip_prefix="rewrite-",
+            add_prefix="normalized-",
         ),
-    }
+        RouteRule(
+            id="reject-local-source",
+            dest_pattern="blocked",
+            priority=10,
+            action="reject",
+            source_cidr=(f"{ports.local_ip}/32",),
+        ),
+        RouteRule(id="pattern-service", dest_pattern="_12X", priority=20, targets=(callee,)),
+        # Silent targets can still receive INVITE retransmissions after failover.
+        RouteRule(
+            id="failover-raw-timeout",
+            dest_pattern="failover-raw-timeout",
+            priority=20,
+            targets=(replace(first_target, port=ports.raw_silent_target_port), failover_targets[1]),
+        ),
+        RouteRule(
+            id="failover-timeout",
+            dest_pattern="failover-timeout",
+            priority=20,
+            targets=(replace(first_target, port=ports.sipp_silent_target_port), failover_targets[1]),
+        ),
+        RouteRule(
+            id="failover-408",
+            dest_pattern="failover-408",
+            priority=20,
+            source_cidr=(f"{ports.local_ip}/32",),
+            targets=failover_targets,
+        ),
+        RouteRule(id="failover-503", dest_pattern="failover-503", priority=20, targets=failover_targets),
+        RouteRule(id="failover-500", dest_pattern="failover-500", priority=20, targets=failover_targets),
+        RouteRule(id="failover-502", dest_pattern="failover-502", priority=20, targets=failover_targets),
+        RouteRule(id="failover-504", dest_pattern="failover-504", priority=20, targets=failover_targets),
+        RouteRule(
+            id="failover-transport",
+            dest_pattern="failover-transport",
+            priority=20,
+            targets=(
+                replace(first_target, port=ports.transport_failure_target_port, timeout_ms=10000),
+                failover_targets[1],
+            ),
+        ),
+        RouteRule(
+            id="transport-exhausted",
+            dest_pattern="transport-exhausted",
+            priority=20,
+            targets=(replace(first_target, port=ports.transport_failure_target_port, timeout_ms=10000),),
+        ),
+        RouteRule(id="failover-486", dest_pattern="failover-486", priority=20, targets=failover_targets),
+        RouteRule(id="failover-stale", dest_pattern="failover-stale", priority=20, targets=failover_targets),
+        RouteRule(id="failover-progress", dest_pattern="failover-progress", priority=20, targets=failover_targets),
+        RouteRule(
+            id="registered-alice",
+            dest_pattern="registered",
+            priority=20,
+            targets=(RouteTarget(kind="registered", address=f"{registered_user.username}@{registered_user.realm}"),),
+        ),
+    ]
 
 
 @pytest.fixture(scope="session")
@@ -143,11 +226,14 @@ def _run_sipp(
     message_file: Path | None = None,
     *,
     trace: bool = False,
+    ignore_unexpected: bool = False,
 ):
     args = [str(sipp_binary), "-sf", str(scenario)]
     if target is not None:
         args.append(target)
     args += ["-i", local_ip, "-p", str(local_port), "-mp", str(media_port), "-m", "1", "-nostdin"]
+    if ignore_unexpected:
+        args.append("-nd")
     if trace:
         message_log = scenario.with_suffix(".messages.log")
         error_log = scenario.with_suffix(".errors.log")
@@ -197,7 +283,12 @@ def _communicate_sipp(
 @pytest.fixture
 def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., str | None]:
     def _run(
-        caller_scenario: Path, callee_scenario: Path, *, trace: bool = False, trace_callee_messages: bool = False
+        caller_scenario: Path,
+        callee_scenario: Path,
+        *,
+        callee_port: int | None = None,
+        trace: bool = False,
+        trace_callee_messages: bool = False,
     ) -> str | None:
         sbc_engine.log_start = len(sbc_engine.log_lines)
         callee_message_file = callee_scenario.with_suffix(".messages.log") if trace_callee_messages else None
@@ -206,7 +297,7 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
             callee_scenario,
             None,
             ports.local_ip,
-            ports.callee_port,
+            ports.callee_port if callee_port is None else callee_port,
             ports.callee_media_port,
             callee_message_file,
             trace=trace,
@@ -256,6 +347,86 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
             callee_trace = _sipp_trace(callee_scenario, "callee") if trace else ""
             pytest.fail(f"callee sipp failed ({callee.returncode}):\n{callee_output}{callee_trace}")
         return callee_message_file.read_text() if callee_message_file is not None else None
+
+    return _run
+
+
+@pytest.fixture
+def run_sipp_failover(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., None]:
+    """Runs a caller plus both ordered route targets as independent SIPp UASes."""
+
+    def _run(
+        caller_scenario: Path,
+        first_target_scenario: Path,
+        second_target_scenario: Path,
+        *,
+        first_target_port: int | None = None,
+        expect_idle_successor: bool = False,
+    ) -> None:
+        sbc_engine.log_start = len(sbc_engine.log_lines)
+        caller = None
+        first_target = _run_sipp(
+            sipp_binary,
+            first_target_scenario,
+            None,
+            ports.local_ip,
+            ports.first_target_port if first_target_port is None else first_target_port,
+            ports.callee_media_port,
+            ignore_unexpected=True,
+        )
+        second_target = _run_sipp(
+            sipp_binary,
+            second_target_scenario,
+            None,
+            ports.local_ip,
+            ports.callee_port,
+            ports.callee_media_port,
+        )
+        try:
+            time.sleep(1)
+            for role, process in (("first target", first_target), ("second target", second_target)):
+                if process.poll() is not None and process.returncode != 0:
+                    output, _ = process.communicate()
+                    pytest.fail(f"{role} sipp exited early ({process.returncode}):\n{output}")
+
+            caller = _run_sipp(
+                sipp_binary,
+                caller_scenario,
+                f"{ports.local_ip}:{ports.sbc_port}",
+                ports.local_ip,
+                ports.caller_port,
+                ports.caller_media_port,
+            )
+            caller_output = _communicate_sipp(caller, caller_scenario, "caller", sbc_engine, trace=False)
+            for role, process, scenario in (("first target", first_target, first_target_scenario),):
+                output = _communicate_sipp(
+                    process, scenario, role, sbc_engine, trace=False, caller_output=caller_output
+                )
+                if process.returncode != 0:
+                    pytest.fail(f"{role} sipp failed ({process.returncode}):\n{output}")
+            if expect_idle_successor:
+                if second_target.poll() is not None:
+                    output, _ = second_target.communicate()
+                    pytest.fail(f"second target sipp exited unexpectedly ({second_target.returncode}):\n{output}")
+            else:
+                output = _communicate_sipp(
+                    second_target,
+                    second_target_scenario,
+                    "second target",
+                    sbc_engine,
+                    trace=False,
+                    caller_output=caller_output,
+                )
+                if second_target.returncode != 0:
+                    pytest.fail(f"second target sipp failed ({second_target.returncode}):\n{output}")
+        finally:
+            if caller is not None:
+                _stop(caller)
+            _stop(first_target)
+            _stop(second_target)
+
+        if caller is not None and caller.returncode != 0:
+            pytest.fail(f"caller sipp failed ({caller.returncode}):\n{caller_output}\nSbcEngine log:\n{sbc_engine.log_tail()}")
 
     return _run
 

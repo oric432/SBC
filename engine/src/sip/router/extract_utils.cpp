@@ -1,8 +1,10 @@
 #include "extract_utils.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <format>
+#include <iterator>
 #include <string_view>
 
 namespace SbcEngine {
@@ -75,6 +77,14 @@ std::string raw_replaces_value(const pjsip_rx_data* rx_data) {
 }
 
 } // namespace
+
+std::string extract_source_address(const pjsip_rx_data* rdata) {
+    if (rdata == nullptr) {
+        return {};
+    }
+    const char* const source_end = std::ranges::find(rdata->pkt_info.src_name, '\0');
+    return {std::cbegin(rdata->pkt_info.src_name), source_end};
+}
 
 std::string extract_method(pjsip_rx_data* rx_data) {
     if (rx_data == nullptr || rx_data->msg_info.msg == nullptr) {
@@ -255,6 +265,14 @@ std::string extract_uri_host(const std::string& uri) {
 
 std::string make_aor(const std::string& user, const std::string& host) {
     return std::format("{}@{}", user, host);
+}
+
+std::string extract_user_from_aor(const std::string& aor) {
+    const std::size_t at_pos = aor.find('@');
+    if (at_pos == std::string::npos) {
+        return {};
+    }
+    return aor.substr(0, at_pos);
 }
 
 } // namespace SbcEngine

@@ -23,6 +23,7 @@ inline pj_str_t replaces_name() {
 // SetupSm's own guard handles it) or simply fails the next step normally (empty
 // request-uri: routing lookup finds nothing, RouteFailed).
 std::string extract_method(pjsip_rx_data* rx_data);
+std::string extract_source_address(const pjsip_rx_data* rdata);
 bool has_replaces_header(pjsip_rx_data* rx_data);
 bool replaces_has_single_dialog_tags(pjsip_rx_data* rx_data);
 std::string extract_sdp(pjsip_rx_data* rx_data);
@@ -58,5 +59,9 @@ std::string extract_uri_host(const std::string& uri);
 // extract_uri_user()/extract_uri_host() on the request-URI) -- both must
 // agree on this format or routing to a registered user silently breaks.
 std::string make_aor(const std::string& user, const std::string& host);
+
+// Extracts the username from a bare BindingStore AOR (`user@domain`). Returns
+// empty when the AOR has no username or domain separator.
+std::string extract_user_from_aor(const std::string& aor);
 
 } // namespace SbcEngine
