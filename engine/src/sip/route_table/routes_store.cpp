@@ -257,7 +257,8 @@ Result<std::shared_ptr<RoutesStore::PreparedSnapshot>> RoutesStore::prepare_snap
         }
         prepared_snapshot->rules_.push_back(std::move(*prepared_rule));
     }
-    std::ranges::sort(prepared_snapshot->rules_, [](const PreparedRule& lhs, const PreparedRule& rhs) {
+    // Preserve snapshot order for rules that tie on every ranking criterion.
+    std::ranges::stable_sort(prepared_snapshot->rules_, [](const PreparedRule& lhs, const PreparedRule& rhs) {
         return DialPattern::compare(lhs.destination_pattern_, rhs.destination_pattern_) < 0;
     });
     return prepared_snapshot;
@@ -282,40 +283,49 @@ RouteDecision RoutesStore::decide(const RouteQuery& query) const {
 
     boost::system::error_code error;
     const auto source_address = boost::asio::ip::make_address(query.source_address_, error);
+    // An invalid address only disqualifies rules that require a CIDR match.
     const std::optional<boost::asio::ip::address> parsed_source_address =
         error ? std::nullopt : std::optional{source_address};
 
     if (!prepared_snapshot_) {
         return {.kind_ = RouteDecision::Kind::kReject, .rule_ = std::nullopt};
     }
+
     for (const PreparedRule& rule : prepared_snapshot_->rules_) {
+        // Destination rank takes precedence over every tie-breaker, and rules are sorted by that rank.
         if (best_pattern != nullptr && DialPattern::compare(rule.destination_pattern_, *best_pattern) > 0) {
             break;
         }
+
         if (!rule.destination_pattern_.matches(query.destination_)) {
             continue;
         }
+
+        // Rules with both a source user and CIDRs require both constraints to match.
         const auto candidate_source_rank = source_rank(rule, parsed_source_address, query.source_user_);
         if (!candidate_source_rank) {
             continue;
         }
+
         if (best_rule == nullptr) {
             best_rule = &rule.rule_;
             best_pattern = &rule.destination_pattern_;
             best_source_rank = *candidate_source_rank;
             continue;
         }
+
+        // A user match outranks a CIDR-only match, and longer prefixes win within a source kind.
         const auto source_order =
             std::pair{candidate_source_rank->kind_, candidate_source_rank->cidr_prefix_length_} <=>
             std::pair{best_source_rank.kind_, best_source_rank.cidr_prefix_length_};
+
         const bool has_same_source = source_order == 0;
         const bool is_better_priority = has_same_source && rule.rule_.priority < best_rule->priority;
+        // Deny wins when source rank and numeric priority tie.
         const bool is_reject_tie = has_same_source && rule.rule_.priority == best_rule->priority &&
                                    rule.rule_.action == Protocols::SipRouteAction::kReject &&
                                    best_rule->action != Protocols::SipRouteAction::kReject;
-        const bool has_same_action_tie = has_same_source && rule.rule_.priority == best_rule->priority &&
-                                         rule.rule_.action == best_rule->action && rule.rule_.id < best_rule->id;
-        if (source_order > 0 || is_better_priority || is_reject_tie || has_same_action_tie) {
+        if (source_order > 0 || is_better_priority || is_reject_tie) {
             best_rule = &rule.rule_;
             best_pattern = &rule.destination_pattern_;
             best_source_rank = *candidate_source_rank;

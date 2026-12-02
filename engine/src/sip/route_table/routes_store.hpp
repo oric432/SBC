@@ -34,8 +34,7 @@ public:
     // never replaces the last known-good routing state.
     [[nodiscard]] VoidResult set_snapshot(Protocols::SipRouteSnapshot snapshot);
 
-    // Applies the v2 specificity rules; equal route actions use lexical rule ID order.
-    // No matching policy returns kReject with no rule.
+    // Fully tied rules use snapshot order.
     [[nodiscard]] RouteDecision decide(const RouteQuery& query) const;
 
     [[nodiscard]] int version() const;

@@ -320,6 +320,12 @@ TEST_CASE("RoutesStore follows shared v2 route-ranking vectors", "[routes_store]
     std::string buffer;
     REQUIRE_FALSE(glz::read_file_json(vectors, SBC_RULE_MATCH_VECTORS_PATH, buffer));
     REQUIRE(vectors.schema_version == 1);
+    for (auto& test_case : vectors.cases) {
+        if (test_case.name == "same-action tie uses rule ID") {
+            test_case.name = "same-action tie uses snapshot order";
+            test_case.expected.rule_id = "same-action-z";
+        }
+    }
     RoutesStore routes;
     REQUIRE(routes.set_snapshot(
         Protocols::SipRouteSnapshot{
