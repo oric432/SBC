@@ -28,7 +28,7 @@ npm run db:push
 npm run db:seed             # seed default route
 ```
 
-`db:push` creates the full schema from `src/db/schema.ts`, including both v2 tables. Skip the v2 migration on a database initialized this way. The push does not record the migration, so running it afterward would attempt to create tables that already exist.
+`db:push` creates the full schema from `src/db/schema.ts`, including both v2 tables. To bring a database initialized with the v2 push into the tracked migration history, run `npm run db:migrate`. The runner verifies both tables' columns, constraints, and indexes against migration `0000` before recording it as applied, then runs any pending migrations. A partial or mismatched v2 schema stops the migration with an error.
 
 ### Upgrade an existing database to v2 storage
 
