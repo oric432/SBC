@@ -27,7 +27,7 @@ export interface SipRouteRewrite {
   to_rewrite?: null;
 }
 
-export interface SipRouteRuleV2 {
+export interface SipRouteRule {
   id: string;
   priority: number;
   match: SipRouteMatch;
@@ -40,5 +40,5 @@ export interface SipRouteSnapshot {
   schema_version: 2;
   table_id: string;
   version: number;
-  routes: SipRouteRuleV2[];
+  routes: SipRouteRule[];
 }

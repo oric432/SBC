@@ -46,7 +46,7 @@ from a controller and `errorHandlerMiddleware` turns them into the envelope auto
 ## Database
 
 - Schema: `src/db/schema.ts` (Drizzle). Routing uses `route_tables` for versioning,
-  `route_rules_v2` for rules, and `route_targets_v2` for ordered failover targets.
+  `route_rules` for rules, and `route_targets` for ordered failover targets.
 
 ## Protocol / schema source of truth
 

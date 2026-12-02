@@ -12,9 +12,9 @@ import {
   ruleValues,
   RouteTransaction,
 } from '../db/routes';
-import { routeRulesV2, routeTables, routeTargetsV2 } from '../db/schema';
+import { routeRules, routeTables, routeTargets } from '../db/schema';
 import { BadRequestError, ConflictError, NotFoundError } from '../errors';
-import { SipRouteRuleV2, SipRouteSnapshot, SipRouteTarget } from '../types/sipRoutes';
+import { SipRouteRule, SipRouteSnapshot, SipRouteTarget } from '../types/sipRoutes';
 import { sendSuccess } from '../utils/apiResponse';
 import { logger } from '../utils/logger';
 import { broadcastSnapshot } from '../ws/engineChannel';
@@ -31,19 +31,19 @@ export const getRouteSnapshot = async (): Promise<SipRouteSnapshot> =>
 
       const rules = await tx
         .select()
-        .from(routeRulesV2)
-        .where(eq(routeRulesV2.tableId, table.tableId))
-        .orderBy(routeRulesV2.priority, routeRulesV2.id);
+        .from(routeRules)
+        .where(eq(routeRules.tableId, table.tableId))
+        .orderBy(routeRules.priority, routeRules.id);
 
       const targets = await tx
         .select()
-        .from(routeTargetsV2)
-        .innerJoin(routeRulesV2, eq(routeTargetsV2.ruleId, routeRulesV2.id))
-        .where(eq(routeRulesV2.tableId, table.tableId))
-        .orderBy(routeTargetsV2.ruleId, routeTargetsV2.targetIndex);
+        .from(routeTargets)
+        .innerJoin(routeRules, eq(routeTargets.ruleId, routeRules.id))
+        .where(eq(routeRules.tableId, table.tableId))
+        .orderBy(routeTargets.ruleId, routeTargets.targetIndex);
 
       const targetsByRule = new Map<string, SipRouteTarget[]>();
-      for (const { route_targets_v2: target } of targets) {
+      for (const { route_targets: target } of targets) {
         const ordered = targetsByRule.get(target.ruleId) ?? [];
         ordered.push({
           kind: target.kind,
@@ -77,24 +77,24 @@ export const getRoutes = async (_req: Request, res: Response) => {
 };
 
 export const createRoute = async (req: Request, res: Response) => {
-  const rule: SipRouteRuleV2 = req.body;
+  const rule: SipRouteRule = req.body;
   await mutateRoutes((tx) => insertRoute(tx, rule));
   logger.info(`Route created: id=${rule.id} priority=${rule.priority}`);
   broadcastSnapshot();
   sendSuccess(res, rule, StatusCodes.CREATED);
 };
 
-const replaceRoute = async (tx: RouteTransaction, rule: SipRouteRuleV2) => {
-  const [updated] = await tx.update(routeRulesV2).set(ruleValues(rule)).where(ruleById(rule.id)).returning();
+const replaceRoute = async (tx: RouteTransaction, rule: SipRouteRule) => {
+  const [updated] = await tx.update(routeRules).set(ruleValues(rule)).where(ruleById(rule.id)).returning();
   if (!updated) {
     throw routeNotFound(rule.id);
   }
-  await tx.delete(routeTargetsV2).where(eq(routeTargetsV2.ruleId, rule.id));
+  await tx.delete(routeTargets).where(eq(routeTargets.ruleId, rule.id));
   await insertTargets(tx, rule);
 };
 
 export const updateRoute = async (req: Request, res: Response) => {
-  const rule: SipRouteRuleV2 = req.body;
+  const rule: SipRouteRule = req.body;
   if (rule.id !== req.params.id) {
     throw new BadRequestError('Rule ID must match the URL');
   }
@@ -114,8 +114,8 @@ export const swapRoute = async (req: Request, res: Response) => {
   const updated = await mutateRoutes(async (tx) => {
     const rows = await tx
       .select()
-      .from(routeRulesV2)
-      .where(and(eq(routeRulesV2.tableId, DEFAULT_TABLE_ID), inArray(routeRulesV2.id, [id, target_id])));
+      .from(routeRules)
+      .where(and(eq(routeRules.tableId, DEFAULT_TABLE_ID), inArray(routeRules.id, [id, target_id])));
     const source = rows.find((row) => row.id === id);
     const target = rows.find((row) => row.id === target_id);
     if (!source) {
@@ -125,9 +125,9 @@ export const swapRoute = async (req: Request, res: Response) => {
       throw new ConflictError(`Route '${target_id}' no longer exists`);
     }
 
-    const replacement: SipRouteRuleV2 = { ...rule, id, priority: target.priority };
+    const replacement: SipRouteRule = { ...rule, id, priority: target.priority };
     await replaceRoute(tx, replacement);
-    await tx.update(routeRulesV2).set({ priority: source.priority }).where(ruleById(target.id));
+    await tx.update(routeRules).set({ priority: source.priority }).where(ruleById(target.id));
     return replacement;
   });
 
@@ -139,7 +139,7 @@ export const swapRoute = async (req: Request, res: Response) => {
 export const deleteRoute = async (req: Request, res: Response) => {
   const id = req.params.id;
   await mutateRoutes(async (tx) => {
-    const [deleted] = await tx.delete(routeRulesV2).where(ruleById(id)).returning();
+    const [deleted] = await tx.delete(routeRules).where(ruleById(id)).returning();
     if (!deleted) {
       throw routeNotFound(id);
     }

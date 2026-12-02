@@ -1,9 +1,9 @@
 import { db } from './client';
 import { bumpRouteVersion, DEFAULT_TABLE_ID, insertRoute, lockRouteTable } from './routes';
 import { routeTables } from './schema';
-import { SipRouteRuleV2 } from '../types/sipRoutes';
+import { SipRouteRule } from '../types/sipRoutes';
 
-const sampleRoute: SipRouteRuleV2 = {
+const sampleRoute: SipRouteRule = {
   id: 'sample-callee',
   priority: 1,
   match: { dest_pattern: 'callee', source_cidr: [] },

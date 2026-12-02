@@ -26,8 +26,8 @@ npm run db:push
 npm run db:seed             # seed default route
 ```
 
-`db:push` creates the schema in `src/db/schema.ts`, including `route_rules_v2` and
-`route_targets_v2`. The seed creates the default route table and adds the `sample-callee` rule.
+`db:push` creates the schema in `src/db/schema.ts`, including `route_rules` and
+`route_targets`. The seed creates the default route table and adds the `sample-callee` rule.
 Rerunning the seed preserves any existing rule with that ID.
 
 ## Development

@@ -1,18 +1,18 @@
 import { and, count, eq, sql } from 'drizzle-orm';
 
 import { ConflictError, NotFoundError } from '../errors';
-import { SipRouteRuleV2 } from '../types/sipRoutes';
+import { SipRouteRule } from '../types/sipRoutes';
 import { db } from './client';
-import { routeRulesV2, routeTables, routeTargetsV2 } from './schema';
+import { routeRules, routeTables, routeTargets } from './schema';
 
 export const DEFAULT_TABLE_ID = 'default';
 export type RouteTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 const defaultTable = eq(routeTables.tableId, DEFAULT_TABLE_ID);
 
-export const ruleById = (id: string) => and(eq(routeRulesV2.tableId, DEFAULT_TABLE_ID), eq(routeRulesV2.id, id));
+export const ruleById = (id: string) => and(eq(routeRules.tableId, DEFAULT_TABLE_ID), eq(routeRules.id, id));
 
-export const ruleValues = (rule: SipRouteRuleV2) => ({
+export const ruleValues = (rule: SipRouteRule) => ({
   priority: rule.priority,
   action: rule.action,
   destPattern: rule.match.dest_pattern,
@@ -24,9 +24,9 @@ export const ruleValues = (rule: SipRouteRuleV2) => ({
   toRewrite: null,
 });
 
-export const insertTargets = async (tx: RouteTransaction, rule: SipRouteRuleV2) => {
+export const insertTargets = async (tx: RouteTransaction, rule: SipRouteRule) => {
   if (rule.targets.length > 0) {
-    await tx.insert(routeTargetsV2).values(
+    await tx.insert(routeTargets).values(
       rule.targets.map(({ kind, address, port, codec, timeout_ms }, targetIndex) => ({
         ruleId: rule.id,
         targetIndex,
@@ -40,9 +40,9 @@ export const insertTargets = async (tx: RouteTransaction, rule: SipRouteRuleV2) 
   }
 };
 
-export const insertRoute = async (tx: RouteTransaction, rule: SipRouteRuleV2, seed = false) => {
-  const insert = tx.insert(routeRulesV2).values({ id: rule.id, tableId: DEFAULT_TABLE_ID, ...ruleValues(rule) });
-  const [created] = await (seed ? insert.onConflictDoNothing() : insert).returning({ id: routeRulesV2.id });
+export const insertRoute = async (tx: RouteTransaction, rule: SipRouteRule, seed = false) => {
+  const insert = tx.insert(routeRules).values({ id: rule.id, tableId: DEFAULT_TABLE_ID, ...ruleValues(rule) });
+  const [created] = await (seed ? insert.onConflictDoNothing() : insert).returning({ id: routeRules.id });
   if (!created) {
     return false;
   }
@@ -50,8 +50,8 @@ export const insertRoute = async (tx: RouteTransaction, rule: SipRouteRuleV2, se
   // The engine rejects the entire snapshot above this limit.
   const [{ total }] = await tx
     .select({ total: count() })
-    .from(routeRulesV2)
-    .where(eq(routeRulesV2.tableId, DEFAULT_TABLE_ID));
+    .from(routeRules)
+    .where(eq(routeRules.tableId, DEFAULT_TABLE_ID));
   if (total > 512) {
     throw new ConflictError('The route table supports at most 512 rules');
   }

@@ -5,8 +5,8 @@ export const routeTables = pgTable('route_tables', {
   version: integer('version').notNull().default(1),
 });
 
-export const routeRulesV2 = pgTable(
-  'route_rules_v2',
+export const routeRules = pgTable(
+  'route_rules',
   {
     id: text('id').primaryKey(),
     tableId: text('table_id')
@@ -22,15 +22,15 @@ export const routeRulesV2 = pgTable(
     fromRewrite: text('from_rewrite'),
     toRewrite: text('to_rewrite'),
   },
-  (table) => [index('route_rules_v2_table_id_idx').on(table.tableId)],
+  (table) => [index('route_rules_table_id_idx').on(table.tableId)],
 );
 
-export const routeTargetsV2 = pgTable(
-  'route_targets_v2',
+export const routeTargets = pgTable(
+  'route_targets',
   {
     ruleId: text('rule_id')
       .notNull()
-      .references(() => routeRulesV2.id, { onDelete: 'cascade' }),
+      .references(() => routeRules.id, { onDelete: 'cascade' }),
     // Zero-based position in the rule's failover order. Read targets ordered by this column.
     targetIndex: integer('target_index').notNull(),
     kind: text('kind', { enum: ['sip', 'registered'] }).notNull(),
