@@ -128,7 +128,7 @@ const rejectRule = z.strictObject({
   targets: z.tuple([]),
 });
 
-export const routeRuleV2Schema = z.discriminatedUnion('action', [routeRule, rejectRule]);
+export const routeRuleSchema = z.discriminatedUnion('action', [routeRule, rejectRule]);
 
 export const ruleIdParamSchema = z.strictObject({ id: ruleIdSchema });
 
