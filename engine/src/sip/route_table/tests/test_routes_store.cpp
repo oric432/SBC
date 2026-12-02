@@ -270,25 +270,49 @@ TEST_CASE("RoutesStore rejects duplicate rule IDs", "[routes_store]") {
     REQUIRE_FALSE(routes.set_snapshot(duplicate_ids));
 }
 
-TEST_CASE("RoutesStore rejects oversized route snapshot inputs", "[routes_store]") {
+TEST_CASE("RoutesStore accepts snapshots beyond the former size limits", "[routes_store]") {
+    constexpr std::size_t kRuleCount = 513;
+    constexpr std::size_t kFieldLength = 257;
+    constexpr std::size_t kCidrCount = 17;
     RoutesStore routes;
-    auto oversized = make_snapshot("default", 1, "192.0.2.1");
-    oversized.routes.resize(513, oversized.routes.front());
-    REQUIRE_FALSE(routes.set_snapshot(std::move(oversized)));
+    auto snapshot = make_snapshot("default", 1, "192.0.2.1");
+    auto& rule = snapshot.routes.front();
+    rule.id.assign(kFieldLength, 'r');
+    rule.match.dest_pattern.assign(kFieldLength, '1');
+    rule.match.source_user = std::string(kFieldLength, 'u');
+    rule.match.source_cidr.assign(kCidrCount, "192.0.2.0/24");
+    rule.targets.front().address.assign(kFieldLength, 'a');
 
-    auto oversized_pattern = make_snapshot("default", 1, "192.0.2.1");
-    oversized_pattern.routes.front().match.dest_pattern.assign(257, '1');
-    REQUIRE_FALSE(routes.set_snapshot(std::move(oversized_pattern)));
+    const auto template_rule = rule;
+    for (std::size_t index = 1; index < kRuleCount; ++index) {
+        auto extra_rule = template_rule;
+        extra_rule.id += std::to_string(index);
+        snapshot.routes.push_back(std::move(extra_rule));
+    }
 
-    auto oversized_cidrs = make_snapshot("default", 1, "192.0.2.1");
-    oversized_cidrs.routes.front().match.source_cidr.assign(17, "192.0.2.0/24");
-    REQUIRE_FALSE(routes.set_snapshot(std::move(oversized_cidrs)));
+    REQUIRE(routes.set_snapshot(snapshot));
+}
 
-    auto oversized_targets = make_snapshot("default", 1, "192.0.2.1");
-    oversized_targets.routes.front().targets.resize(6, oversized_targets.routes.front().targets.front());
-    REQUIRE_FALSE(routes.set_snapshot(std::move(oversized_targets)));
+TEST_CASE("RoutesStore accepts five targets and rejects six", "[routes_store]") {
+    constexpr std::size_t kFiveTargets = 5;
+    RoutesStore routes;
+    auto snapshot = make_snapshot("default", 1, "192.0.2.1");
+    auto& targets = snapshot.routes.front().targets;
+    targets.resize(kFiveTargets, targets.front());
+    REQUIRE(routes.set_snapshot(snapshot));
 
-    CHECK(routes.version() == 0);
+    targets.push_back(targets.front());
+    REQUIRE_FALSE(routes.set_snapshot(snapshot));
+}
+
+TEST_CASE("RoutesStore limits IPv4 CIDRs to 18 bytes", "[routes_store]") {
+    RoutesStore routes;
+    auto snapshot = make_snapshot("default", 1, "192.0.2.1");
+    snapshot.routes.front().match.source_cidr = {"255.255.255.255/32"};
+    REQUIRE(routes.set_snapshot(snapshot));
+
+    snapshot.routes.front().match.source_cidr = {"255.255.255.255/032"};
+    REQUIRE_FALSE(routes.set_snapshot(snapshot));
 }
 
 TEST_CASE("RoutesStore follows shared v2 route-ranking vectors", "[routes_store]") {

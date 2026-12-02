@@ -16,12 +16,8 @@ namespace SbcEngine {
 namespace {
 
 constexpr int kSupportedRouteSnapshotSchemaVersion = 2;
-constexpr std::size_t kMaxRouteRules = 512;
-constexpr std::size_t kMaxMatchInputLength = 256;
-constexpr std::size_t kMaxSourceCidrs = 16;
-constexpr std::size_t kMaxCidrLength = 64;
+constexpr std::size_t kMaxIpv4CidrLength = 18;
 constexpr std::size_t kMaxTargets = 5;
-constexpr std::size_t kMaxTargetAddressLength = 256;
 constexpr int kMaxSipPort = 65535;
 constexpr int kMinTargetTimeoutMs = 0;
 
@@ -49,6 +45,9 @@ struct Cidr {
 }
 
 [[nodiscard]] std::optional<Cidr> parse_cidr(std::string_view cidr) {
+    if (cidr.size() > kMaxIpv4CidrLength) {
+        return std::nullopt;
+    }
     const std::size_t separator = cidr.rfind('/');
     if (separator == std::string_view::npos || separator == 0 || separator + 1 == cidr.size()) {
         return std::nullopt;
@@ -154,8 +153,7 @@ struct SourceRank {
     const bool is_sip_target =
         target.kind == Protocols::SipRouteTargetKind::kSip && target.port > 0 && target.port <= kMaxSipPort;
     const bool is_registered_target = target.kind == Protocols::SipRouteTargetKind::kRegistered;
-    const bool is_supported_target = (is_sip_target || is_registered_target) && !target.address.empty() &&
-                                     target.address.size() <= kMaxTargetAddressLength;
+    const bool is_supported_target = (is_sip_target || is_registered_target) && !target.address.empty();
     if (!is_supported_target) {
         return std::unexpected(Error(
             std::make_error_code(std::errc::invalid_argument),
@@ -179,15 +177,6 @@ struct SourceRank {
             "route rule '{}' has an unsupported From or To rewrite",
             rule.id));
     }
-    const bool has_oversized_input = rule.id.size() > kMaxMatchInputLength ||
-                                     rule.match.dest_pattern.size() > kMaxMatchInputLength ||
-                                     (rule.match.source_user && rule.match.source_user->size() > kMaxMatchInputLength);
-    if (has_oversized_input) {
-        return std::unexpected(Error(
-            std::make_error_code(std::errc::value_too_large),
-            "route rule match input exceeds {} bytes",
-            kMaxMatchInputLength));
-    }
     auto destination_pattern = DialPattern::create(rule.match.dest_pattern);
     if (!destination_pattern) {
         return std::unexpected(Error(
@@ -195,17 +184,10 @@ struct SourceRank {
             "route rule '{}' has an invalid dial pattern",
             rule.id));
     }
-    if (rule.match.source_cidr.size() > kMaxSourceCidrs) {
-        return std::unexpected(Error(
-            std::make_error_code(std::errc::value_too_large),
-            "route rule '{}' has more than {} source CIDRs",
-            rule.id,
-            kMaxSourceCidrs));
-    }
     std::vector<Cidr> source_cidrs;
     source_cidrs.reserve(rule.match.source_cidr.size());
     for (const std::string& cidr : rule.match.source_cidr) {
-        const auto parsed_cidr = cidr.size() <= kMaxCidrLength ? parse_cidr(cidr) : std::nullopt;
+        const auto parsed_cidr = parse_cidr(cidr);
         if (!parsed_cidr) {
             return std::unexpected(Error(
                 std::make_error_code(std::errc::invalid_argument),
@@ -258,12 +240,6 @@ Result<std::shared_ptr<RoutesStore::PreparedSnapshot>> RoutesStore::prepare_snap
             "unsupported route snapshot schema version {}",
             snapshot.schema_version));
     }
-    if (snapshot.routes.size() > kMaxRouteRules) {
-        return std::unexpected(Error(
-            std::make_error_code(std::errc::value_too_large),
-            "route snapshot has more than {} rules",
-            kMaxRouteRules));
-    }
     auto prepared_snapshot = std::make_shared<PreparedSnapshot>();
     prepared_snapshot->rules_.reserve(snapshot.routes.size());
     std::unordered_set<std::string_view> rule_ids;
@@ -281,7 +257,7 @@ Result<std::shared_ptr<RoutesStore::PreparedSnapshot>> RoutesStore::prepare_snap
         }
         prepared_snapshot->rules_.push_back(std::move(*prepared_rule));
     }
-    std::ranges::stable_sort(prepared_snapshot->rules_, [](const PreparedRule& lhs, const PreparedRule& rhs) {
+    std::ranges::sort(prepared_snapshot->rules_, [](const PreparedRule& lhs, const PreparedRule& rhs) {
         return DialPattern::compare(lhs.destination_pattern_, rhs.destination_pattern_) < 0;
     });
     return prepared_snapshot;
