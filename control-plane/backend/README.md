@@ -30,6 +30,33 @@ npm run db:seed             # seed default route
 `route_targets`. The seed creates the default route table and adds the `sample-callee` rule.
 Rerunning the seed preserves any existing rule with that ID.
 
+### Upgrade legacy routing
+
+Pause route writes for the upgrade and point `DATABASE_URL` at the existing database. Run
+`npm run db:migrate` before starting the current backend. The migration renames the legacy
+table to `route_rules_legacy` and creates the current `route_rules` and `route_targets` tables
+in the same transaction as the backfill. Rerunning the command after it succeeds is safe.
+For a database already initialized with the current `db:push` schema, the runner verifies the
+two routing tables and records the migrations. Databases with intermediate `route_rules_v2` or
+`route_targets_v2` tables require reconciliation before running the upgrade.
+
+Each legacy rule keeps its priority and gets one SIP target with the original address, port,
+and codec. The legacy wildcard `*` becomes `_.`. An exact SIP or SIPS URI becomes a
+case-preserving literal destination user. URIs with a percent-escaped user or a password
+require manual review because PJSIP can print a different user string for them. Table IDs and versions are preserved.
+
+If preflight fails, the transaction rolls back and the error lists the original
+`route_rules.id` values. Correct the legacy rows and rerun the migration.
+
+| Preflight error | Resolution |
+| --- | --- |
+| No extractable SIP user | Supply a SIP or SIPS URI with a user, or use `*` for a catch-all. |
+| SIP user starts with `_` | Coordinate a new user with callers because v2 treats a leading underscore as pattern syntax. |
+| Distinct URIs share a user within a table | Consolidate the routes or assign distinct users. Changing the host alone leaves the collision in place. |
+
+After cutover, verify representative calls. Literal matches now rank ahead of the catch-all,
+and different hosts with the same destination user match the same literal rule.
+
 ## Development
 
 ```bash
@@ -37,6 +64,14 @@ npm run dev      # build + run
 npm run lint
 npm run format
 npm start
+```
+
+To run the migration regression test, build the backend and point `SBC_TEST_DATABASE_URL`
+at an empty disposable PostgreSQL database.
+
+```bash
+npm run build
+node --test tests/upgradeLegacyRoutes.cjs
 ```
 
 ## Environment Variables
@@ -54,6 +89,7 @@ Copy `.env-example` to `.env` and configure the following:
 
 - `docker compose up -d` / `docker compose down` — start/stop local Postgres (creds in `docker-compose.yml`: `sbc`/`sbc`/`sbc_control_plane`, port 5432)
 - `npm run db:push` — apply the schema to the configured database
+- `npm run db:migrate` — upgrade an existing routing schema
 - `npm run db:generate` — generate a migration file from schema changes in `src/db/schema.ts`
 - `npm run db:seed` — seed the default route table (requires schema already applied via `db:push`)
 - `npm run db:studio` — open Drizzle Studio to browse tables
