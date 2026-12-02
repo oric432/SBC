@@ -625,7 +625,8 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
                      .codec = std::nullopt,
                      .timeout_ms = 0},
                 },
-            .rewrite = {.strip_prefix = "b", .add_prefix = "9"},
+            .rewrite =
+                {.strip_prefix = "b", .add_prefix = "9", .from_rewrite = std::nullopt, .to_rewrite = std::nullopt},
         });
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
@@ -700,13 +701,19 @@ TEST_CASE("SetupActions applies route user rewrites only to outbound requests", 
     };
 
     SECTION("a nonmatching strip prefix leaves the user intact before adding") {
-        CHECK(resolve_destination({.strip_prefix = "x", .add_prefix = "9"}) == "sip:9bob@203.0.113.10:5070");
+        CHECK(
+            resolve_destination(
+                {.strip_prefix = "x", .add_prefix = "9", .from_rewrite = std::nullopt, .to_rewrite = std::nullopt}) ==
+            "sip:9bob@203.0.113.10:5070");
     }
     SECTION("absent rewrites preserve the inbound user") {
         CHECK(resolve_destination({}) == "sip:bob@203.0.113.10:5070");
     }
     SECTION("empty rewrite values preserve the inbound user") {
-        CHECK(resolve_destination({.strip_prefix = "", .add_prefix = ""}) == "sip:bob@203.0.113.10:5070");
+        CHECK(
+            resolve_destination(
+                {.strip_prefix = "", .add_prefix = "", .from_rewrite = std::nullopt, .to_rewrite = std::nullopt}) ==
+            "sip:bob@203.0.113.10:5070");
     }
 }
 
