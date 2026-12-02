@@ -149,7 +149,12 @@ To swap its priority with `backup` and change `office` into a reject rule, send 
 | `match.source_user` | Exact source user up to 256 UTF-8 bytes. Omit it or use `null` to leave the user unrestricted. This condition also applies when the CIDR array is empty. |
 | `action` and `targets` | `route` requires 1–5 targets in failover order. `reject` requires an empty array. Each target needs a nonempty address up to 256 UTF-8 bytes. A `sip` target requires a port from 1 to 65535. A `registered` target uses the address as a registrar lookup key and takes its signaling port from the binding. Supply a signed 32-bit integer for its payload port, conventionally `0`. |
 | Target `codec` and `timeout_ms` | Codec may be omitted, `null`, `G722`, `PCMU`, or `PCMA`. Timeout is an optional nonnegative signed 32-bit integer. Omission or `0` uses the engine’s 4,000 ms default. |
-| `rewrite` | Required object. `strip_prefix` and `add_prefix` are optional strings or `null`. `from_rewrite` and `to_rewrite` accept only omission or `null`. |
+| `rewrite` | Required object. `strip_prefix` and `add_prefix` accept omission, `null`, the empty string, or a literal SIP URI user prefix. `from_rewrite` and `to_rewrite` accept only omission or `null`. |
+
+Rewrite prefixes can contain ASCII letters, digits, and `-_.!~*'()&=+$,;?/`. A `*` is preserved
+literally. Whitespace, `#`, and percent escapes are rejected. Invalid prefixes return HTTP 400
+with `rewrite.strip_prefix` or `rewrite.add_prefix` in `error.details[].field`. Swap requests
+include the `rule.` prefix in those paths.
 
 The API rejects unknown properties. The default table holds up to 512 rules.
 
