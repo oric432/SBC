@@ -1,4 +1,4 @@
-import { boolean, index, integer, pgTable, serial, text, timestamp, unique } from 'drizzle-orm/pg-core';
+import { boolean, index, integer, pgTable, primaryKey, serial, text, timestamp, unique } from 'drizzle-orm/pg-core';
 
 export const routeTables = pgTable('route_tables', {
   tableId: text('table_id').primaryKey(),
@@ -19,6 +19,43 @@ export const routeRules = pgTable(
     codec: text('codec'),
   },
   (table) => [unique().on(table.tableId, table.priority)],
+);
+
+export const routeRulesV2 = pgTable(
+  'route_rules_v2',
+  {
+    id: text('id').primaryKey(),
+    tableId: text('table_id')
+      .notNull()
+      .references(() => routeTables.tableId, { onDelete: 'cascade' }),
+    priority: integer('priority').notNull(),
+    action: text('action', { enum: ['route', 'reject'] }).notNull(),
+    destPattern: text('dest_pattern').notNull(),
+    sourceCidr: text('source_cidr').array().notNull(),
+    sourceUser: text('source_user'),
+    stripPrefix: text('strip_prefix'),
+    addPrefix: text('add_prefix'),
+    fromRewrite: text('from_rewrite'),
+    toRewrite: text('to_rewrite'),
+  },
+  (table) => [index('route_rules_v2_table_id_idx').on(table.tableId)],
+);
+
+export const routeTargetsV2 = pgTable(
+  'route_targets_v2',
+  {
+    ruleId: text('rule_id')
+      .notNull()
+      .references(() => routeRulesV2.id, { onDelete: 'cascade' }),
+    // Zero-based position in the rule's failover order. Read targets ordered by this column.
+    targetIndex: integer('target_index').notNull(),
+    kind: text('kind', { enum: ['sip', 'registered'] }).notNull(),
+    address: text('address').notNull(),
+    port: integer('port').notNull(),
+    codec: text('codec', { enum: ['G722', 'PCMU', 'PCMA'] }),
+    timeoutMs: integer('timeout_ms'),
+  },
+  (table) => [primaryKey({ columns: [table.ruleId, table.targetIndex] })],
 );
 
 // ha1 = MD5(username:realm:password) -- the plaintext password is never
