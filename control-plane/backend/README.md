@@ -28,17 +28,40 @@ npm run db:push
 npm run db:seed             # seed default route
 ```
 
-`db:push` creates the full schema from `src/db/schema.ts`, including both v2 tables. To bring a database initialized with the v2 push into the tracked migration history, run `npm run db:migrate`. The runner verifies both tables' columns, constraints, and indexes against migration `0000` before recording it as applied, then runs any pending migrations. A partial or mismatched v2 schema stops the migration with an error.
+`db:push` creates the full schema from `src/db/schema.ts`, including both v2 tables. The seed writes to the legacy route table, so run it before the backfill if you want the sample route copied to v2. Use the schema-push upgrade path below to apply the backfill.
 
-### Upgrade an existing database to v2 storage
+### Upgrade and cut over to v2 routing
 
-For an existing backend database with the pre-v2 schema, point `DATABASE_URL` at that database and run:
+Schedule the backfill and the API/websocket cutover in the same maintenance window. Pause legacy route writes from all sources before running the backfill. Keep them paused through cutover and verification. Changes to legacy routes after the copy will be absent from v2.
+
+Point `DATABASE_URL` at the existing backend database and run the following from this directory for either initialization path.
 
 ```bash
 npm run db:migrate
 ```
 
-The [tracked migration](drizzle/0000_create_v2_route_storage.sql) creates `route_rules_v2` and `route_targets_v2` and depends on the existing `route_tables` table. Let the migration create the v2 tables by skipping `db:push` for this upgrade.
+- **Pre-v2 schema.** Run `npm run db:migrate` directly. Migration [0000](drizzle/0000_create_v2_route_storage.sql) uses the existing `route_tables` table to create the v2 schema, then migration 0001 backfills it.
+- **Schema initialized with v2 `db:push`.** Run `npm run db:migrate` after the push. The runner verifies the two v2 tables against migration 0000 before recording it as applied, then applies migration 0001. If it reports a partial or mismatched schema, reconcile the v2 tables with the 0000 DDL while preserving any existing data, then retry.
+
+Migration [0001](drizzle/0001_backfill_legacy_routes.sql) is a one-time copy from `route_rules` into `route_rules_v2` and `route_targets_v2`. Each legacy row becomes a rule with its original priority and one SIP target with the original address, port, and codec. An exact URI becomes a literal destination user and `*` becomes the catch-all pattern `_.`. The legacy rows remain in place.
+
+#### Resolve preflight errors
+
+The migration reports the affected `route_rules.id` values before inserting any v2 rows. Inspect those legacy rows and make the appropriate corrections as part of the maintenance window.
+
+| Error | Resolution |
+| --- | --- |
+| No extractable SIP user | Correct the URI to a supported `sip:user@host` or `sips:user@host` form. Use `*` if the route is intended as a catch-all. |
+| SIP user starts with `_` | Choose a destination user without a leading underscore and coordinate the change with callers. V2 interprets a leading underscore as pattern syntax. |
+| Distinct same-table URIs share a SIP user | Review the affected routes together. Consolidate them if they should share a destination, or assign distinct users if they must route separately. Changing only the URI host or scheme still leaves the same destination user. |
+
+After correcting the reported rows, rerun `npm run db:migrate` before deploying the cutover.
+
+#### Verify routing at cutover
+
+The later cutover release switches the routes API and the engine websocket snapshots to the v2 tables. After deploying it, verify that the API lists the converted routes and that the engine receives the v2 snapshot. Check representative calls before enabling route writes through the v2 API.
+
+V2 matches literal routes by destination user, so a URI with the same user and a different host can now match. Destination specificity and then source ranking take precedence over numeric priority. Backfilled rules have no source restrictions, so priority breaks ties between equally specific matches. For example, if a legacy catch-all at priority 1 won over an exact route for `sip:123@example.com` at priority 10, the converted literal `123` wins over `_.` for that user. Review overlapping routes and test both literal and catch-all destinations during cutover.
 
 ## Development
 
