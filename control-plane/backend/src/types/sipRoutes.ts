@@ -12,13 +12,6 @@ export interface SipRouteMatch {
   source_user?: string | null;
 }
 
-export interface SipRouteRule {
-  uri: string;
-  sip_address: string;
-  port: number;
-  codec?: SupportedCodec | null;
-}
-
 export interface SipRouteTarget {
   kind: 'sip' | 'registered';
   address: string;
@@ -44,7 +37,8 @@ export interface SipRouteRuleV2 {
 }
 
 export interface SipRouteSnapshot {
+  schema_version: 2;
   table_id: string;
   version: number;
-  routes: Record<string, SipRouteRule>;
+  routes: SipRouteRuleV2[];
 }

@@ -28,7 +28,7 @@ npm run db:push
 npm run db:seed             # seed default route
 ```
 
-`db:push` creates the full schema from `src/db/schema.ts`, including both v2 tables. The seed writes to the legacy route table, so run it before the backfill if you want the sample route copied to v2. Use the schema-push upgrade path below to apply the backfill.
+`db:push` creates the full schema from `src/db/schema.ts`, including both v2 tables. The seed creates the default table and adds the `sample-callee` rule directly to v2. Rerunning it leaves an existing rule with that ID in place.
 
 ### Upgrade and cut over to v2 routing
 
@@ -59,7 +59,7 @@ After correcting the reported rows, rerun `npm run db:migrate` before deploying 
 
 #### Verify routing at cutover
 
-The later cutover release switches the routes API and the engine websocket snapshots to the v2 tables. After deploying it, verify that the API lists the converted routes and that the engine receives the v2 snapshot. Check representative calls before enabling route writes through the v2 API.
+After deploying the v2 backend and engine, verify that the API lists the converted routes and that the engine receives the v2 snapshot. Check representative calls before enabling route writes through the v2 API.
 
 V2 matches literal routes by destination user, so a URI with the same user and a different host can now match. Destination specificity and then source ranking take precedence over numeric priority. Backfilled rules have no source restrictions, so priority breaks ties between equally specific matches. For example, if a legacy catch-all at priority 1 won over an exact route for `sip:123@example.com` at priority 10, the converted literal `123` wins over `_.` for that user. Review overlapping routes and test both literal and catch-all destinations during cutover.
 
@@ -113,75 +113,26 @@ All endpoints return JSON in one of two shapes:
 | Status | Meaning |
 |---|---|
 | 400 Bad Request | Body/param failed schema validation, or invalid data (Postgres class `22`) |
-| 404 Not Found | Route with given priority (or the `default` route table) doesn't exist |
-| 409 Conflict | Priority/target priority collision (Postgres class `23`, or swap target vanished mid-transaction) |
+| 404 Not Found | Rule ID or default route table is missing |
+| 409 Conflict | Duplicate rule ID, missing swap target, or the 512-rule limit |
 | 503 Service Unavailable | Database unreachable |
 | 500 Internal Server Error | Unexpected error |
 
-### `SipRouteRule`
-
-```ts
-{
-  uri: string;
-  sip_address: string;
-  port: number;          // 1-65535
-  codec?: string | null;
-}
-```
-
 ### Routes — `/api/b2bua/routes`
 
-All routes operate on the single `default` route table.
+All endpoints use the `default` table. The API accepts v2 rules with `id`, `priority`, `match`,
+`action`, `targets`, and `rewrite` as defined in the shared
+[rule schema](../../schemas/b2bua/sip_route_rule.json). Use a nonempty, URL-encoded rule ID in
+paths. Backfilled rules keep their `legacy-<id>` IDs. Multiple rules can share a priority.
 
-#### `GET /api/b2bua/routes`
+| Method and path | Request and response |
+| --- | --- |
+| `GET /` | Returns `{ schema_version: 2, table_id, version, routes }`. The `routes` array contains full rules and each rule lists its targets in failover order. |
+| `POST /` | Accepts a full v2 rule with a unique ID. Returns the created rule with status 201. |
+| `PUT /:id` | Replaces the rule, including its targets. The body has the same shape as POST and its ID must equal the path ID. Returns the updated rule. |
+| `PATCH /:id/swap` | Accepts `{ target_id, rule }`, where `rule` contains the source rule’s `match`, `action`, `targets`, and `rewrite`. Exchanges the two rules’ priorities, applies the source edits, and returns the updated source rule. |
+| `DELETE /:id` | Deletes the rule and its targets. |
 
-Returns the full route snapshot.
-
-Response `data`:
-```ts
-{
-  table_id: string;
-  version: number;
-  routes: Record<string /* priority */, SipRouteRule>;
-}
-```
-
-#### `POST /api/b2bua/routes`
-
-Create a route. Body:
-```ts
-{
-  priority: number;      // >= 1
-  uri: string;
-  sip_address: string;
-  port: number;          // 1-65535
-  codec?: string | null;
-}
-```
-
-Response: `201 Created`, `data` is the created `SipRouteRule`.
-
-#### `PUT /api/b2bua/routes/:priority`
-
-Replace the route at `:priority`. Body: same shape as `POST` (the body's `priority` may differ from the URL param to move the route to a new priority).
-
-Response: `data` is the updated `SipRouteRule`. `404` if no route exists at `:priority`.
-
-#### `PATCH /api/b2bua/routes/:priority/swap`
-
-Swap the route at `:priority` with the route at `targetPriority`, applying new field values to the source route in the same call. Body:
-```ts
-{
-  targetPriority: number; // >= 1
-  uri: string;
-  sip_address: string;
-  port: number;           // 1-65535
-  codec?: string | null;
-}
-```
-
-Response: `data` is the updated `SipRouteRule` (now at `targetPriority`). `404` if `:priority` doesn't exist, `409` if `targetPriority` doesn't exist.
-
-#### `DELETE /api/b2bua/routes/:priority`
-
-Delete the route at `:priority`. Response: `data` is `undefined`. `404` if no route exists at `:priority`.
+The edit, delete, and swap paths now use rule IDs where they previously used priorities.
+Clients that use the legacy priority-keyed API need to adopt the v2 request and response shapes.
+The websocket sends the same v2 route snapshot on connect and after committed route changes.
