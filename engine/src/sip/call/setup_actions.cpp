@@ -57,13 +57,13 @@ std::expected<RouteEndpoint, RouteResolution::Kind> resolve_target_endpoint(
                 target.address);
             return std::unexpected(RouteResolution::Kind::kFailed);
         }
+        // Use the observed registration endpoint so NATed clients remain reachable.
         return RouteEndpoint{.address_ = binding->source_address_, .port_ = binding->source_port_};
     }
 
     const auto& config = session.ctx()->config_;
     if (target.kind == Protocols::SipRouteTargetKind::kSip && target.address == config.local_ip_ &&
         std::cmp_equal(target.port, config.sip_port_)) {
-        // Reject a direct loop before opening another session or allocating media ports.
         Log::sip()->warn(
             "[{}] route for {} points back at this SBC ({}:{}), loop detected",
             session.call_id(),
@@ -102,6 +102,7 @@ std::string build_route_destination(
     const std::string& request_uri,
     const Protocols::SipRouteRewrite& rewrite,
     const RouteEndpoint& endpoint) {
+    // The route target supplies the host and port, while rewrites apply to the dialed user.
     std::string user = extract_uri_user(request_uri);
     if (rewrite.strip_prefix && user.starts_with(*rewrite.strip_prefix)) {
         user.erase(0, rewrite.strip_prefix->size());
@@ -125,6 +126,7 @@ void finish_exchange(CallSession& session, ExchangeOutcome outcome) {
 
 void SetupActions::begin_setup() {
     session_.report_call_started();
+    // Acknowledge the INVITE before routing to suppress retransmissions on unreliable transports.
     if (!Inv::answer_request(session_.inv_caller(), session_.current_rdata(), PJSIP_SC_TRYING)) {
         Log::sip()->warn("[{}] initial 100 Trying failed", session_.call_id());
     }
@@ -144,6 +146,7 @@ void SetupActions::begin_setup() {
                                                          .source_user_ = source_user,
                                                      })
                                                : RouteDecision{};
+    // Keep the same rule across target retries even if the routing snapshot is replaced.
     selected_route_ = decision.kind_ == RouteDecision::Kind::kRoute ? std::move(decision.rule_) : std::nullopt;
 }
 
@@ -191,6 +194,7 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
                 .timeout_ms_ = Protocols::effective_timeout(target),
                 .destination_ = std::move(destination),
                 .required_codec_ = required_codec != nullptr ? std::optional{*required_codec} : std::nullopt,
+                // An attempt to a registered endpoint is terminal even when another target is listed.
                 .failoverable_ = target.kind != Protocols::SipRouteTargetKind::kRegistered,
                 .has_successor_ = candidate_index + 1 < route.targets.size(),
             },
