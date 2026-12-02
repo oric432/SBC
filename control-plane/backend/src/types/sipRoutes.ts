@@ -6,6 +6,12 @@
 export const SUPPORTED_CODECS = ['G722', 'PCMU', 'PCMA'] as const;
 export type SupportedCodec = (typeof SUPPORTED_CODECS)[number];
 
+export interface SipRouteMatch {
+  dest_pattern: string;
+  source_cidr: string[];
+  source_user?: string | null;
+}
+
 export interface SipRouteRule {
   uri: string;
   sip_address: string;
