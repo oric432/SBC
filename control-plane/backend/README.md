@@ -66,12 +66,12 @@ npm run format
 npm start
 ```
 
-To run the migration regression test, build the backend and point `SBC_TEST_DATABASE_URL`
-at an empty disposable PostgreSQL database.
+The migration regression test requires a PostgreSQL role with `CREATEDB`. Point
+`SBC_TEST_DATABASE_URL` at an existing database on a development PostgreSQL server.
+`npm test` builds the backend, creates a fresh test database, and drops it after the test.
 
 ```bash
-npm run build
-node --test tests/upgradeLegacyRoutes.cjs
+SBC_TEST_DATABASE_URL=postgresql://sbc:sbc@localhost:5432/postgres npm test
 ```
 
 ## Environment Variables
