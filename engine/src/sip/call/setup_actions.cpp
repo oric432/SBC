@@ -4,7 +4,6 @@
 #include <chrono>
 #include <expected>
 #include <format>
-#include <iterator>
 #include <utility>
 #include <pjsip/sip_transaction.h>
 #include <pjsip_ua.h>
@@ -27,14 +26,6 @@ bool is_retryable_status(int status_code) {
     return status_code == PJSIP_SC_REQUEST_TIMEOUT || status_code == PJSIP_SC_INTERNAL_SERVER_ERROR ||
            status_code == PJSIP_SC_BAD_GATEWAY || status_code == PJSIP_SC_SERVICE_UNAVAILABLE ||
            status_code == PJSIP_SC_SERVER_TIMEOUT;
-}
-
-std::string extract_source_address(const pjsip_rx_data* rdata) {
-    if (rdata == nullptr) {
-        return {};
-    }
-    const char* const source_end = std::ranges::find(rdata->pkt_info.src_name, '\0');
-    return {std::cbegin(rdata->pkt_info.src_name), source_end};
 }
 
 struct RouteEndpoint {
