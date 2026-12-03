@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm } from "react-hook-form";
+import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { v4 as uuid } from "uuid";
 import { z } from "zod";
@@ -37,13 +37,33 @@ import {
 } from "@/features/routes/api";
 import { describeDialPattern } from "@/features/routes/dialPattern";
 import { SUPPORTED_CODECS } from "@/features/routes/types";
-import type { RouteRule } from "@/features/routes/types";
+import type { RouteRule, RouteTarget } from "@/features/routes/types";
 import { getApiErrorMessage } from "@/lib/api";
 
 const minInt32 = -2147483648;
 const maxInt32 = 2147483647;
 const noCodec = "none";
 const noSwap = "";
+const maxTargets = 5;
+const encoder = new TextEncoder();
+
+const targetFields = z.object({
+  kind: z.enum(["sip", "registered"]),
+  address: z.string(),
+  port: z.string(),
+  codec: z.enum([noCodec, ...SUPPORTED_CODECS]),
+  timeout: z.string(),
+});
+
+function targetDefaults(target?: RouteTarget): z.infer<typeof targetFields> {
+  return {
+    kind: target?.kind ?? "sip",
+    address: target?.address ?? "",
+    port: String(target?.port ?? 5060),
+    codec: target?.codec ?? noCodec,
+    timeout: target?.timeout_ms === undefined ? "" : String(target.timeout_ms),
+  };
+}
 
 const routeFormSchema = z
   .object({
@@ -61,33 +81,50 @@ const routeFormSchema = z
       }
     }),
     action: z.enum(["route", "reject"]),
-    kind: z.enum(["sip", "registered"]),
-    address: z.string(),
-    port: z.string(),
-    codec: z.enum([noCodec, ...SUPPORTED_CODECS]),
+    targets: z.array(targetFields),
     swapId: z.string(),
   })
   .superRefine((values, ctx) => {
     if (values.action === "reject") return;
-    if (!values.address) {
+    if (values.targets.length < 1 || values.targets.length > maxTargets) {
       ctx.addIssue({
         code: "custom",
-        path: ["address"],
-        message: "Target address is required",
+        path: ["targets", "root"],
+        message: "Add 1 to 5 targets",
       });
     }
-    if (
-      values.kind === "sip" &&
-      (!/^\d+$/.test(values.port) ||
-        Number(values.port) < 1 ||
-        Number(values.port) > 65535)
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["port"],
-        message: "Enter a port from 1 to 65535",
-      });
-    }
+    values.targets.forEach(({ kind, address, port, timeout }, index) => {
+      if (!address || encoder.encode(address).length > 256) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["targets", index, "address"],
+          message: "Enter a target address of 1 to 256 bytes",
+        });
+      }
+      const minPort = kind === "sip" ? 1 : minInt32;
+      const maxPort = kind === "sip" ? 65535 : maxInt32;
+      if (
+        !/^-?\d+$/.test(port) ||
+        Number(port) < minPort ||
+        Number(port) > maxPort
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["targets", index, "port"],
+          message: `Enter a port from ${minPort} to ${maxPort}`,
+        });
+      }
+      if (
+        timeout !== "" &&
+        (!/^\d+$/.test(timeout) || Number(timeout) > maxInt32)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["targets", index, "timeout"],
+          message: `Enter a timeout from 0 to ${maxInt32} ms`,
+        });
+      }
+    });
   });
 
 type RouteFormValues = z.infer<typeof routeFormSchema>;
@@ -106,7 +143,6 @@ export function RouteFormDialog({
   const [createRoute] = useCreateRouteMutation();
   const [updateRoute] = useUpdateRouteMutation();
   const [swapRoute] = useSwapRouteMutation();
-  const firstTarget = route?.targets[0];
   const nextPriority = routes.length
     ? Math.min(maxInt32, Math.max(...routes.map((rule) => rule.priority)) + 1)
     : 1;
@@ -117,17 +153,20 @@ export function RouteFormDialog({
       priority: String(route?.priority ?? nextPriority),
       destPattern: route?.match.dest_pattern ?? "",
       action: route?.action ?? "route",
-      kind: firstTarget?.kind ?? "sip",
-      address: firstTarget?.address ?? "",
-      port: String(firstTarget?.port ?? 5060),
-      codec: firstTarget?.codec ?? noCodec,
+      targets: route?.targets.length
+        ? route.targets.map(targetDefaults)
+        : [targetDefaults()],
       swapId: noSwap,
     },
   });
-  const { isSubmitting } = form.formState;
-  const [action, kind, priority, swapId] = form.watch([
+  const { fields, append, move, remove } = useFieldArray({
+    control: form.control,
+    name: "targets",
+  });
+  const targetValues = useWatch({ control: form.control, name: "targets" });
+  const { isSubmitting, errors } = form.formState;
+  const [action, priority, swapId] = form.watch([
     "action",
-    "kind",
     "priority",
     "swapId",
   ]);
@@ -144,21 +183,13 @@ export function RouteFormDialog({
     const targets: RouteRule["targets"] =
       values.action === "reject"
         ? []
-        : [
-            {
-              ...firstTarget,
-              kind: values.kind,
-              address: values.address,
-              port:
-                values.kind === "sip"
-                  ? Number(values.port)
-                  : (firstTarget?.port ?? 0),
-              ...(values.codec !== (firstTarget?.codec ?? noCodec)
-                ? { codec: values.codec === noCodec ? null : values.codec }
-                : {}),
-            },
-            ...(route?.targets.slice(1) ?? []),
-          ];
+        : values.targets.map(({ kind, address, port, codec, timeout }) => ({
+            kind,
+            address,
+            port: Number(port),
+            ...(codec === noCodec ? {} : { codec }),
+            ...(timeout === "" ? {} : { timeout_ms: Number(timeout) }),
+          }));
     const rule: RouteRule = {
       id: route?.id ?? uuid(),
       priority: Number(values.priority),
@@ -203,7 +234,11 @@ export function RouteFormDialog({
     }
   };
 
-  const textField = (name: "priority" | "address" | "port", label: string) => (
+  const textField = (
+    name: "priority" | `targets.${number}.${"address" | "port" | "timeout"}`,
+    label: string,
+    description?: string,
+  ) => (
     <FormField
       control={form.control}
       name={name}
@@ -220,6 +255,7 @@ export function RouteFormDialog({
               }}
             />
           </FormControl>
+          {description && <FormDescription>{description}</FormDescription>}
           <FormMessage />
         </FormItem>
       )}
@@ -303,70 +339,149 @@ export function RouteFormDialog({
               />
             )}
             {action === "route" && (
-              <fieldset className="space-y-4">
-                <legend className="text-sm font-medium">First target</legend>
-                {!route && (
-                  <FormField
-                    control={form.control}
-                    name="kind"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Target kind</FormLabel>
-                        <Select
-                          value={field.value}
-                          onValueChange={field.onChange}
-                        >
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            <SelectItem value="sip">SIP</SelectItem>
-                            <SelectItem value="registered">
-                              Registered
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </FormItem>
-                    )}
-                  />
-                )}
-                {textField(
-                  "address",
-                  kind === "sip" ? "SIP address" : "Registered address",
-                )}
-                {kind === "sip" && textField("port", "SIP port")}
-                <FormField
-                  control={form.control}
-                  name="codec"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Codec</FormLabel>
-                      <Select
-                        value={field.value}
-                        onValueChange={field.onChange}
+              <section aria-label="Failover targets" className="space-y-4">
+                <p className="text-sm text-muted-foreground">
+                  Targets are tried in the order shown.
+                </p>
+                {fields.map((target, index) => (
+                  <fieldset
+                    key={target.id}
+                    className="space-y-4 rounded-md border p-3"
+                  >
+                    <legend className="px-1 text-sm font-medium">
+                      Target {index + 1}
+                    </legend>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        aria-label={`Move target ${index + 1} up`}
+                        disabled={isSubmitting || index === 0}
+                        onClick={() => move(index, index - 1)}
                       >
-                        <FormControl>
-                          <SelectTrigger>
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value={noCodec}>
-                            No requirement
-                          </SelectItem>
-                          {SUPPORTED_CODECS.map((codec) => (
-                            <SelectItem key={codec} value={codec}>
-                              {codec}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </FormItem>
-                  )}
-                />
-              </fieldset>
+                        Move up
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        aria-label={`Move target ${index + 1} down`}
+                        disabled={isSubmitting || index === fields.length - 1}
+                        onClick={() => move(index, index + 1)}
+                      >
+                        Move down
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        aria-label={`Remove target ${index + 1}`}
+                        disabled={isSubmitting || fields.length === 1}
+                        onClick={() => remove(index)}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                    <FormField
+                      control={form.control}
+                      name={`targets.${index}.kind`}
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Target kind</FormLabel>
+                          <Select
+                            value={field.value}
+                            onValueChange={(kind) => {
+                              field.onChange(kind);
+                              form.setValue(
+                                `targets.${index}.port`,
+                                kind === "sip" ? "5060" : "0",
+                                {
+                                  shouldDirty: true,
+                                  shouldValidate: form.formState.isSubmitted,
+                                },
+                              );
+                            }}
+                          >
+                            <FormControl>
+                              <SelectTrigger>
+                                <SelectValue />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              <SelectItem value="sip">SIP</SelectItem>
+                              <SelectItem value="registered">
+                                Registered
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </FormItem>
+                      )}
+                    />
+
+                    {textField(
+                      `targets.${index}.address`,
+                      targetValues[index]?.kind === "registered"
+                        ? "Registered address"
+                        : "SIP address",
+                    )}
+                    {textField(
+                      `targets.${index}.port`,
+                      "Port",
+                      targetValues[index]?.kind === "registered"
+                        ? "The registration binding supplies the signaling port."
+                        : undefined,
+                    )}
+                    <FormField
+                      control={form.control}
+                      name={`targets.${index}.codec`}
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Codec</FormLabel>
+                          <Select
+                            value={field.value}
+                            onValueChange={field.onChange}
+                          >
+                            <FormControl>
+                              <SelectTrigger>
+                                <SelectValue />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              <SelectItem value={noCodec}>
+                                No requirement
+                              </SelectItem>
+                              {SUPPORTED_CODECS.map((codec) => (
+                                <SelectItem key={codec} value={codec}>
+                                  {codec}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </FormItem>
+                      )}
+                    />
+                    {textField(
+                      `targets.${index}.timeout`,
+                      "Timeout (ms)",
+                      "Leave blank or enter 0 to use the 4,000 ms default.",
+                    )}
+                  </fieldset>
+                ))}
+                {errors.targets?.root?.message && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {errors.targets.root.message}
+                  </p>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isSubmitting || fields.length >= maxTargets}
+                  onClick={() => append(targetDefaults())}
+                >
+                  Add target
+                </Button>
+              </section>
             )}
             {swapCandidates.length > 0 && (
               <FormField
