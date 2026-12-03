@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "npm run build && node --test tests/*.cjs",
+    "simulator:test": "tsc -p simulator/tsconfig.test.json && node --test simulator/dist/simulator/tests/*.js",
     "build": "tsc -p .",
     "start": "npm run build && node ./dist/app.js",
     "dev": "tsc -p . && node ./dist/app.js",

@@ -129,6 +129,8 @@ All endpoints return JSON in one of two shapes:
 | 503 Service Unavailable | Database unreachable |
 | 500 Internal Server Error | Unexpected error |
 
+The optional [route simulator](simulator/README.md) runs as a separate local program.
+
 ### Routes — `/api/b2bua/routes`
 
 All endpoints use the `default` table. The API accepts v2 rules with `id`, `priority`, `match`,
