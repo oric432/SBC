@@ -32,9 +32,16 @@ Rerunning the seed preserves any existing rule with that ID.
 
 ### Upgrade legacy routing
 
-Pause route writes for the upgrade and point `DATABASE_URL` at the existing database. Run
-`npm run db:migrate` before starting the current backend. The migration renames the legacy
-table to `route_rules_legacy` and creates the current `route_rules` and `route_targets` tables
+For a populated database, pause route writes and set `DATABASE_URL` in the backend's `.env` or
+shell environment to point at that database. From `control-plane/backend`, run this command
+before starting the current backend:
+
+```bash
+npm run db:migrate
+```
+
+The migration renames the legacy table to `route_rules_legacy` and creates the current
+`route_rules` and `route_targets` tables
 in the same transaction as the backfill. Rerunning the command after it succeeds is safe.
 For a database already initialized with the current `db:push` schema, the runner verifies the
 two routing tables and records the migrations. Databases with intermediate `route_rules_v2` or
