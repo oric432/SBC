@@ -16,6 +16,7 @@ import {
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -34,6 +35,7 @@ import {
   useSwapRouteMutation,
   useUpdateRouteMutation,
 } from "@/features/routes/api";
+import { describeDialPattern } from "@/features/routes/dialPattern";
 import { SUPPORTED_CODECS } from "@/features/routes/types";
 import type { RouteRule } from "@/features/routes/types";
 import { getApiErrorMessage } from "@/lib/api";
@@ -52,7 +54,12 @@ const routeFormSchema = z
         (value) => Number(value) >= minInt32 && Number(value) <= maxInt32,
         "Priority must fit in a signed 32-bit integer",
       ),
-    destPattern: z.string().min(1, "Destination pattern is required"),
+    destPattern: z.string().superRefine((value, ctx) => {
+      const feedback = describeDialPattern(value);
+      if ("error" in feedback) {
+        ctx.addIssue({ code: "custom", message: feedback.error });
+      }
+    }),
     action: z.enum(["route", "reject"]),
     kind: z.enum(["sip", "registered"]),
     address: z.string(),
@@ -196,10 +203,7 @@ export function RouteFormDialog({
     }
   };
 
-  const textField = (
-    name: "priority" | "destPattern" | "address" | "port",
-    label: string,
-  ) => (
+  const textField = (name: "priority" | "address" | "port", label: string) => (
     <FormField
       control={form.control}
       name={name}
@@ -246,7 +250,36 @@ export function RouteFormDialog({
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
             {textField("priority", "Priority")}
-            {textField("destPattern", "Destination pattern")}
+            <FormField
+              control={form.control}
+              name="destPattern"
+              render={({ field }) => {
+                const feedback = describeDialPattern(field.value);
+                return (
+                  <FormItem>
+                    <FormLabel>Destination pattern</FormLabel>
+                    <FormControl>
+                      <Input
+                        {...field}
+                        className="font-mono"
+                        onChange={(event) =>
+                          form.setValue("destPattern", event.target.value, {
+                            shouldDirty: true,
+                            shouldValidate: true,
+                          })
+                        }
+                      />
+                    </FormControl>
+                    <div aria-live="polite">
+                      <FormDescription>
+                        {"description" in feedback && feedback.description}
+                      </FormDescription>
+                      <FormMessage />
+                    </div>
+                  </FormItem>
+                );
+              }}
+            />
             {!route && (
               <FormField
                 control={form.control}
