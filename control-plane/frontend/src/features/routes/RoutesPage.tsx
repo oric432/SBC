@@ -1,12 +1,16 @@
 import { AlertTriangle, Plus, Waypoints } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useGetRoutesQuery } from "@/features/routes/api";
+import {
+  useGetRoutesQuery,
+  useGetRouteWarningsQuery,
+} from "@/features/routes/api";
 import { DeleteRouteAlert } from "@/features/routes/components/DeleteRouteAlert";
 import { RouteFormDialog } from "@/features/routes/components/RouteFormDialog";
 import { RouteTable } from "@/features/routes/components/RouteTable";
+import { RouteTestDialog } from "@/features/routes/components/RouteTestDialog";
 import type { RouteRule } from "@/features/routes/types";
 import { getApiErrorMessage } from "@/lib/api";
 
@@ -24,6 +28,15 @@ export function RoutesPage() {
   );
 
   const routes = data?.routes ?? emptyRoutes;
+  const warnings = useGetRouteWarningsQuery(data?.version ?? 0, {
+    skip: isError || routes.length === 0,
+    refetchOnMountOrArgChange: true,
+  });
+  const shadowedRuleIds = useMemo(() => {
+    if (!warnings.isError && warnings.currentData?.version === data?.version) {
+      return new Set(warnings.currentData?.shadowed_rule_ids);
+    }
+  }, [data?.version, warnings.currentData, warnings.isError]);
 
   const openCreateDialog = useCallback(() => {
     setEditingRoute(undefined);
@@ -41,7 +54,7 @@ export function RoutesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
             <Waypoints className="h-5 w-5" />
@@ -53,10 +66,13 @@ export function RoutesPage() {
             </p>
           </div>
         </div>
-        <Button onClick={openCreateDialog}>
-          <Plus className="mr-2 h-4 w-4" />
-          Add route
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <RouteTestDialog />
+          <Button onClick={openCreateDialog}>
+            <Plus className="mr-2 h-4 w-4" />
+            Add route
+          </Button>
+        </div>
       </div>
 
       {!isLoading && !isError && (
@@ -67,6 +83,26 @@ export function RoutesPage() {
           {routes.length === 1 ? "route configured" : "routes configured"}
         </div>
       )}
+
+      {!isError &&
+        routes.length > 0 &&
+        !warnings.isFetching &&
+        !shadowedRuleIds && (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <p role="status">
+              {warnings.isError
+                ? `Shadow warnings unavailable. ${getApiErrorMessage(warnings.error)}`
+                : "Shadow warnings unavailable. The simulator returned a different route table version."}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => warnings.refetch()}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
 
       {isLoading ? (
         <div className="space-y-2 rounded-md border p-2">
@@ -83,6 +119,7 @@ export function RoutesPage() {
       ) : (
         <RouteTable
           routes={routes}
+          shadowedRuleIds={shadowedRuleIds}
           onEdit={openEditDialog}
           onDelete={setDeletingRoute}
         />

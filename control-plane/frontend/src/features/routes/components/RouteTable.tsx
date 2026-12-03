@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   MoreHorizontal,
@@ -36,12 +37,14 @@ type SortDirection = "asc" | "desc";
 
 interface RouteTableProps {
   routes: RouteRule[];
+  shadowedRuleIds?: ReadonlySet<string>;
   onEdit: (route: RouteRule) => void;
   onDelete: (route: RouteRule) => void;
 }
 
 export const RouteTable = memo(function RouteTable({
   routes,
+  shadowedRuleIds,
   onEdit,
   onDelete,
 }: RouteTableProps) {
@@ -102,7 +105,21 @@ export const RouteTable = memo(function RouteTable({
                 <TableCell className="font-mono tabular-nums font-medium">
                   {route.priority}
                 </TableCell>
-                <TableCell className="font-mono text-sm">{route.id}</TableCell>
+                <TableCell>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm">{route.id}</span>
+                    {shadowedRuleIds?.has(route.id) && (
+                      <Badge
+                        variant="outline"
+                        className="gap-1 border-amber-500/50 text-amber-700 dark:text-amber-400"
+                        title="This rule never wins for any matching number and source."
+                      >
+                        <AlertTriangle aria-hidden="true" className="h-3 w-3" />
+                        Shadowed
+                      </Badge>
+                    )}
+                  </div>
+                </TableCell>
                 <TableCell className="max-w-[220px] font-mono text-sm">
                   <Tooltip>
                     <TooltipTrigger asChild>

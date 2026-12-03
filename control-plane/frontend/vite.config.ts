@@ -12,6 +12,9 @@ export default defineConfig({
     server: {
         port: 5173,
         proxy: {
+            "/api/b2bua/routes/simulate": {
+                target: `http://127.0.0.1:${process.env.SBC_SIMULATOR_PORT || "3002"}`,
+            },
             "/api": {
                 target: "http://localhost:3001",
             },

@@ -48,3 +48,16 @@ export interface SwapRoutePayload {
   target_id: string;
   rule: Omit<RouteRule, "id" | "priority">;
 }
+
+export interface RouteTestRequest {
+  dialed_number: string;
+  source: { address?: string; user?: string };
+}
+
+export interface RouteTestResult {
+  version: number;
+  action: RouteRule["action"];
+  winner: RouteRule | null;
+  candidates: RouteRule[];
+  shadowed_rule_ids: string[];
+}

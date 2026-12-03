@@ -1,6 +1,18 @@
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
 import { unwrap } from "@/lib/api";
-import type { RouteRule, RouteSnapshot, SwapRoutePayload } from "./types";
+import type {
+  RouteRule,
+  RouteSnapshot,
+  RouteTestRequest,
+  RouteTestResult,
+  SwapRoutePayload,
+} from "./types";
+
+const simulateRoute = (body: RouteTestRequest) => ({
+  url: "/routes/simulate",
+  method: "POST",
+  body,
+});
 
 export const routesApi = createApi({
   reducerPath: "routesApi",
@@ -11,6 +23,15 @@ export const routesApi = createApi({
       query: () => "/routes",
       transformResponse: unwrap<RouteSnapshot>,
       providesTags: ["Routes"],
+    }),
+    getRouteWarnings: builder.query<RouteTestResult, number>({
+      // Shadow detection covers the whole snapshot regardless of test inputs.
+      query: () => simulateRoute({ dialed_number: "", source: {} }),
+      transformResponse: unwrap<RouteTestResult>,
+    }),
+    testRoute: builder.mutation<RouteTestResult, RouteTestRequest>({
+      query: simulateRoute,
+      transformResponse: unwrap<RouteTestResult>,
     }),
     createRoute: builder.mutation<RouteRule, RouteRule>({
       query: (body) => ({ url: "/routes", method: "POST", body }),
@@ -48,6 +69,8 @@ export const routesApi = createApi({
 
 export const {
   useGetRoutesQuery,
+  useGetRouteWarningsQuery,
+  useTestRouteMutation,
   useCreateRouteMutation,
   useUpdateRouteMutation,
   useSwapRouteMutation,
