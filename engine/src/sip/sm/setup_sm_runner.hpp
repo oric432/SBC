@@ -13,6 +13,7 @@ namespace Setup {
 struct Cancelling;
 struct Done;
 struct Established;
+struct Ringing;
 } // namespace Setup
 
 // Setup machine runner; actions must outlive it.
@@ -24,6 +25,7 @@ public:
     [[nodiscard]] bool is_done() const { return is<Setup::Done>(); }
     [[nodiscard]] bool is_established() const { return is<Setup::Established>(); }
     [[nodiscard]] bool is_cancelling() const { return is<Setup::Cancelling>(); }
+    [[nodiscard]] bool is_ringing() const { return is<Setup::Ringing>(); }
 };
 
 } // namespace SbcEngine

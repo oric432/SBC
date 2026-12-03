@@ -50,6 +50,36 @@ Backend with `--live-backend-url` (default `http://127.0.0.1:3001`, matching
 `--live-engine` run was interrupted before cleanup ran, the next run deletes
 and recreates the leftover row rather than failing on the conflict.
 
+The owned-engine fixture's control-plane stub sends a schema-v2 snapshot.
+Its policy cases cover allowed, source-CIDR-rejected (`403`), dial-pattern,
+and registered-user routes; they share the same engine fixture and use
+separate dialed destinations so their state stays isolated.
+
+## Setup failover policy and invariants
+
+Route targets are tried in their configured order. Each target has an
+independent setup deadline: `timeout_ms` is expressed in milliseconds, and an
+omitted or zero value uses the default of **4,000 ms**. A deadline that expires
+before progress is received ends that B-leg with `408` and proceeds to the next
+target, when one is available.
+
+While setup is in `Negotiating`, a SIP target can fail over after a timeout,
+transport failure, or a final `408`, `500`, `502`, `503`, or `504`. Other
+final error responses end setup. Successful relay of provisional progress
+to the caller, typically `180` or `183`, moves setup to `Ringing`. From there,
+a final failure or deadline ends setup on the current target. Registered
+targets are also non-failoverable. See [Routing and setup failover](../../../README.md#routing-and-setup-failover)
+for the state transitions and rule ranking.
+
+Every retry is a fresh outbound attempt. The failed B-leg is detached and its
+invite-session and dialog `mod_data` slots are cleared before a replacement
+B-leg claims its own slots. The associated media bridge is closed and recreated
+as well, so no RTP sockets, negotiated media state, or callbacks from the
+failed leg can bleed into the next target. On final call teardown, both legs'
+invite-session and dialog slots are cleared before the `CallSession` is
+destroyed. These ownership rules keep PJSIP callbacks from recovering a
+freed session through stale `mod_data` pointers.
+
 ## Adding a new scenario
 
 Scenario XML lives in `templates/*.xml.j2` (Jinja2), rendered per test case by

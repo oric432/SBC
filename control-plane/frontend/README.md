@@ -90,6 +90,11 @@ Schema lives in `backend/src/db/schema.ts`; generated migrations land in `backen
 
 ## Frontend Notes
 
+- **Test a number and shadow warnings** use the [route simulator](../backend/simulator/README.md).
+  Start it from the backend directory with the same `DATABASE_URL` as the control-plane backend
+  so it reads the saved route table. Vite proxies `/api/b2bua/routes/simulate` to port 3002 by default.
+  If you choose another port, set `SBC_SIMULATOR_PORT` when starting both processes.
+  For a hosted build, proxy that same path to the simulator and send other API requests to the backend.
 - Path alias `@` -> `frontend/src`
 - Dev server proxies `/api` -> `http://localhost:3001` and `/socket.io` -> `http://localhost:3000` (see `frontend/vite.config.ts`)
 - UI: Tailwind + Radix/shadcn components in `src/components/ui`
