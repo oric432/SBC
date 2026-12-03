@@ -13,8 +13,14 @@ OfferAnswerExchange::OfferAnswerExchange(
 ExchangeOutcome OfferAnswerExchange::start(const std::string& offer) {
     processing_ = true;
     runner_.process_event(OfferAnswer::OfferReceived{offer});
-    if (runner_.is_awaiting_answer() && !actions_.offer_sent()) {
-        runner_.process_event(OfferAnswer::OfferRelayFailed{});
+    if (runner_.is_awaiting_answer()) {
+        if (actions_.offer_outcome() == ExchangeOutcome::kRetryableTransportFailure) {
+            stop();
+            return ExchangeOutcome::kRetryableTransportFailure;
+        }
+        if (actions_.offer_outcome() == ExchangeOutcome::kFailed) {
+            runner_.process_event(OfferAnswer::OfferRelayFailed{});
+        }
     }
     return finish_operation();
 }
