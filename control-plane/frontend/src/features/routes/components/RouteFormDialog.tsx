@@ -65,6 +65,28 @@ function targetDefaults(target?: RouteTarget): z.infer<typeof targetFields> {
   };
 }
 
+function parseSourceCidrs(value: string): string[] {
+  return value
+    .split(",")
+    .map((cidr) => cidr.trim())
+    .filter(Boolean);
+}
+
+function isSourceCidr(cidr: string): boolean {
+  const [address, prefix, ...extra] = cidr.split("/");
+  const octets = address.split(".");
+  return (
+    extra.length === 0 &&
+    prefix !== undefined &&
+    /^\d+$/.test(prefix) &&
+    Number(prefix) <= 32 &&
+    octets.length === 4 &&
+    octets.every(
+      (octet) => /^(0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255,
+    )
+  );
+}
+
 const routeFormSchema = z
   .object({
     priority: z
@@ -78,6 +100,31 @@ const routeFormSchema = z
       const feedback = describeDialPattern(value);
       if ("error" in feedback) {
         ctx.addIssue({ code: "custom", message: feedback.error });
+      }
+    }),
+    sourceUser: z
+      .string()
+      .refine(
+        (value) => encoder.encode(value).length <= 256,
+        "Source SIP user must be at most 256 bytes",
+      ),
+    sourceCidrs: z.string().superRefine((value, ctx) => {
+      const cidrs = parseSourceCidrs(value);
+      if (cidrs.length > 16) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Enter at most 16 source CIDRs",
+        });
+      } else if (
+        cidrs.some(
+          (cidr) => encoder.encode(cidr).length > 64 || !isSourceCidr(cidr),
+        )
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Enter IPv4 CIDRs of at most 64 bytes with prefix lengths from 0 to 32",
+        });
       }
     }),
     action: z.enum(["route", "reject"]),
@@ -152,6 +199,8 @@ export function RouteFormDialog({
     defaultValues: {
       priority: String(route?.priority ?? nextPriority),
       destPattern: route?.match.dest_pattern ?? "",
+      sourceUser: route?.match.source_user ?? "",
+      sourceCidrs: route?.match.source_cidr.join(", ") ?? "",
       action: route?.action ?? "route",
       targets: route?.targets.length
         ? route.targets.map(targetDefaults)
@@ -194,9 +243,9 @@ export function RouteFormDialog({
       id: route?.id ?? uuid(),
       priority: Number(values.priority),
       match: {
-        source_cidr: [],
-        ...route?.match,
         dest_pattern: values.destPattern,
+        source_user: values.sourceUser || null,
+        source_cidr: parseSourceCidrs(values.sourceCidrs),
       },
       action: values.action,
       targets,
@@ -235,7 +284,11 @@ export function RouteFormDialog({
   };
 
   const textField = (
-    name: "priority" | `targets.${number}.${"address" | "port" | "timeout"}`,
+    name:
+      | "priority"
+      | "sourceUser"
+      | "sourceCidrs"
+      | `targets.${number}.${"address" | "port" | "timeout"}`,
     label: string,
     description?: string,
   ) => (
@@ -275,8 +328,7 @@ export function RouteFormDialog({
           <DialogDescription>
             {route ? (
               <>
-                Rule <span className="font-mono">{route.id}</span> ·{" "}
-                {route.action}
+                Rule <span className="font-mono">{route.id}</span>
               </>
             ) : (
               "Set the destination pattern and action."
@@ -316,28 +368,36 @@ export function RouteFormDialog({
                 );
               }}
             />
-            {!route && (
-              <FormField
-                control={form.control}
-                name="action"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Action</FormLabel>
-                    <Select value={field.value} onValueChange={field.onChange}>
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="route">Route</SelectItem>
-                        <SelectItem value="reject">Reject</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </FormItem>
-                )}
-              />
+            {textField(
+              "sourceUser",
+              "Source SIP user",
+              "Leave blank to match any source user.",
             )}
+            {textField(
+              "sourceCidrs",
+              "Source CIDRs",
+              "Separate IPv4 CIDRs with commas. Leave blank to match any source IP.",
+            )}
+            <FormField
+              control={form.control}
+              name="action"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Action</FormLabel>
+                  <Select value={field.value} onValueChange={field.onChange}>
+                    <FormControl>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="route">Route</SelectItem>
+                      <SelectItem value="reject">Reject</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </FormItem>
+              )}
+            />
             {action === "route" && (
               <section aria-label="Failover targets" className="space-y-4">
                 <p className="text-sm text-muted-foreground">
