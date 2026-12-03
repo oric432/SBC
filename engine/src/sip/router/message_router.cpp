@@ -82,16 +82,21 @@ void MessageRouter::on_rx_refer(pjsip_rx_data* request) {
     }
 }
 
-void MessageRouter::on_inv_state_changed(pjsip_inv_session* inv, pjsip_rx_data* request) {
+void MessageRouter::on_inv_state_changed(pjsip_inv_session* inv, pjsip_rx_data* request, pjsip_event_id_e source) {
     auto* session = call_manager_->find_by_inv(inv);
     if (session == nullptr) {
+        // A timed-out target can send 200 OK after failover, so send BYE once PJSIP has ACKed its dialog.
+        if (inv != nullptr && inv->role == PJSIP_ROLE_UAC && inv->cancelling != PJ_FALSE &&
+            inv->state == PJSIP_INV_STATE_CONFIRMED) {
+            Inv::end_session(inv, PJSIP_SC_REQUEST_TERMINATED);
+        }
         return;
     }
     if (session->setup_sm().is_established()) {
         session->dialog_actions().on_leg_state_changed(inv, request);
     }
     else if (!session->setup_sm().is_done()) {
-        session->setup_actions().on_leg_state_changed(inv, request);
+        session->setup_actions().on_leg_state_changed(inv, request, source);
     }
 }
 
