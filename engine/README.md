@@ -4,6 +4,56 @@ C++26 SBC.
 High-level design and state-machine philosophy
 are in the root [`AGENTS.md`](../AGENTS.md); this file covers the engine's own layout.
 
+## Routing and setup failover
+
+The engine matches the inbound Request-URI user against `dest_pattern`. It uses the packet's
+source IP for IPv4 CIDR filters and derives `source_user` from the active registration binding
+associated with that IP. If a rule specifies both filters, both must match. A CIDR list matches
+when at least one entry contains the source IP.
+
+Matching rules are ranked in this order, with each step breaking ties from the previous one.
+
+1. Exact destinations outrank patterns. Patterns start with `_` and are compared token by token
+   from left to right. A digit token outranks terminal `.`, which consumes one or more characters.
+   For digit tokens, fewer distinct accepted digits wins. For sets of equal size, the set
+   containing the lowest digit where membership differs wins. If all shared tokens tie, fewer
+   tokens wins.
+2. A source user filter outranks a CIDR-only filter, which outranks an unrestricted source.
+   Within the same source rank, the longest matching CIDR prefix wins when prefix lengths differ.
+3. Lower numeric `priority` wins.
+4. `reject` wins over `route`.
+
+The engine matches the Request-URI user and the packet's source IP. It resolves the source
+user from a live registration at that IP. If a rule specifies both a source user and a CIDR list,
+the user and at least one IPv4 CIDR must match.
+
+A winning `reject` rule or an unmatched call receives SIP 403. A winning `route` rule is
+captured at setup start. Its targets are tried serially in configured order. Each attempt has
+its own `timeout_ms` deadline, defaulting to 4,000 ms when omitted or zero.
+
+While `SetupSm` is in `Negotiating`, a SIP target can fail over after a deadline, a transport
+failure, or a final SIP 408, 500, 502, 503, or 504. `RetryRoute` advances the target index in
+`Routing`, and `RouteFound` starts a fresh exchange in `Negotiating`. Exhausting the list
+returns the last attempt's failure status (408 for deadline expiry and 503 for local transport
+failure). Other final SIP errors and failures on registered targets end setup. A target
+resolution error, such as a direct routing loop, an unsatisfied codec constraint, or a missing
+registration binding, also ends setup. When the target list is exhausted, setup returns the
+last attempt's failure status to the caller.
+
+Successful relay of provisional progress to the caller, typically 180 or 183, moves setup
+to `Ringing` and closes the retry path. The attempt deadline still applies while ringing.
+Caller cancellation enters `Cancelling` and stops the active attempt. A committed offer/answer
+exchange enters `Established`.
+
+Retry discards the old B-leg and its media bridge, clears the leg's callback associations, and
+starts a new exchange and deadline. Timer generations protect the new attempt from stale
+expiry events. If an abandoned outbound INVITE confirms after a timeout, PJSIP ACKs it and
+the router sends BYE on that dialog.
+
+See [Route schema and vector sync](../AGENTS.md#route-schema-and-vector-sync) for the cross-component
+contract and [B2BUA integration tests](tests/integration/b2bua/README.md#setup-failover-policy-and-invariants)
+for live SIP coverage.
+
 ## SIP Replaces
 
 `INVITE` with RFC 3891 `Replaces` is best-effort across the SBC's independent SIP legs, not an atomic call swap. The SBC translates the matched dialog identity to the destination leg and keeps the old `CallSession` until the replacement setup commits, so a destination rejection leaves the old call intact. Once the destination accepts, however, RFC 3891 permits it to end its own replaced dialog with BYE (or CANCEL for an eligible early dialog) before the caller-facing replacement leg confirms. If that latter leg fails or is never ACKed, the destination-side old dialog cannot be restored; this is normal SIP behavior rather than a rollback failure.

@@ -87,6 +87,27 @@ read it before touching `src/sip/` or `src/net/rtp/`. Build/style conventions li
   in-dialog method is a new handler plus a line in the facade.
 - `route_table/` — the route snapshot fetched from the control plane.
 
+### Routing policy
+
+`RoutesStore` ranks matching rules by destination specificity, source specificity, lower
+numeric priority, and reject before route. All configured source filters must
+match. An explicit reject or no match produces SIP 403. Setup captures the winning route once and
+tries only that rule's ordered targets, so a snapshot update or an exhausted target list cannot
+switch the call to a lower-ranked rule. See [Routing and setup failover](engine/README.md#routing-and-setup-failover)
+for the full ordering and retry policy.
+
+### Route schema and vector sync
+
+- For route payload changes, regenerate the [route schemas](schemas/b2bua/) from the C++ protocol
+  definitions. Update the hand-maintained backend `control-plane/backend/src/types/sipRoutes.ts`,
+  route validation and Drizzle persistence, and frontend
+  `control-plane/frontend/src/features/routes/types.ts` as applicable.
+  See [Route schema generation](engine/AGENTS.md#route-schema-generation).
+- For changes to matching or ranking, update the hand-maintained
+  [shared vectors](schemas/b2bua/rule_match_vectors.json) and keep `RoutesStore` and the backend
+  simulator aligned. Verify with the engine `sip_tests` CTest target and run
+  `npm run simulator:test` from `control-plane/backend` to exercise the simulator directly and over HTTP.
+
 ### Threading model
 
 - One thread runs the PJSIP poll loop (`PjsipStack::run()` calling `pjsip_endpt_handle_events()`
@@ -112,7 +133,10 @@ Four Boost.SML machines, each templated on the `I*Actions` interface it drives:
 
 - **`SetupSm`** — call setup: `Idle → Routing → Negotiating → Ringing → Established`, with
   `Cancelling` and `Failed → Done` off-ramps. Routing resolution and the exchange outcome arrive
-  as events; the exchange itself is `OfferAnswerSm`.
+  as events. An eligible failure in `Negotiating` queues `RetryRoute` to advance the target index
+  through `Routing` and start a fresh `OfferAnswerSm` exchange. Successful progress relay queues
+  `ProgressRelayed` and enters `Ringing`, where failure or timeout ends setup. Attempt timer
+  events are generation-checked so a stale event cannot abort a replacement attempt.
 - **`OfferAnswerSm`** — one initial-INVITE offer/answer relay, owned by `OfferAnswerExchange` for
   the duration of setup only: `Idle → AwaitingAnswer → RelayingAnswer → AwaitingAck → Committed`,
   or `RolledBack` / `Failed`, then `Done`. It publishes exactly one `ExchangeOutcome` to setup.

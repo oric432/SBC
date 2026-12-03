@@ -63,14 +63,13 @@ omitted or zero value uses the default of **4,000 ms**. A deadline that expires
 before progress is received ends that B-leg with `408` and proceeds to the next
 target, when one is available.
 
-Failover is deliberately limited to the pre-`18x` phase. Before the SBC
-receives any `180` or `183`, it tries the next SIP target after a timeout,
-transport failure, or one of these final responses: `408`, `500`, `502`,
-`503`, or `504`. Any other final response is terminal. Once a `180` or `183`
-has been received, no outcome can select a successor: the active target's
-final response or deadline is returned to the caller. This preserves the
-caller's early-dialog semantics; it never receives progress from one target
-and a final answer from another. Registered targets are also non-failoverable.
+While setup is in `Negotiating`, a SIP target can fail over after a timeout,
+transport failure, or a final `408`, `500`, `502`, `503`, or `504`. Other
+final error responses end setup. Successful relay of provisional progress
+to the caller, typically `180` or `183`, moves setup to `Ringing`. From there,
+a final failure or deadline ends setup on the current target. Registered
+targets are also non-failoverable. See [Routing and setup failover](../../../README.md#routing-and-setup-failover)
+for the state transitions and rule ranking.
 
 Every retry is a fresh outbound attempt. The failed B-leg is detached and its
 invite-session and dialog `mod_data` slots are cleared before a replacement
