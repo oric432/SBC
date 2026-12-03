@@ -47,6 +47,14 @@ const noSwap = "";
 const maxTargets = 5;
 const encoder = new TextEncoder();
 
+// Match the backend's unescaped SIP URI user character validation.
+const rewritePrefixField = z
+  .string()
+  .refine(
+    (value) => !/[^A-Za-z0-9_.!~*'()&=+$,;?/-]/.test(value),
+    "Use only unescaped SIP URI user characters, such as digits, letters, +, or *",
+  );
+
 const targetFields = z.object({
   kind: z.enum(["sip", "registered"]),
   address: z.string(),
@@ -129,6 +137,8 @@ const routeFormSchema = z
     }),
     action: z.enum(["route", "reject"]),
     targets: z.array(targetFields),
+    stripPrefix: rewritePrefixField,
+    addPrefix: rewritePrefixField,
     swapId: z.string(),
   })
   .superRefine((values, ctx) => {
@@ -205,6 +215,8 @@ export function RouteFormDialog({
       targets: route?.targets.length
         ? route.targets.map(targetDefaults)
         : [targetDefaults()],
+      stripPrefix: route?.rewrite.strip_prefix ?? "",
+      addPrefix: route?.rewrite.add_prefix ?? "",
       swapId: noSwap,
     },
   });
@@ -249,7 +261,10 @@ export function RouteFormDialog({
       },
       action: values.action,
       targets,
-      rewrite: route?.rewrite ?? {},
+      rewrite: {
+        strip_prefix: values.stripPrefix || null,
+        add_prefix: values.addPrefix || null,
+      },
     };
 
     try {
@@ -288,6 +303,8 @@ export function RouteFormDialog({
       | "priority"
       | "sourceUser"
       | "sourceCidrs"
+      | "stripPrefix"
+      | "addPrefix"
       | `targets.${number}.${"address" | "port" | "timeout"}`,
     label: string,
     description?: string,
@@ -398,6 +415,21 @@ export function RouteFormDialog({
                 </FormItem>
               )}
             />
+            <fieldset className="space-y-4 rounded-md border p-3">
+              <legend className="px-1 text-sm font-medium">
+                Dialed-number rewrite
+              </legend>
+              {textField(
+                "stripPrefix",
+                "Strip prefix",
+                "Remove this literal prefix if the dialed number starts with it.",
+              )}
+              {textField(
+                "addPrefix",
+                "Add prefix",
+                "Prepend this literal prefix after stripping. Leave either field blank to skip that step.",
+              )}
+            </fieldset>
             {action === "route" && (
               <section aria-label="Failover targets" className="space-y-4">
                 <p className="text-sm text-muted-foreground">
