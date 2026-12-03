@@ -1,31 +1,31 @@
 import { db } from './client';
-import { routeRules, routeTables } from './schema';
+import { bumpRouteVersion, DEFAULT_TABLE_ID, insertRoute, lockRouteTable } from './routes';
+import { routeTables } from './schema';
+import { SipRouteRule } from '../types/sipRoutes';
+
+const sampleRoute: SipRouteRule = {
+  id: 'sample-callee',
+  priority: 1,
+  match: { dest_pattern: 'callee', source_cidr: [] },
+  action: 'route',
+  targets: [{ kind: 'sip', address: '127.0.0.1', port: 5080 }],
+  rewrite: {},
+};
 
 async function seed() {
-  const tableId = 'default';
-
-  await db
-    .insert(routeTables)
-    .values({ tableId, version: 1 })
-    .onConflictDoNothing();
-
-  await db
-    .insert(routeRules)
-    .values({
-      tableId,
-      priority: 1,
-      uri: 'sip:callee@sbc.local',
-      sipAddress: '127.0.0.1',
-      port: 5080,
-      codec: null,
-    })
-    .onConflictDoNothing();
-
+  await db.transaction(async (tx) => {
+    await tx.insert(routeTables).values({ tableId: DEFAULT_TABLE_ID }).onConflictDoNothing();
+    await lockRouteTable(tx);
+    if (await insertRoute(tx, sampleRoute, true)) {
+      await bumpRouteVersion(tx);
+    }
+  });
   console.log('Seed complete.');
-  process.exit(0);
 }
 
-seed().catch((err) => {
-  console.error('Seed failed:', err);
-  process.exit(1);
-});
+seed()
+  .catch((err) => {
+    console.error('Seed failed:', err);
+    process.exitCode = 1;
+  })
+  .finally(() => db.$client.end());
