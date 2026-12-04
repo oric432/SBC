@@ -6,6 +6,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -143,11 +144,18 @@ def _run_sipp(
     message_file: Path | None = None,
     *,
     trace: bool = False,
+    calls: int = 1,
+    rate: int | None = None,
+    action_log: Path | None = None,
 ):
     args = [str(sipp_binary), "-sf", str(scenario)]
     if target is not None:
         args.append(target)
-    args += ["-i", local_ip, "-p", str(local_port), "-mp", str(media_port), "-m", "1", "-nostdin"]
+    args += ["-i", local_ip, "-p", str(local_port), "-mp", str(media_port), "-m", str(calls), "-nostdin"]
+    if rate is not None:
+        args += ["-r", str(rate), "-l", str(calls), "-bind_local"]
+    if action_log is not None:
+        args += ["-trace_logs", "-log_file", str(action_log)]
     if trace:
         message_log = scenario.with_suffix(".messages.log")
         error_log = scenario.with_suffix(".errors.log")
@@ -197,7 +205,16 @@ def _communicate_sipp(
 @pytest.fixture
 def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., str | None]:
     def _run(
-        caller_scenario: Path, callee_scenario: Path, *, trace: bool = False, trace_callee_messages: bool = False
+        caller_scenario: Path,
+        callee_scenario: Path,
+        *,
+        trace: bool = False,
+        trace_callee_messages: bool = False,
+        caller_ip: str | None = None,
+        caller_calls: int = 1,
+        callee_calls: int = 1,
+        caller_rate: int | None = None,
+        caller_log: Path | None = None,
     ) -> str | None:
         sbc_engine.log_start = len(sbc_engine.log_lines)
         callee_message_file = callee_scenario.with_suffix(".messages.log") if trace_callee_messages else None
@@ -210,6 +227,7 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
             ports.callee_media_port,
             callee_message_file,
             trace=trace,
+            calls=callee_calls,
         )
         # Give the callee time to bind before the caller dials it; matches
         # the previous run_test.py orchestration.
@@ -222,10 +240,13 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
             sipp_binary,
             caller_scenario,
             f"{ports.local_ip}:{ports.sbc_port}",
-            ports.local_ip,
+            caller_ip or ports.local_ip,
             ports.caller_port,
             ports.caller_media_port,
             trace=trace,
+            calls=caller_calls,
+            rate=caller_rate,
+            action_log=caller_log,
         )
         try:
             caller_output = _communicate_sipp(
@@ -256,6 +277,33 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
             callee_trace = _sipp_trace(callee_scenario, "callee") if trace else ""
             pytest.fail(f"callee sipp failed ({callee.returncode}):\n{callee_output}{callee_trace}")
         return callee_message_file.read_text() if callee_message_file is not None else None
+
+    return _run
+
+
+@pytest.fixture
+def run_sipp_callee(sipp_binary: Path, sbc_engine, ports: Ports):
+    @contextmanager
+    def _run(scenario: Path, *, calls: int):
+        sbc_engine.log_start = len(sbc_engine.log_lines)
+        callee = _run_sipp(
+            sipp_binary,
+            scenario,
+            None,
+            ports.local_ip,
+            ports.callee_port,
+            ports.callee_media_port,
+            calls=calls,
+            trace=True,
+        )
+        try:
+            time.sleep(1)
+            assert callee.poll() is None, f"callee SIPp exited early:\n{callee.communicate()[0]}"
+            yield
+            output = _communicate_sipp(callee, scenario, "callee", sbc_engine, trace=True)
+            assert callee.returncode == 0, f"{output}{_sipp_trace(scenario, 'callee')}\n{sbc_engine.log_tail()}"
+        finally:
+            _stop(callee)
 
     return _run
 
@@ -367,13 +415,13 @@ def _live_registered_users(request, sip_users: list[SipUserFixture]):
 @pytest.fixture
 def run_sipp_register(
     sipp_binary: Path, sbc_engine, ports: Ports, _live_registered_users
-) -> Callable[[Path], None]:
+) -> Callable[..., None]:
     """A single SIPp instance against the SBC, no callee -- REGISTER never
     reaches a second leg. Each register.xml.j2 render already declares its
     own expected final status (see expected_status), so a clean SIPp exit
     *is* the assertion, exactly like run_sipp_pair."""
 
-    def _run(scenario: Path) -> None:
+    def _run(scenario: Path, *, calls: int = 1, rate: int | None = None, action_log: Path | None = None) -> None:
         process = _run_sipp(
             sipp_binary,
             scenario,
@@ -381,6 +429,9 @@ def run_sipp_register(
             ports.local_ip,
             ports.register_port,
             ports.caller_media_port,
+            calls=calls,
+            rate=rate,
+            action_log=action_log,
         )
         try:
             output, _ = process.communicate(timeout=15)

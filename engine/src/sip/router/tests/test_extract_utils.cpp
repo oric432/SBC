@@ -57,12 +57,7 @@ namespace {
 constexpr pj_size_t kPoolInitial = 4096;
 constexpr pj_size_t kPoolIncrement = 4096;
 
-// A bare pjsip_endpt_create() (no transport started, no modules registered)
-// is what actually registers PJSIP's header-parser tables as a side effect
-// (init_sip_parser(), internal to sip_endpoint.c) — without a real endpoint,
-// pjsip_parse_rdata() scans with all-zero character-class tables and reads
-// past the end of the buffer. One process-lifetime endpoint is enough to
-// share that init across every TEST_CASE below; nothing here does network I/O.
+// The parser needs a live endpoint, and PJSIP shares module objects across endpoints.
 class PjEndpoint {
 public:
     PjEndpoint() noexcept {
@@ -90,22 +85,22 @@ private:
     pj_caching_pool caching_pool_{};
     pjsip_endpoint* endpt_ = nullptr;
 };
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables,readability-identifier-naming)
-const PjEndpoint kPjEndpoint;
 
 class ScopedPool {
 public:
     ScopedPool()
-        : pool_(pjsip_endpt_create_pool(kPjEndpoint.get(), "extract_utils_test_pool", kPoolInitial, kPoolIncrement)) {}
-    ~ScopedPool() { pjsip_endpt_release_pool(kPjEndpoint.get(), pool_); }
+        : pool_(pjsip_endpt_create_pool(endpoint_.get(), "extract_utils_test_pool", kPoolInitial, kPoolIncrement)) {}
+    ~ScopedPool() { pjsip_endpt_release_pool(endpoint_.get(), pool_); }
     ScopedPool(const ScopedPool&) = delete;
     ScopedPool& operator=(const ScopedPool&) = delete;
     ScopedPool(ScopedPool&&) = delete;
     ScopedPool& operator=(ScopedPool&&) = delete;
 
     [[nodiscard]] pj_pool_t* get() const { return pool_; }
+    [[nodiscard]] pjsip_endpoint* endpoint() const { return endpoint_.get(); }
 
 private:
+    PjEndpoint endpoint_;
     pj_pool_t* pool_;
 };
 
@@ -403,10 +398,10 @@ TEST_CASE("outbound Replaces requires extension support", "[sip_request_actions]
 
 TEST_CASE("replacement teardown runs after the replacement transition", "[sip_request_actions][call_session]") {
     boost::asio::io_context ioc;
-    PjContext context;
-    context.endpt_ = kPjEndpoint.get();
-    CallManager manager;
     const ScopedPool pool;
+    PjContext context;
+    context.endpt_ = pool.endpoint();
+    CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* old_session = manager.create_session("old-call", &context, EngineStores{}, ioc.get_executor(), &request);
 
@@ -517,8 +512,9 @@ TEST_CASE("make_aor composes user@host", "[extract_utils]") {
 TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][call_session]") {
     constexpr int kTestRoutePort = 5060;
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     RoutesStore routes;
     Protocols::SipRouteSnapshot snapshot;
     snapshot.routes.emplace(
@@ -528,7 +524,6 @@ TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     // No signaling legs are installed: the malformed offer must be rejected
     // before outbound creation. This exercises the synchronous exchange-result handling,
@@ -556,14 +551,14 @@ TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][
 
 TEST_CASE("CallSession releases a leg's mod_data slot on destruction", "[call_session]") {
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     context.module_id_ = 0;
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     // Plain zero-initialized PJSIP structs are enough to exercise both lookup
@@ -602,13 +597,13 @@ TEST_CASE("CallSession releases a leg's mod_data slot on destruction", "[call_se
 
 TEST_CASE("CallSession pauses RTP inactivity during hold and restarts it on resume", "[call_session][hold]") {
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     auto* session = manager.create_session(
@@ -661,15 +656,15 @@ TEST_CASE("CallSession pauses RTP inactivity during hold and restarts it on resu
 
 TEST_CASE("CallSession tracks consecutive hold periods and cancels expiry on termination", "[call_session][hold]") {
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     constexpr int kHoldLimitSeconds = 60;
     context.config_.max_hold_duration_s_ = kHoldLimitSeconds;
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session(
         "hold-timeout",
