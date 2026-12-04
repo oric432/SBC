@@ -1,6 +1,5 @@
 #pragma once
 
-#include <chrono>
 #include <cstdint>
 #include <string>
 
@@ -9,7 +8,7 @@
 
 #include "core/settings.hpp"
 #include "core/utils/error.hpp"
-#include "sip/router/source_rate_limiter.hpp"
+#include "sip/router/sip_ingress_handler.hpp"
 
 namespace SbcEngine {
 
@@ -81,6 +80,8 @@ public:
     // Tear the stack down. Called automatically by the destructor.
     void shutdown();
 
+    [[nodiscard]] SipIngressHandler& ingress_handler() { return ingress_handler_; }
+
     void set_router(MessageRouter* router) { router_ = router; }
 
     [[nodiscard]] pjsip_endpoint* endpt() const { return endpt_; }
@@ -89,9 +90,6 @@ public:
     [[nodiscard]] MessageRouter* router() const { return router_; }
 
 private:
-    static pj_bool_t on_rx_source_limit(pjsip_rx_data* request);
-    void log_source_limit_counts();
-
     VoidResult start_transport(const PjsipConfig& config);
 
     bool initialized_ = false;
@@ -102,11 +100,7 @@ private:
     MessageRouter* router_ = nullptr;
     pjsip_module module_{};
     pjsip_module source_limit_module_{};
-    SourceRateLimiter source_limiter_{SourceRateLimiter::Config{}};
-    int retry_after_s_ = 0;
-    std::uint64_t throttled_requests_ = 0;
-    std::uint64_t dropped_requests_ = 0;
-    std::chrono::steady_clock::time_point next_source_limit_log_;
+    SipIngressHandler ingress_handler_{SipSourceRateLimitSettings{}};
 };
 
 } // namespace SbcEngine
