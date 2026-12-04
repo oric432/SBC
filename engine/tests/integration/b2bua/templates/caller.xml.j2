@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="ISO-8859-1" ?>
 <!DOCTYPE scenario SYSTEM "sipp.dtd">
 <scenario name="{{ scenario_name }}">
-  <send retrans="500">
+  <send{% if retry_after_s is not defined %} retrans="500"{% endif %}>
     <![CDATA[
       INVITE sip:[service]@[remote_ip]:[remote_port] SIP/2.0
       Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
@@ -25,7 +25,17 @@
     ]]>
   </send>
 
+{% if retry_after_s is defined %}
+  <recv response="503" optional="true" next="done" timeout="2000" ontimeout="dropped">
+    <action>
+      <ereg regexp="^[[:space:]]*{{ retry_after_s }}[[:space:]]*$" search_in="hdr" header="Retry-After:" check_it="true" assign_to="retry_after"/>
+      <log message="ingress result: 503 Retry-After [$retry_after]"/>
+    </action>
+  </recv>
+  <recv response="100" timeout="2000" ontimeout="dropped"></recv>
+{% else %}
   <recv response="100" optional="true"></recv>
+{% endif %}
   <recv response="180" optional="true"></recv>
   <!-- A callee answering reliably (183 + SDP, e.g. callee_prack_183.xml.j2)
        now gets relayed here as its own 183 (#214) instead of staying stuck
@@ -76,5 +86,14 @@
     ]]>
   </send>
 
+{% if retry_after_s is defined %}
+  <recv response="200" crlf="true" next="done">
+    <action><log message="ingress result: completed"/></action>
+  </recv>
+  <label id="dropped"/>
+  <nop><action><log message="ingress result: timeout"/></action></nop>
+  <label id="done"/>
+{% else %}
   <recv response="200" crlf="true"></recv>
+{% endif %}
 </scenario>
