@@ -256,7 +256,6 @@ VoidResult PjsipStack::init(const PjsipConfig& config, const SipSourceRateLimitS
         return std::unexpected(pj_error("pjsip_endpt_add_capability failed", status));
     }
 
-    initialized_ = true;
     ingress_handler_ = SipIngressHandler(source_limits);
 
     static std::string source_module_name = "mod-sbc-source-limit";
@@ -269,10 +268,10 @@ VoidResult PjsipStack::init(const PjsipConfig& config, const SipSourceRateLimitS
     source_limit_module_.on_rx_request = &on_rx_source_limit;
     status = pjsip_endpt_register_module(endpt_, &source_limit_module_);
     if (status != PJ_SUCCESS) {
-        shutdown();
         return std::unexpected(pj_error("source limit module registration failed", status));
     }
 
+    initialized_ = true;
     g_active_stack = this;
     Log::sip()->info("PJSIP stack initialized, listening on {}:{}", config.bind_ip_, config.sip_port_);
     return {};
