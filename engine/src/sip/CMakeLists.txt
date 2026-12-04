@@ -16,6 +16,7 @@ add_library(sip STATIC
     router/message_router.cpp
     router/sip_request_actions.cpp
     router/extract_utils.cpp
+    router/source_rate_limiter.cpp
     route_table/routes_store.cpp
     registrar/binding_store.cpp
     registrar/users_store.cpp
@@ -44,6 +45,7 @@ if(BUILD_TESTS)
         registrar/tests/test_registrar_actions.cpp
         route_table/tests/test_routes_store.cpp
         router/tests/test_extract_utils.cpp
+        router/tests/test_source_rate_limiter.cpp
         sm/tests/test_setup_sm.cpp
         sm/tests/test_dialog_sm.cpp
         sm/tests/test_offer_answer_sm.cpp

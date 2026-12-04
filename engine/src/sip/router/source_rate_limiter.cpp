@@ -1,0 +1,109 @@
+#include "source_rate_limiter.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace SbcEngine {
+
+namespace {
+
+constexpr auto kIdleTimeout = std::chrono::minutes{10};
+constexpr auto kCapacitySweepInterval = std::chrono::seconds{1};
+
+std::vector<boost::asio::ip::network_v4> parse_exempt_ipv4(const std::vector<std::string>& cidrs) {
+    std::vector<boost::asio::ip::network_v4> networks;
+    networks.reserve(cidrs.size());
+    for (const auto& cidr : cidrs) {
+        boost::system::error_code error;
+        const auto ipv4 = boost::asio::ip::make_network_v4(cidr, error);
+        if (!error) {
+            networks.push_back(ipv4.canonical());
+        }
+    }
+    return networks;
+}
+
+} // namespace
+
+SourceRateLimiter::SourceRateLimiter(const Config& config, std::function<std::chrono::steady_clock::time_point()> now)
+    : invite_{.limits_ = config.invite_, .sources_ = {}}
+    , register_{.limits_ = config.register_, .sources_ = {}}
+    , exempt_ipv4_(parse_exempt_ipv4(config.exempt_cidrs_))
+    , now_(std::move(now))
+    , max_sources_per_method_(config.max_sources_per_method_) {}
+
+bool SourceRateLimiter::is_exempt(const boost::asio::ip::address& source) const {
+    if (!source.is_v4()) {
+        return false;
+    }
+
+    const auto address = source.to_v4();
+    return std::ranges::any_of(exempt_ipv4_, [address](const auto& exemption) {
+        return boost::asio::ip::network_v4(address, exemption.prefix_length()).network() == exemption.address();
+    });
+}
+
+void SourceRateLimiter::evict_idle(std::chrono::steady_clock::time_point now, bool needs_capacity) {
+    if (!last_sweep_) {
+        last_sweep_ = now;
+        return;
+    }
+    const auto sweep_interval = needs_capacity ? kCapacitySweepInterval : kIdleTimeout;
+    if (now - *last_sweep_ < sweep_interval) {
+        return;
+    }
+
+    evict_refilled(invite_, now);
+    evict_refilled(register_, now);
+    last_sweep_ = now;
+}
+
+void SourceRateLimiter::evict_refilled(MethodBuckets& buckets, std::chrono::steady_clock::time_point now) {
+    const auto [burst_capacity, requests_per_second] = buckets.limits_;
+    std::erase_if(buckets.sources_, [now, burst_capacity, requests_per_second](const auto& entry) {
+        const auto& bucket = entry.second;
+        const auto elapsed = now - bucket.last_refill_;
+        const auto tokens = bucket.tokens_ + (std::chrono::duration<double>(elapsed).count() * requests_per_second);
+        return elapsed >= kIdleTimeout && tokens >= static_cast<double>(burst_capacity);
+    });
+}
+
+bool SourceRateLimiter::allow(const boost::asio::ip::address& source, MethodClass method) {
+    if (is_exempt(source)) {
+        return true;
+    }
+
+    auto& method_buckets = method == MethodClass::kInvite ? invite_ : register_;
+    const auto [burst_capacity, requests_per_second] = method_buckets.limits_;
+    if (burst_capacity == 0 || !std::isfinite(requests_per_second) || requests_per_second < 0.0) {
+        return false;
+    }
+
+    const auto now = now_();
+    auto& sources = method_buckets.sources_;
+    const bool needs_capacity = sources.size() >= max_sources_per_method_ && !sources.contains(source);
+    evict_idle(now, needs_capacity);
+    const auto capacity = static_cast<double>(burst_capacity);
+    auto entry = sources.find(source);
+    if (entry == sources.end()) {
+        if (sources.size() >= max_sources_per_method_) {
+            return false;
+        }
+        entry = sources.try_emplace(source, Bucket{.tokens_ = capacity, .last_refill_ = now}).first;
+    }
+    auto& bucket = entry->second;
+    if (now > bucket.last_refill_) {
+        const std::chrono::duration<double> elapsed = now - bucket.last_refill_;
+        bucket.tokens_ = std::min(capacity, bucket.tokens_ + (elapsed.count() * requests_per_second));
+        bucket.last_refill_ = now;
+    }
+
+    if (bucket.tokens_ < 1.0) {
+        return false;
+    }
+    bucket.tokens_ -= 1.0;
+    return true;
+}
+
+} // namespace SbcEngine
