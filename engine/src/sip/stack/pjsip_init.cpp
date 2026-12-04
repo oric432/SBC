@@ -162,7 +162,7 @@ PjsipStack::~PjsipStack() {
 
 pj_bool_t PjsipStack::on_rx_source_limit(pjsip_rx_data* request) {
     auto* stack = g_active_stack;
-    if (stack == nullptr || !stack->source_limiter_) {
+    if (stack == nullptr) {
         return PJ_FALSE;
     }
 
@@ -181,7 +181,7 @@ pj_bool_t PjsipStack::on_rx_source_limit(pjsip_rx_data* request) {
     const auto method_class = method == PJSIP_INVITE_METHOD ? SourceRateLimiter::MethodClass::kInvite
                                                             : SourceRateLimiter::MethodClass::kRegister;
     const auto decision =
-        error ? SourceRateLimiter::Decision::kDrop : stack->source_limiter_->decide(source, method_class);
+        error ? SourceRateLimiter::Decision::kDrop : stack->source_limiter_.decide(source, method_class);
     switch (decision) {
     case SourceRateLimiter::Decision::kAllow: return PJ_FALSE;
     case SourceRateLimiter::Decision::kThrottle: {
@@ -327,28 +327,26 @@ VoidResult PjsipStack::init(const PjsipConfig& config, const SipSourceRateLimitS
     }
 
     initialized_ = true;
-    if (source_limits.enabled) {
-        source_limiter_.emplace(
-            SourceRateLimiter::Config{
-                .invite_ = source_limits_for(source_limits.invite),
-                .register_ = source_limits_for(source_limits.registration),
-                .exempt_cidrs_ = source_limits.exempt_cidrs,
-            });
-        retry_after_s_ = std::max(0, source_limits.retry_after_s);
-        next_source_limit_log_ = std::chrono::steady_clock::now() + kSourceLimitLogInterval;
+    source_limiter_ = SourceRateLimiter(
+        SourceRateLimiter::Config{
+            .invite_ = source_limits_for(source_limits.invite),
+            .register_ = source_limits_for(source_limits.registration),
+            .exempt_cidrs_ = source_limits.exempt_cidrs,
+        });
+    retry_after_s_ = std::max(0, source_limits.retry_after_s);
+    next_source_limit_log_ = std::chrono::steady_clock::now() + kSourceLimitLogInterval;
 
-        static std::string source_module_name = "mod-sbc-source-limit";
-        source_limit_module_ = {};
-        source_limit_module_.name = pj_str(source_module_name.data());
-        source_limit_module_.id = -1;
-        // PJSIP dispatches in ascending priority order so the guard can reject requests before transaction processing.
-        source_limit_module_.priority = PJSIP_MOD_PRIORITY_TSX_LAYER - 1;
-        source_limit_module_.on_rx_request = &PjsipStack::on_rx_source_limit;
-        status = pjsip_endpt_register_module(endpt_, &source_limit_module_);
-        if (status != PJ_SUCCESS) {
-            shutdown();
-            return std::unexpected(pj_error("source limit module registration failed", status));
-        }
+    static std::string source_module_name = "mod-sbc-source-limit";
+    source_limit_module_ = {};
+    source_limit_module_.name = pj_str(source_module_name.data());
+    source_limit_module_.id = -1;
+    // PJSIP dispatches in ascending priority order so the guard can reject requests before transaction processing.
+    source_limit_module_.priority = PJSIP_MOD_PRIORITY_TSX_LAYER - 1;
+    source_limit_module_.on_rx_request = &PjsipStack::on_rx_source_limit;
+    status = pjsip_endpt_register_module(endpt_, &source_limit_module_);
+    if (status != PJ_SUCCESS) {
+        shutdown();
+        return std::unexpected(pj_error("source limit module registration failed", status));
     }
 
     g_active_stack = this;
@@ -389,9 +387,7 @@ void PjsipStack::run() {
         if (router_ != nullptr) {
             router_->process_pending_media_events();
         }
-        if (source_limiter_) {
-            log_source_limit_counts();
-        }
+        log_source_limit_counts();
     }
 }
 
@@ -417,7 +413,7 @@ void PjsipStack::shutdown() {
         pjsip_endpt_destroy(endpt_);
         endpt_ = nullptr;
     }
-    source_limiter_.reset();
+    source_limiter_ = SourceRateLimiter(SourceRateLimiter::Config{});
     throttled_requests_ = 0;
     dropped_requests_ = 0;
     pj_caching_pool_destroy(&caching_pool_);

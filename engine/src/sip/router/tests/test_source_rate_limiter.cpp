@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <format>
+#include <optional>
 #include <string_view>
 
 #include <boost/asio/io_context.hpp>
@@ -26,8 +27,8 @@ constexpr auto kThrottle = SourceRateLimiter::Decision::kThrottle;
 constexpr auto kDrop = SourceRateLimiter::Decision::kDrop;
 constexpr double kInviteRate = 2.0;
 constexpr SourceRateLimiter::Config kLimits{
-    .invite_ = {.burst_capacity_ = 1, .requests_per_second_ = kInviteRate},
-    .register_ = {.burst_capacity_ = 2, .requests_per_second_ = 1.0},
+    .invite_ = {.burst_capacity_ = 1, .requests_per_second_ = kInviteRate, .hard_burst_capacity_ = std::nullopt},
+    .register_ = {.burst_capacity_ = 2, .requests_per_second_ = 1.0, .hard_burst_capacity_ = std::nullopt},
     .exempt_cidrs_ = {},
 };
 
@@ -200,7 +201,7 @@ TEST_CASE("Source rate limiter retains idle buckets until they would refill", "[
 
 TEST_CASE("Source rate limiter retains depleted zero-refill buckets", "[sip][rate-limiter]") {
     auto config = kLimits;
-    config.invite_ = {.burst_capacity_ = 1, .requests_per_second_ = 0.0};
+    config.invite_ = {.burst_capacity_ = 1, .requests_per_second_ = 0.0, .hard_burst_capacity_ = std::nullopt};
     auto now = std::chrono::steady_clock::time_point{};
     SourceRateLimiter limiter(config, [&now] { return now; });
     const boost::asio::ip::address source = boost::asio::ip::address_v4::loopback();
@@ -238,8 +239,7 @@ TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][
     PjsipStack stack;
     REQUIRE(stack.init(
         config,
-        {.enabled = true,
-         .retry_after_s = kRetryAfter,
+        {.retry_after_s = kRetryAfter,
          .exempt_cidrs = {},
          .invite = {.burst_capacity = 1, .requests_per_second = 0.0, .hard_burst_capacity = kHardBurst}}));
 

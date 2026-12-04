@@ -2,7 +2,6 @@
 
 #include <chrono>
 #include <cstdint>
-#include <optional>
 #include <string>
 
 #include <pjlib.h>
@@ -103,7 +102,7 @@ private:
     MessageRouter* router_ = nullptr;
     pjsip_module module_{};
     pjsip_module source_limit_module_{};
-    std::optional<SourceRateLimiter> source_limiter_;
+    SourceRateLimiter source_limiter_{SourceRateLimiter::Config{}};
     int retry_after_s_ = 0;
     std::uint64_t throttled_requests_ = 0;
     std::uint64_t dropped_requests_ = 0;

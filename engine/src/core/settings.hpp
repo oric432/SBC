@@ -50,7 +50,6 @@ struct SipSourceRateLimitMethodSettings {
 };
 
 struct SipSourceRateLimitSettings {
-    bool enabled = false;
     int retry_after_s = SettingsDefaults::kSourceRateLimitRetryAfterSeconds;
     std::vector<std::string> exempt_cidrs;
     SipSourceRateLimitMethodSettings invite{
