@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "core/utils/error.hpp"
 
@@ -24,6 +25,13 @@ constexpr int kMinExpiresSeconds = 60;
 constexpr int kMaxExpiresSeconds = 120;
 constexpr int kBindingSweepIntervalSeconds = 60;
 constexpr int kMaxHoldDurationSeconds = 0;
+constexpr int kSourceRateLimitRetryAfterSeconds = 1;
+constexpr int kInviteBurstCapacity = 20;
+constexpr double kInviteRequestsPerSecond = 10.0;
+constexpr int kInviteHardBurstCapacity = 40;
+constexpr int kRegistrationBurstCapacity = 10;
+constexpr double kRegistrationRequestsPerSecond = 5.0;
+constexpr int kRegistrationHardBurstCapacity = 20;
 } // namespace SettingsDefaults
 
 struct LoggingSettings {
@@ -33,6 +41,28 @@ struct LoggingSettings {
     // sub-loggers in core/utils/log.hpp: app/sip/call/sm/rtp/pjsip). A
     // category not listed here inherits `level`.
     std::map<std::string, std::string> categories;
+};
+
+struct SipSourceRateLimitMethodSettings {
+    int burst_capacity;
+    double requests_per_second;
+    int hard_burst_capacity;
+};
+
+struct SipSourceRateLimitSettings {
+    bool enabled = false;
+    int retry_after_s = SettingsDefaults::kSourceRateLimitRetryAfterSeconds;
+    std::vector<std::string> exempt_cidrs;
+    SipSourceRateLimitMethodSettings invite{
+        .burst_capacity = SettingsDefaults::kInviteBurstCapacity,
+        .requests_per_second = SettingsDefaults::kInviteRequestsPerSecond,
+        .hard_burst_capacity = SettingsDefaults::kInviteHardBurstCapacity,
+    };
+    SipSourceRateLimitMethodSettings registration{
+        .burst_capacity = SettingsDefaults::kRegistrationBurstCapacity,
+        .requests_per_second = SettingsDefaults::kRegistrationRequestsPerSecond,
+        .hard_burst_capacity = SettingsDefaults::kRegistrationHardBurstCapacity,
+    };
 };
 
 struct SipSettings {
@@ -51,6 +81,7 @@ struct SipSettings {
     // leg. Paused while either leg's media is held. Set to 0 to disable detection.
     int rtp_inactivity_timeout_s = SettingsDefaults::kRtpInactivityTimeoutSeconds;
     int max_hold_duration_s = SettingsDefaults::kMaxHoldDurationSeconds;
+    SipSourceRateLimitSettings source_rate_limit;
 };
 
 struct ControlPlaneSettings {
