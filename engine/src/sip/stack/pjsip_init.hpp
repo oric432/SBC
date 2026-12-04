@@ -1,12 +1,16 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include <pjlib.h>
 #include <pjsip.h>
 
+#include "core/settings.hpp"
 #include "core/utils/error.hpp"
+#include "sip/router/source_rate_limiter.hpp"
 
 namespace SbcEngine {
 
@@ -49,7 +53,7 @@ struct PjsipConfig {
 
 // RAII wrapper around the low-level PJSIP C stack.
 //
-// Owns the endpoint, caching pool, UDP transport and our application module.
+// Owns the endpoint, caching pool, UDP transport and our receive modules.
 // The stack runs single-threaded: run() drives pjsip_endpt_handle_events() on
 // the calling thread, and all SIP callbacks (and therefore all state-machine
 // access) happen on that thread.
@@ -64,7 +68,7 @@ public:
     PjsipStack& operator=(PjsipStack&&) = delete;
 
     // Bring up PJLib, the endpoint, the UDP transport and the SIP modules.
-    VoidResult init(const PjsipConfig& config);
+    VoidResult init(const PjsipConfig& config, const SipSourceRateLimitSettings& source_limits = {});
 
     // Drive the SIP event loop until stop() is called (blocking).
     void run();
@@ -86,6 +90,9 @@ public:
     [[nodiscard]] MessageRouter* router() const { return router_; }
 
 private:
+    static pj_bool_t on_rx_source_limit(pjsip_rx_data* request);
+    void log_source_limit_counts();
+
     VoidResult start_transport(const PjsipConfig& config);
 
     bool initialized_ = false;
@@ -95,6 +102,12 @@ private:
     pjsip_endpoint* endpt_ = nullptr;
     MessageRouter* router_ = nullptr;
     pjsip_module module_{};
+    pjsip_module source_limit_module_{};
+    std::optional<SourceRateLimiter> source_limiter_;
+    int retry_after_s_ = 0;
+    std::uint64_t throttled_requests_ = 0;
+    std::uint64_t dropped_requests_ = 0;
+    std::chrono::steady_clock::time_point next_source_limit_log_;
 };
 
 } // namespace SbcEngine

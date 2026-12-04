@@ -24,6 +24,9 @@ public:
     struct Limits {
         std::size_t burst_capacity_{};
         double requests_per_second_{};
+        std::optional<std::size_t> hard_burst_capacity_;
+
+        [[nodiscard]] double hard_capacity() const;
     };
 
     struct Config {

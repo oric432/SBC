@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <iterator>
+#include <utility>
 
 #include <pjlib-util.h>
 #include <pjsip-simple/evsub.h>
@@ -19,6 +21,29 @@ namespace SbcEngine {
 namespace {
 
 constexpr unsigned kEventPollMs = 10;
+constexpr auto kSourceLimitLogInterval = std::chrono::minutes{1};
+
+SourceRateLimiter::Limits source_limits_for(const SipSourceRateLimitMethodSettings& settings) {
+    return {
+        .burst_capacity_ = static_cast<std::size_t>(std::max(0, settings.burst_capacity)),
+        .requests_per_second_ = settings.requests_per_second,
+        .hard_burst_capacity_ = static_cast<std::size_t>(std::max(0, settings.hard_burst_capacity)),
+    };
+}
+
+// Let PJSIP handle retransmissions of admitted requests without spending another rate-limit token.
+bool has_server_transaction(const pjsip_rx_data* request) {
+    pj_str_t key{};
+    if (pjsip_tsx_create_key(request->tp_info.pool, &key, PJSIP_ROLE_UAS, &request->msg_info.cseq->method, request) !=
+        PJ_SUCCESS) {
+        return false;
+    }
+
+    // The stack dispatches transactions on the SIP thread, and this lookup only tests membership.
+    const auto* transaction = pjsip_tsx_layer_find_tsx2(&key, PJ_FALSE);
+    return transaction != nullptr && transaction->state < PJSIP_TSX_STATE_TERMINATED &&
+           transaction->cseq == request->msg_info.cseq->cseq;
+}
 
 // One active stack at a time; the PJSIP module callbacks are plain C function
 // pointers with no user-data slot, so we recover the stack (and its router)
@@ -135,7 +160,57 @@ PjsipStack::~PjsipStack() {
     shutdown();
 }
 
-VoidResult PjsipStack::init(const PjsipConfig& config) {
+pj_bool_t PjsipStack::on_rx_source_limit(pjsip_rx_data* request) {
+    auto* stack = g_active_stack;
+    if (stack == nullptr || !stack->source_limiter_) {
+        return PJ_FALSE;
+    }
+
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
+    const auto method = request->msg_info.msg->line.req.method.id;
+    if (method != PJSIP_INVITE_METHOD && method != PJSIP_REGISTER_METHOD) {
+        return PJ_FALSE;
+    }
+    // The UA module validates the dialog tag after the transaction layer.
+    if ((method == PJSIP_INVITE_METHOD && request->msg_info.to->tag.slen != 0) || has_server_transaction(request)) {
+        return PJ_FALSE;
+    }
+
+    boost::system::error_code error;
+    const auto source = boost::asio::ip::make_address(std::data(request->pkt_info.src_name), error);
+    const auto method_class = method == PJSIP_INVITE_METHOD ? SourceRateLimiter::MethodClass::kInvite
+                                                            : SourceRateLimiter::MethodClass::kRegister;
+    const auto decision =
+        error ? SourceRateLimiter::Decision::kDrop : stack->source_limiter_->decide(source, method_class);
+    switch (decision) {
+    case SourceRateLimiter::Decision::kAllow: return PJ_FALSE;
+    case SourceRateLimiter::Decision::kThrottle: {
+        ++stack->throttled_requests_;
+        pjsip_hdr headers{};
+        pj_list_init(&headers);
+        pj_list_push_back(&headers, pjsip_retry_after_hdr_create(request->tp_info.pool, stack->retry_after_s_));
+        pjsip_endpt_respond_stateless(stack->endpt_, request, PJSIP_SC_SERVICE_UNAVAILABLE, nullptr, &headers, nullptr);
+        return PJ_TRUE;
+    }
+    case SourceRateLimiter::Decision::kDrop: ++stack->dropped_requests_; return PJ_TRUE;
+    }
+    return PJ_TRUE;
+}
+
+void PjsipStack::log_source_limit_counts() {
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next_source_limit_log_) {
+        return;
+    }
+    next_source_limit_log_ = now + kSourceLimitLogInterval;
+    if (throttled_requests_ != 0 || dropped_requests_ != 0) {
+        Log::sip()->warn("SIP source limits: throttled={}, dropped={}", throttled_requests_, dropped_requests_);
+        throttled_requests_ = 0;
+        dropped_requests_ = 0;
+    }
+}
+
+VoidResult PjsipStack::init(const PjsipConfig& config, const SipSourceRateLimitSettings& source_limits) {
     // Route native PJSIP logging through spdlog before anything can log.
     // Settings::pjsip_log_level controls this (default "disabled" -> 0).
     pj_log_set_level(config.pjsip_log_level_);
@@ -251,8 +326,32 @@ VoidResult PjsipStack::init(const PjsipConfig& config) {
         return std::unexpected(pj_error("pjsip_endpt_add_capability failed", status));
     }
 
-    g_active_stack = this;
     initialized_ = true;
+    if (source_limits.enabled) {
+        source_limiter_.emplace(
+            SourceRateLimiter::Config{
+                .invite_ = source_limits_for(source_limits.invite),
+                .register_ = source_limits_for(source_limits.registration),
+                .exempt_cidrs_ = source_limits.exempt_cidrs,
+            });
+        retry_after_s_ = std::max(0, source_limits.retry_after_s);
+        next_source_limit_log_ = std::chrono::steady_clock::now() + kSourceLimitLogInterval;
+
+        static std::string source_module_name = "mod-sbc-source-limit";
+        source_limit_module_ = {};
+        source_limit_module_.name = pj_str(source_module_name.data());
+        source_limit_module_.id = -1;
+        // PJSIP dispatches in ascending priority order so the guard can reject requests before transaction processing.
+        source_limit_module_.priority = PJSIP_MOD_PRIORITY_TSX_LAYER - 1;
+        source_limit_module_.on_rx_request = &PjsipStack::on_rx_source_limit;
+        status = pjsip_endpt_register_module(endpt_, &source_limit_module_);
+        if (status != PJ_SUCCESS) {
+            shutdown();
+            return std::unexpected(pj_error("source limit module registration failed", status));
+        }
+    }
+
+    g_active_stack = this;
     Log::sip()->info("PJSIP stack initialized, listening on {}:{}", config.bind_ip_, config.sip_port_);
     return {};
 }
@@ -290,6 +389,9 @@ void PjsipStack::run() {
         if (router_ != nullptr) {
             router_->process_pending_media_events();
         }
+        if (source_limiter_) {
+            log_source_limit_counts();
+        }
     }
 }
 
@@ -306,18 +408,21 @@ void PjsipStack::shutdown() {
         return;
     }
     initialized_ = false;
-    running_ = false;
+    stop();
+    if (g_active_stack == this) {
+        g_active_stack = nullptr;
+    }
 
     if (endpt_ != nullptr) {
         pjsip_endpt_destroy(endpt_);
         endpt_ = nullptr;
     }
+    source_limiter_.reset();
+    throttled_requests_ = 0;
+    dropped_requests_ = 0;
     pj_caching_pool_destroy(&caching_pool_);
     pj_shutdown();
 
-    if (g_active_stack == this) {
-        g_active_stack = nullptr;
-    }
     Log::sip()->info("PJSIP stack shut down");
 }
 

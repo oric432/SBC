@@ -1,8 +1,18 @@
 #include "sip/router/source_rate_limiter.hpp"
 
+#include <array>
 #include <chrono>
+#include <format>
+#include <string_view>
+
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/udp.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include "sip/call/call_manager.hpp"
+#include "sip/call/i_call_event_sink.hpp"
+#include "sip/router/message_router.hpp"
 
 namespace SbcEngine {
 
@@ -19,6 +29,15 @@ constexpr SourceRateLimiter::Config kLimits{
     .invite_ = {.burst_capacity_ = 1, .requests_per_second_ = kInviteRate},
     .register_ = {.burst_capacity_ = 2, .requests_per_second_ = 1.0},
     .exempt_cidrs_ = {},
+};
+
+class CallStartCounter final : public ICallEventSink {
+public:
+    void send_call_started(Protocols::CallStarted /*event*/) override { ++started_; }
+    void send_call_updated(Protocols::CallUpdated /*event*/) override {}
+    void send_call_terminated(Protocols::CallTerminated /*event*/) override {}
+
+    unsigned started_ = 0;
 };
 
 } // namespace
@@ -207,6 +226,136 @@ TEST_CASE("Source rate limiter applies limits outside valid IPv4 CIDRs", "[sip][
         REQUIRE(limiter.decide(source, kInvite) == kAllow);
         REQUIRE(limiter.decide(source, kInvite) == kThrottle);
     }
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][rate-limiter]") {
+    constexpr int kRetryAfter = 7;
+    constexpr int kHardBurst = 3;
+    const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
+    std::string observer_name = "mod-test-transaction-observer";
+    pjsip_module transaction_observer{};
+    PjsipStack stack;
+    REQUIRE(stack.init(
+        config,
+        {.enabled = true,
+         .retry_after_s = kRetryAfter,
+         .exempt_cidrs = {},
+         .invite = {.burst_capacity = 1, .requests_per_second = 0.0, .hard_burst_capacity = kHardBurst}}));
+
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) — PJSIP callback has no user-data slot
+    static unsigned transaction_dispatches = 0;
+    transaction_dispatches = 0;
+    transaction_observer.name = pj_str(observer_name.data());
+    transaction_observer.id = -1;
+    transaction_observer.priority = PJSIP_MOD_PRIORITY_TSX_LAYER - 1;
+    transaction_observer.on_rx_request = [](pjsip_rx_data*) -> pj_bool_t {
+        ++transaction_dispatches;
+        return PJ_FALSE;
+    };
+    REQUIRE(pjsip_endpt_register_module(stack.endpt(), &transaction_observer) == PJ_SUCCESS);
+
+    boost::asio::io_context io_context;
+    CallStartCounter calls;
+    PjContext context{
+        .endpt_ = stack.endpt(),
+        .config_ = config,
+        .module_id_ = stack.module_id(),
+        .module_ = stack.module(),
+        .call_events_ = &calls,
+    };
+    CallManager manager;
+    manager.set_module_id(context.module_id_);
+    RegistrarConfig registrar{};
+    MessageRouter router(&context, &manager, EngineStores{}, &registrar, io_context.get_executor());
+    stack.set_router(&router);
+
+    const auto loopback = boost::asio::ip::address_v4::loopback();
+    boost::asio::ip::udp::socket peer(io_context, {loopback, 0});
+    peer.non_blocking(true);
+    const auto peer_port = peer.local_endpoint().port();
+    pj_sockaddr_in remote{};
+    REQUIRE(pj_sockaddr_in_init(&remote, nullptr, peer_port) == PJ_SUCCESS);
+    pjsip_transport* transport = nullptr;
+    REQUIRE(
+        pjsip_endpt_acquire_transport(
+            stack.endpt(),
+            PJSIP_TRANSPORT_UDP,
+            &remote,
+            sizeof(remote),
+            nullptr,
+            &transport) == PJ_SUCCESS);
+    const auto sip_port = static_cast<unsigned short>(transport->local_name.port);
+    REQUIRE(pjsip_transport_dec_ref(transport) == PJ_SUCCESS);
+    context.config_.sip_port_ = sip_port;
+
+    const auto send_invite = [&](std::string_view call_id) {
+        constexpr std::string_view kOffer =
+            "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
+            "m=audio 4000 RTP/AVP 0\r\n";
+        const auto request = std::format(
+            "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n"
+            "Via: SIP/2.0/UDP 127.0.0.1:{};branch=z9hG4bK-{};rport\r\n"
+            "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
+            "To: <sip:bob@127.0.0.1>\r\n"
+            "Call-ID: {}\r\n"
+            "CSeq: 1 INVITE\r\n"
+            "Contact: <sip:alice@127.0.0.1:{}>\r\n"
+            "Max-Forwards: 70\r\n"
+            "Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{}",
+            peer_port,
+            call_id,
+            call_id,
+            peer_port,
+            kOffer.size(),
+            kOffer);
+        REQUIRE(peer.send_to(boost::asio::buffer(request), {loopback, sip_port}) == request.size());
+        const pj_time_val timeout{.sec = 0, .msec = 50};
+        unsigned events = 0;
+        REQUIRE(pjsip_endpt_handle_events2(stack.endpt(), &timeout, &events) == PJ_SUCCESS);
+        REQUIRE(events > 0);
+    };
+
+    const auto receive_response = [&] {
+        std::array<char, PJSIP_MAX_PKT_LEN> packet{};
+        boost::asio::ip::udp::endpoint sender;
+        boost::system::error_code error;
+        const auto size = peer.receive_from(boost::asio::buffer(packet), sender, 0, error);
+        if (error == boost::asio::error::would_block || error == boost::asio::error::try_again) {
+            return std::string{};
+        }
+        REQUIRE(!error);
+        return std::string(packet.data(), size);
+    };
+
+    send_invite("admitted");
+    REQUIRE(calls.started_ == 1);
+    const auto transaction_count = pjsip_tsx_layer_get_tsx_count();
+    REQUIRE(transaction_count > 0);
+    REQUIRE(receive_response().starts_with("SIP/2.0 100 "));
+    REQUIRE(!receive_response().empty());
+
+    send_invite("admitted");
+    REQUIRE(!receive_response().empty());
+    REQUIRE(transaction_dispatches == 2);
+    for (const auto* call_id : {"throttled-first", "throttled-second"}) {
+        send_invite(call_id);
+        const auto response = receive_response();
+        CHECK(response.starts_with("SIP/2.0 503 "));
+        CHECK(response.contains(std::format("Retry-After: {}\r\n", kRetryAfter)));
+        CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
+        CHECK(calls.started_ == 1);
+        CHECK(transaction_dispatches == 2);
+    }
+
+    send_invite("dropped");
+    CHECK(receive_response().empty());
+    CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
+    CHECK(calls.started_ == 1);
+    CHECK(transaction_dispatches == 2);
+
+    stack.set_router(nullptr);
+    manager.purge_scheduled();
 }
 
 } // namespace SbcEngine

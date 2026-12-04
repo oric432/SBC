@@ -27,6 +27,11 @@ std::vector<boost::asio::ip::network_v4> parse_exempt_ipv4(const std::vector<std
 
 } // namespace
 
+double SourceRateLimiter::Limits::hard_capacity() const {
+    return hard_burst_capacity_ ? static_cast<double>(*hard_burst_capacity_)
+                                : static_cast<double>(burst_capacity_) * kHardBurstMultiplier;
+}
+
 SourceRateLimiter::SourceRateLimiter(const Config& config, std::function<std::chrono::steady_clock::time_point()> now)
     : invite_{.limits_ = config.invite_, .sources_ = {}}
     , register_{.limits_ = config.register_, .sources_ = {}}
@@ -61,8 +66,8 @@ void SourceRateLimiter::evict_idle(std::chrono::steady_clock::time_point now, bo
 }
 
 void SourceRateLimiter::evict_refilled(MethodBuckets& buckets, std::chrono::steady_clock::time_point now) {
-    const auto [burst_capacity, requests_per_second] = buckets.limits_;
-    const auto hard_capacity = static_cast<double>(burst_capacity) * kHardBurstMultiplier;
+    const auto requests_per_second = buckets.limits_.requests_per_second_;
+    const auto hard_capacity = buckets.limits_.hard_capacity();
     std::erase_if(buckets.sources_, [now, hard_capacity, requests_per_second](const auto& entry) {
         const auto& bucket = entry.second;
         const auto elapsed = now - bucket.last_refill_;
@@ -78,7 +83,9 @@ SourceRateLimiter::Decision SourceRateLimiter::decide(const boost::asio::ip::add
     }
 
     auto& method_buckets = method == MethodClass::kInvite ? invite_ : register_;
-    const auto [burst_capacity, requests_per_second] = method_buckets.limits_;
+    const auto& limits = method_buckets.limits_;
+    const auto burst_capacity = limits.burst_capacity_;
+    const auto requests_per_second = limits.requests_per_second_;
     if (burst_capacity == 0 || !std::isfinite(requests_per_second) || requests_per_second < 0.0) {
         return Decision::kDrop;
     }
@@ -88,7 +95,7 @@ SourceRateLimiter::Decision SourceRateLimiter::decide(const boost::asio::ip::add
     const bool needs_capacity = sources.size() >= max_sources_per_method_ && !sources.contains(source);
     evict_idle(now, needs_capacity);
     const auto capacity = static_cast<double>(burst_capacity);
-    const auto hard_capacity = capacity * kHardBurstMultiplier;
+    const auto hard_capacity = limits.hard_capacity();
     auto entry = sources.find(source);
     if (entry == sources.end()) {
         if (sources.size() >= max_sources_per_method_) {
