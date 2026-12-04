@@ -19,6 +19,8 @@ class SourceRateLimiter {
 public:
     enum class MethodClass : std::uint8_t { kInvite, kRegister };
 
+    enum class Decision : std::uint8_t { kAllow, kThrottle, kDrop };
+
     struct Limits {
         std::size_t burst_capacity_{};
         double requests_per_second_{};
@@ -37,11 +39,12 @@ public:
         const Config& config,
         std::function<std::chrono::steady_clock::time_point()> now = std::chrono::steady_clock::now);
 
-    [[nodiscard]] bool allow(const boost::asio::ip::address& source, MethodClass method);
+    [[nodiscard]] Decision decide(const boost::asio::ip::address& source, MethodClass method);
 
 private:
     struct Bucket {
         double tokens_{};
+        double hard_tokens_{};
         std::chrono::steady_clock::time_point last_refill_;
     };
 

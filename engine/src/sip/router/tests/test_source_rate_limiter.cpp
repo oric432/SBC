@@ -11,6 +11,9 @@ namespace {
 using namespace std::chrono_literals;
 constexpr auto kInvite = SourceRateLimiter::MethodClass::kInvite;
 constexpr auto kRegistration = SourceRateLimiter::MethodClass::kRegister;
+constexpr auto kAllow = SourceRateLimiter::Decision::kAllow;
+constexpr auto kThrottle = SourceRateLimiter::Decision::kThrottle;
+constexpr auto kDrop = SourceRateLimiter::Decision::kDrop;
 constexpr double kInviteRate = 2.0;
 constexpr SourceRateLimiter::Config kLimits{
     .invite_ = {.burst_capacity_ = 1, .requests_per_second_ = kInviteRate},
@@ -25,12 +28,15 @@ TEST_CASE("Source rate limiter tracks bursts by IP and method", "[sip][rate-limi
     const boost::asio::ip::address source = boost::asio::ip::address_v4::loopback();
     const boost::asio::ip::address other_source = boost::asio::ip::address_v6::loopback();
 
-    REQUIRE(limiter.allow(source, kInvite));
-    REQUIRE_FALSE(limiter.allow(source, kInvite));
-    REQUIRE(limiter.allow(other_source, kInvite));
-    REQUIRE(limiter.allow(source, kRegistration));
-    REQUIRE(limiter.allow(source, kRegistration));
-    REQUIRE_FALSE(limiter.allow(source, kRegistration));
+    REQUIRE(limiter.decide(source, kInvite) == kAllow);
+    REQUIRE(limiter.decide(source, kInvite) == kThrottle);
+    REQUIRE(limiter.decide(source, kInvite) == kDrop);
+    REQUIRE(limiter.decide(other_source, kInvite) == kAllow);
+    REQUIRE(limiter.decide(source, kRegistration) == kAllow);
+    REQUIRE(limiter.decide(source, kRegistration) == kAllow);
+    REQUIRE(limiter.decide(source, kRegistration) == kThrottle);
+    REQUIRE(limiter.decide(source, kRegistration) == kThrottle);
+    REQUIRE(limiter.decide(source, kRegistration) == kDrop);
 }
 
 TEST_CASE("Source rate limiter refills each method at its configured rate", "[sip][rate-limiter]") {
@@ -38,16 +44,37 @@ TEST_CASE("Source rate limiter refills each method at its configured rate", "[si
     SourceRateLimiter limiter(kLimits, [&now] { return now; });
     const boost::asio::ip::address source = boost::asio::ip::address_v4::loopback();
 
-    REQUIRE(limiter.allow(source, kInvite));
-    REQUIRE(limiter.allow(source, kRegistration));
-    REQUIRE(limiter.allow(source, kRegistration));
+    REQUIRE(limiter.decide(source, kInvite) == kAllow);
+    REQUIRE(limiter.decide(source, kRegistration) == kAllow);
+    REQUIRE(limiter.decide(source, kRegistration) == kAllow);
 
     now += 500ms;
-    REQUIRE(limiter.allow(source, kInvite));
-    REQUIRE_FALSE(limiter.allow(source, kRegistration));
+    REQUIRE(limiter.decide(source, kInvite) == kAllow);
+    REQUIRE(limiter.decide(source, kRegistration) == kThrottle);
 
     now += 500ms;
-    REQUIRE(limiter.allow(source, kRegistration));
+    REQUIRE(limiter.decide(source, kRegistration) == kAllow);
+}
+
+TEST_CASE("Source rate limiter recovers after a hard drop", "[sip][rate-limiter]") {
+    auto now = std::chrono::steady_clock::time_point{};
+    SourceRateLimiter limiter(kLimits, [&now] { return now; });
+    const boost::asio::ip::address source = boost::asio::ip::address_v4::loopback();
+
+    REQUIRE(limiter.decide(source, kInvite) == kAllow);
+    REQUIRE(limiter.decide(source, kInvite) == kThrottle);
+    REQUIRE(limiter.decide(source, kInvite) == kDrop);
+
+    now += 250ms;
+    REQUIRE(limiter.decide(source, kInvite) == kDrop);
+    now += 250ms;
+    REQUIRE(limiter.decide(source, kInvite) == kAllow);
+    REQUIRE(limiter.decide(source, kInvite) == kDrop);
+
+    now += 1s;
+    REQUIRE(limiter.decide(source, kInvite) == kAllow);
+    REQUIRE(limiter.decide(source, kInvite) == kThrottle);
+    REQUIRE(limiter.decide(source, kInvite) == kDrop);
 }
 
 TEST_CASE("Source rate limiter keeps fractional credit after spending a token", "[sip][rate-limiter]") {
@@ -55,13 +82,13 @@ TEST_CASE("Source rate limiter keeps fractional credit after spending a token", 
     SourceRateLimiter limiter(kLimits, [&now] { return now; });
     const boost::asio::ip::address source = boost::asio::ip::address_v4::loopback();
 
-    REQUIRE(limiter.allow(source, kRegistration));
+    REQUIRE(limiter.decide(source, kRegistration) == kAllow);
     now += 250ms;
-    REQUIRE(limiter.allow(source, kRegistration));
-    REQUIRE_FALSE(limiter.allow(source, kRegistration));
+    REQUIRE(limiter.decide(source, kRegistration) == kAllow);
+    REQUIRE(limiter.decide(source, kRegistration) == kThrottle);
 
     now += 750ms;
-    REQUIRE(limiter.allow(source, kRegistration));
+    REQUIRE(limiter.decide(source, kRegistration) == kAllow);
 }
 
 TEST_CASE("Source rate limiter caps refill at burst capacity", "[sip][rate-limiter]") {
@@ -69,10 +96,10 @@ TEST_CASE("Source rate limiter caps refill at burst capacity", "[sip][rate-limit
     SourceRateLimiter limiter(kLimits, [&now] { return now; });
     const boost::asio::ip::address source = boost::asio::ip::address_v4::loopback();
 
-    REQUIRE(limiter.allow(source, kInvite));
+    REQUIRE(limiter.decide(source, kInvite) == kAllow);
     now += 10s;
-    REQUIRE(limiter.allow(source, kInvite));
-    REQUIRE_FALSE(limiter.allow(source, kInvite));
+    REQUIRE(limiter.decide(source, kInvite) == kAllow);
+    REQUIRE(limiter.decide(source, kInvite) == kThrottle);
 }
 
 TEST_CASE("Source rate limiter bypasses buckets for exempt CIDRs", "[sip][rate-limiter]") {
@@ -89,9 +116,9 @@ TEST_CASE("Source rate limiter bypasses buckets for exempt CIDRs", "[sip][rate-l
 
     for (const auto* address : {"192.0.2.254", "198.51.100.1"}) {
         const auto source = boost::asio::ip::make_address(address);
-        REQUIRE(limiter.allow(source, kInvite));
-        REQUIRE(limiter.allow(source, kInvite));
-        REQUIRE(limiter.allow(source, kRegistration));
+        REQUIRE(limiter.decide(source, kInvite) == kAllow);
+        REQUIRE(limiter.decide(source, kInvite) == kAllow);
+        REQUIRE(limiter.decide(source, kRegistration) == kAllow);
     }
     REQUIRE(clock_reads == 0);
 }
@@ -99,15 +126,18 @@ TEST_CASE("Source rate limiter bypasses buckets for exempt CIDRs", "[sip][rate-l
 TEST_CASE("Source rate limiter caps each method independently", "[sip][rate-limiter]") {
     auto config = kLimits;
     config.max_sources_per_method_ = 1;
+    config.exempt_cidrs_ = {"192.0.2.0/24"};
     SourceRateLimiter limiter(config, [] { return std::chrono::steady_clock::time_point{}; });
     const boost::asio::ip::address tracked = boost::asio::ip::address_v4::loopback();
     const boost::asio::ip::address newcomer = boost::asio::ip::address_v6::loopback();
 
-    REQUIRE(limiter.allow(tracked, kInvite));
-    REQUIRE_FALSE(limiter.allow(newcomer, kInvite));
-    REQUIRE_FALSE(limiter.allow(tracked, kInvite));
-    REQUIRE(limiter.allow(newcomer, kRegistration));
-    REQUIRE_FALSE(limiter.allow(tracked, kRegistration));
+    REQUIRE(limiter.decide(tracked, kInvite) == kAllow);
+    REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
+    REQUIRE(limiter.decide(tracked, kInvite) == kThrottle);
+    REQUIRE(limiter.decide(tracked, kInvite) == kDrop);
+    REQUIRE(limiter.decide(boost::asio::ip::make_address("192.0.2.1"), kInvite) == kAllow);
+    REQUIRE(limiter.decide(newcomer, kRegistration) == kAllow);
+    REQUIRE(limiter.decide(tracked, kRegistration) == kDrop);
 }
 
 TEST_CASE("Source rate limiter throttles capacity sweeps and reclaims idle buckets", "[sip][rate-limiter]") {
@@ -118,16 +148,16 @@ TEST_CASE("Source rate limiter throttles capacity sweeps and reclaims idle bucke
     const boost::asio::ip::address tracked = boost::asio::ip::address_v4::loopback();
     const boost::asio::ip::address newcomer = boost::asio::ip::address_v6::loopback();
 
-    REQUIRE(limiter.allow(newcomer, kRegistration));
+    REQUIRE(limiter.decide(newcomer, kRegistration) == kAllow);
     now += 500ms;
-    REQUIRE(limiter.allow(tracked, kInvite));
+    REQUIRE(limiter.decide(tracked, kInvite) == kAllow);
 
     now += 10min - 500ms;
-    REQUIRE_FALSE(limiter.allow(newcomer, kInvite));
+    REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
     now += 500ms;
-    REQUIRE_FALSE(limiter.allow(newcomer, kInvite));
+    REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
     now += 500ms;
-    REQUIRE(limiter.allow(newcomer, kInvite));
+    REQUIRE(limiter.decide(newcomer, kInvite) == kAllow);
 }
 
 TEST_CASE("Source rate limiter retains idle buckets until they would refill", "[sip][rate-limiter]") {
@@ -139,12 +169,14 @@ TEST_CASE("Source rate limiter retains idle buckets until they would refill", "[
     const boost::asio::ip::address tracked = boost::asio::ip::address_v4::loopback();
     const boost::asio::ip::address newcomer = boost::asio::ip::address_v6::loopback();
 
-    REQUIRE(limiter.allow(tracked, kInvite));
+    REQUIRE(limiter.decide(tracked, kInvite) == kAllow);
     now += 10min;
-    REQUIRE_FALSE(limiter.allow(tracked, kInvite));
-    REQUIRE_FALSE(limiter.allow(newcomer, kInvite));
+    REQUIRE(limiter.decide(tracked, kInvite) == kThrottle);
+    REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
     now += 10min;
-    REQUIRE(limiter.allow(newcomer, kInvite));
+    REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
+    now += 20min;
+    REQUIRE(limiter.decide(newcomer, kInvite) == kAllow);
 }
 
 TEST_CASE("Source rate limiter retains depleted zero-refill buckets", "[sip][rate-limiter]") {
@@ -154,9 +186,10 @@ TEST_CASE("Source rate limiter retains depleted zero-refill buckets", "[sip][rat
     SourceRateLimiter limiter(config, [&now] { return now; });
     const boost::asio::ip::address source = boost::asio::ip::address_v4::loopback();
 
-    REQUIRE(limiter.allow(source, kInvite));
+    REQUIRE(limiter.decide(source, kInvite) == kAllow);
+    REQUIRE(limiter.decide(source, kInvite) == kThrottle);
     now += 20min;
-    REQUIRE_FALSE(limiter.allow(source, kInvite));
+    REQUIRE(limiter.decide(source, kInvite) == kDrop);
 }
 
 TEST_CASE("Source rate limiter applies limits outside valid IPv4 CIDRs", "[sip][rate-limiter]") {
@@ -171,8 +204,8 @@ TEST_CASE("Source rate limiter applies limits outside valid IPv4 CIDRs", "[sip][
 
     for (const auto* address : {"192.0.3.0", "2001:db8::ffff"}) {
         const auto source = boost::asio::ip::make_address(address);
-        REQUIRE(limiter.allow(source, kInvite));
-        REQUIRE_FALSE(limiter.allow(source, kInvite));
+        REQUIRE(limiter.decide(source, kInvite) == kAllow);
+        REQUIRE(limiter.decide(source, kInvite) == kThrottle);
     }
 }
 
