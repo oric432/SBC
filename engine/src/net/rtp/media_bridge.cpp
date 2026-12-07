@@ -74,16 +74,27 @@ struct MediaBridge::Impl {
             return !allowed_ip.is_unspecified() && address == allowed_ip;
         }
 
-        [[nodiscard]] bool validate_source(const boost::asio::ip::udp::endpoint& source) {
+        [[nodiscard]] bool validate_source(RelayLeg leg, const boost::asio::ip::udp::endpoint& source) {
+            std::string_view reason;
             if (!allows_source_ip(source.address())) {
                 ++source_validation_counters_.ip_mismatches_;
-                return false;
+                reason = "IP mismatch";
             }
-            if (source_port_ && *source_port_ != source.port()) {
+            else if (source_port_ && *source_port_ != source.port()) {
                 ++source_validation_counters_.port_mismatches_;
-                return false;
+                reason = "port mismatch";
             }
-            return true;
+            else {
+                return true;
+            }
+
+            Log::rtp()->warn(
+                "media bridge: rejected RTP source {}:{} on {} ({})",
+                source.address().to_string(),
+                source.port(),
+                to_string(leg),
+                reason);
+            return false;
         }
     };
 
@@ -170,7 +181,7 @@ struct MediaBridge::Impl {
 
             auto& impl = *self->impl_;
             auto& media = src_leg == RelayLeg::kLegA ? impl.leg_a_media_ : impl.leg_b_media_;
-            if (!media.validate_source(src_ep) || !impl.relay_allowed(src_leg)) {
+            if (!media.validate_source(src_leg, src_ep) || !impl.relay_allowed(src_leg)) {
                 listen(std::move(self), src_leg, src, dst, dst_ep, process);
                 return;
             }

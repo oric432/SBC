@@ -1,6 +1,7 @@
 #define CATCH_CONFIG_MAIN
 #include <catch2/catch_test_macros.hpp>
 
+#include "core/utils/log.hpp"
 #include "net/rtp/codec_session.hpp"
 #include "net/rtp/media_bridge.hpp"
 #include "net/rtp/rtp_inactivity_timer.hpp"
@@ -10,6 +11,7 @@
 #include <boost/asio.hpp>
 #include <cstdint>
 #include <span>
+#include <spdlog/sinks/ringbuffer_sink.h>
 #include <vector>
 
 using namespace SbcEngine;
@@ -290,6 +292,68 @@ TEST_CASE("MediaBridge latches each leg's first accepted source port", "[MediaBr
 
     bridge->close();
     ioc.run_for(kRelayRunWindow);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) Catch2 assertions expand to control flow.
+TEST_CASE("MediaBridge logs every source rejection", "[MediaBridge]") {
+    io_context ioc;
+    const auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());
+    const auto leg_a_port = bridge->bind_leg_a();
+    const auto leg_b_port = bridge->bind_leg_b();
+    REQUIRE(leg_a_port.has_value());
+    REQUIRE(leg_b_port.has_value());
+
+    const auto loopback = make_address("127.0.0.1");
+    const udp::endpoint leg_a(loopback, *leg_a_port);
+    const udp::endpoint leg_b(loopback, *leg_b_port);
+    udp::socket accepted(ioc, udp::endpoint(loopback, 0));
+    udp::socket wrong_port(ioc, udp::endpoint(loopback, 0));
+    udp::socket wrong_ip(ioc, udp::endpoint(make_address("127.0.0.2"), 0));
+    bridge->set_remote_leg_a("127.0.0.1", accepted.local_endpoint().port());
+    bridge->set_remote_leg_b("127.0.0.1", accepted.local_endpoint().port());
+    bridge->start_bridge_loop();
+
+    auto logger = Log::rtp();
+    constexpr std::size_t kLogCapacity = 16;
+    const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(kLogCapacity);
+    logger->sinks().push_back(sink);
+    const auto detach_sink = [&logger](spdlog::sinks::sink*) { logger->sinks().pop_back(); };
+    const std::unique_ptr<spdlog::sinks::sink, decltype(detach_sink)> sink_guard(sink.get(), detach_sink);
+
+    const auto packet = build_rtp_packet(0, 1, 0, 1, false, std::array<std::uint8_t, 1>{'a'});
+    const auto send = [&](udp::socket& sender, const udp::endpoint& ingress) {
+        sender.send_to(buffer(packet), ingress);
+        ioc.poll();
+    };
+
+    send(accepted, leg_a);
+    CHECK(sink->last_formatted().empty());
+
+    send(wrong_ip, leg_a);
+    send(wrong_ip, leg_a);
+    send(wrong_port, leg_a);
+    send(wrong_port, leg_a);
+    send(wrong_ip, leg_b);
+    send(wrong_ip, leg_b);
+
+    const std::array<std::string_view, 6> expected_logs{
+        "leg_a (IP mismatch)",
+        "leg_a (IP mismatch)",
+        "leg_a (port mismatch)",
+        "leg_a (port mismatch)",
+        "leg_b (IP mismatch)",
+        "leg_b (IP mismatch)"};
+    CHECK(std::ranges::equal(sink->last_formatted(), expected_logs, [](const auto& log, auto expected) {
+        return log.contains(expected);
+    }));
+
+    const auto leg_a_counts = bridge->source_validation_counters(RelayLeg::kLegA);
+    CHECK(leg_a_counts.ip_mismatches_ == 2);
+    CHECK(leg_a_counts.port_mismatches_ == 2);
+    CHECK(bridge->source_validation_counters(RelayLeg::kLegB).ip_mismatches_ == 2);
+
+    bridge->close();
+    ioc.run();
 }
 
 TEST_CASE("MediaBridge applies sendonly hold and resumes sendrecv media", "[MediaBridge][hold]") {
