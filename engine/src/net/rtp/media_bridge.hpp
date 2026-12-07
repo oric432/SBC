@@ -134,7 +134,8 @@ private:
         RelayLeg leg,
         const std::optional<boost::asio::ip::udp::endpoint>& endpoint,
         std::optional<LegFlow> flow,
-        bool codec_changed);
+        bool codec_changed,
+        bool clear_source = false);
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

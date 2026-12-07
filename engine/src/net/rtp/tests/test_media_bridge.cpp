@@ -220,7 +220,8 @@ TEST_CASE("MediaBridge latches each leg's first accepted source port", "[MediaBr
                                  const udp::endpoint& ingress,
                                  udp::socket& destination,
                                  bool should_relay,
-                                 bool port_mismatch) {
+                                 bool port_mismatch,
+                                 bool ip_mismatch = false) {
         const auto activity_before = bridge->last_packet_time();
         const auto leg_a_before = bridge->source_validation_counters(RelayLeg::kLegA);
         const auto leg_b_before = bridge->source_validation_counters(RelayLeg::kLegB);
@@ -242,8 +243,8 @@ TEST_CASE("MediaBridge latches each leg's first accepted source port", "[MediaBr
 
         const auto leg_a_counts = bridge->source_validation_counters(RelayLeg::kLegA);
         const auto leg_b_counts = bridge->source_validation_counters(RelayLeg::kLegB);
-        CHECK(leg_a_counts.ip_mismatches_ == 0);
-        CHECK(leg_b_counts.ip_mismatches_ == 0);
+        CHECK(leg_a_counts.ip_mismatches_ == leg_a_before.ip_mismatches_ + (ip_mismatch && ingress == leg_a));
+        CHECK(leg_b_counts.ip_mismatches_ == leg_b_before.ip_mismatches_ + (ip_mismatch && ingress == leg_b));
         CHECK(leg_a_counts.port_mismatches_ == leg_a_before.port_mismatches_ + (port_mismatch && ingress == leg_a));
         CHECK(leg_b_counts.port_mismatches_ == leg_b_before.port_mismatches_ + (port_mismatch && ingress == leg_b));
     };
@@ -272,8 +273,21 @@ TEST_CASE("MediaBridge latches each leg's first accepted source port", "[MediaBr
     check_relay(alternate, leg_a, callee, true, false);
     check_relay(caller, leg_a, callee, false, true);
 
-    bridge->set_leg_media_flow(RelayLeg::kLegA, LegFlow{.can_send_ = false, .can_receive_ = false});
+    const LegFlow inactive{.can_send_ = false, .can_receive_ = false};
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, inactive);
     check_relay(alternate, leg_a, callee, false, false);
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{});
+    check_relay(callee, leg_a, callee, true, false);
+    check_relay(alternate, leg_a, callee, false, true);
+
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "0.0.0.0", updated_port, inactive);
+    check_relay(callee, leg_a, callee, false, false, true);
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{});
+    check_relay(alternate, leg_a, callee, true, false);
+    check_relay(callee, leg_a, callee, false, true);
+
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "", 0, inactive);
+    check_relay(callee, leg_a, callee, false, false, true);
     bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{});
     check_relay(callee, leg_a, callee, true, false);
     check_relay(alternate, leg_a, callee, false, true);

@@ -66,20 +66,13 @@ struct MediaBridge::Impl {
     struct LegMedia {
         std::optional<boost::asio::ip::udp::endpoint> endpoint_;
         LegFlow flow_;
+        std::optional<boost::asio::ip::address> allowed_source_ip_;
         std::optional<unsigned short> source_port_;
         SourceValidationCounters source_validation_counters_;
         std::optional<std::chrono::steady_clock::time_point> last_source_rejection_log_;
 
-        [[nodiscard]] bool allows_source_ip(const boost::asio::ip::address& address) const {
-            if (!endpoint_) {
-                return false;
-            }
-            const auto allowed_ip = endpoint_->address();
-            return !allowed_ip.is_unspecified() && address == allowed_ip;
-        }
-
         [[nodiscard]] bool validate_source(RelayLeg leg, const boost::asio::ip::udp::endpoint& source) {
-            if (!allows_source_ip(source.address())) {
+            if (allowed_source_ip_ != source.address()) {
                 ++source_validation_counters_.ip_mismatches_;
             }
             else if (source_port_ && *source_port_ != source.port()) {
@@ -406,8 +399,8 @@ void MediaBridge::set_remote_endpoint(
     unsigned short port,
     std::optional<LegFlow> negotiated_flow,
     bool codec_changed) {
-    if (addr.empty() && negotiated_flow) {
-        set_leg_media_flow(leg, *negotiated_flow, codec_changed);
+    if (negotiated_flow && (port == 0 || addr.empty())) {
+        update_leg_media(leg, std::nullopt, LegFlow{.can_send_ = false, .can_receive_ = false}, codec_changed, true);
         return;
     }
     boost::system::error_code error;
@@ -417,6 +410,11 @@ void MediaBridge::set_remote_endpoint(
         if (negotiated_flow) {
             set_leg_media_flow(leg, *negotiated_flow, codec_changed);
         }
+        return;
+    }
+
+    if (negotiated_flow && address.is_unspecified()) {
+        update_leg_media(leg, std::nullopt, LegFlow{.can_send_ = false, .can_receive_ = false}, codec_changed, true);
         return;
     }
 
@@ -434,14 +432,24 @@ void MediaBridge::update_leg_media(
     RelayLeg leg,
     const std::optional<boost::asio::ip::udp::endpoint>& endpoint,
     std::optional<LegFlow> flow,
-    bool codec_changed) {
-    boost::asio::post(impl_->executor_, [self = shared_from_this(), leg, endpoint, flow, codec_changed] {
+    bool codec_changed,
+    bool clear_source) {
+    boost::asio::post(impl_->executor_, [self = shared_from_this(), leg, endpoint, flow, codec_changed, clear_source] {
         auto& media = leg == RelayLeg::kLegA ? self->impl_->leg_a_media_ : self->impl_->leg_b_media_;
+        auto allowed_source_ip = media.allowed_source_ip_;
+        if (clear_source || (endpoint && endpoint->address().is_unspecified())) {
+            allowed_source_ip.reset();
+        }
+        else if (endpoint) {
+            allowed_source_ip = endpoint->address();
+        }
         // Codec or DTMF payload changes can require a new latch at the same endpoint and media direction.
-        if (codec_changed || (endpoint && endpoint != media.endpoint_) ||
+        if (codec_changed || clear_source || allowed_source_ip != media.allowed_source_ip_ ||
+            (endpoint && endpoint != media.endpoint_) ||
             (flow && (flow->can_send_ != media.flow_.can_send_ || flow->can_receive_ != media.flow_.can_receive_))) {
             media.source_port_.reset();
         }
+        media.allowed_source_ip_ = std::move(allowed_source_ip);
         if (flow) {
             media.flow_ = *flow;
         }

@@ -100,11 +100,8 @@ void commit_negotiated_media(CallSession& session, Leg leg, const NegotiatedOffe
     current.dtmf_pt_ = negotiated.dtmf_pt_;
 
     const auto& endpoint = negotiated.remote_endpoint_;
-    if (endpoint.port_ == 0 || endpoint.ip_.empty() || Sdp::is_hold_address(endpoint.ip_)) {
-        session.apply_media_direction(leg, negotiated.offer_direction_, codec_changed);
-    }
-    else {
-        session.set_negotiated_leg_media(leg, endpoint, negotiated.offer_direction_, codec_changed);
+    session.set_negotiated_leg_media(leg, endpoint, negotiated.offer_direction_, codec_changed);
+    if (endpoint.port_ != 0 && !endpoint.ip_.empty() && !Sdp::is_hold_address(endpoint.ip_)) {
         report_retarget(session, leg, endpoint.ip_, endpoint.port_);
     }
 
