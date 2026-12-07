@@ -48,6 +48,11 @@ struct LegFlow {
     bool can_receive_ = true;
 };
 
+struct SourceValidationCounters {
+    std::uint64_t ip_mismatches_ = 0;
+    std::uint64_t port_mismatches_ = 0;
+};
+
 class MediaBridge : public std::enable_shared_from_this<MediaBridge> {
 public:
     explicit MediaBridge(const boost::asio::any_io_executor& executor);
@@ -81,6 +86,9 @@ public:
     // Returns the latest requested endpoint for signaling diagnostics.
     [[nodiscard]] std::optional<boost::asio::ip::udp::endpoint> remote_leg_a() const;
     [[nodiscard]] std::optional<boost::asio::ip::udp::endpoint> remote_leg_b() const;
+
+    // Read on the RTP executor or while it is idle.
+    [[nodiscard]] SourceValidationCounters source_validation_counters(RelayLeg leg) const;
 
     // Not thread-safe against a running relay loop: call before start_bridge_loop(),
     // or otherwise marshal onto the bridge's own executor — the relay loop reads

@@ -64,6 +64,7 @@ struct MediaBridge::Impl {
         std::optional<boost::asio::ip::udp::endpoint> endpoint_;
         LegFlow flow_;
         std::optional<unsigned short> source_port_;
+        SourceValidationCounters source_validation_counters_;
 
         [[nodiscard]] bool allows_source_ip(const boost::asio::ip::address& address) const {
             if (!endpoint_) {
@@ -73,8 +74,16 @@ struct MediaBridge::Impl {
             return !allowed_ip.is_unspecified() && address == allowed_ip;
         }
 
-        [[nodiscard]] bool allows_source_port(unsigned short port) const {
-            return !source_port_ || *source_port_ == port;
+        [[nodiscard]] bool validate_source(const boost::asio::ip::udp::endpoint& source) {
+            if (!allows_source_ip(source.address())) {
+                ++source_validation_counters_.ip_mismatches_;
+                return false;
+            }
+            if (source_port_ && *source_port_ != source.port()) {
+                ++source_validation_counters_.port_mismatches_;
+                return false;
+            }
+            return true;
         }
     };
 
@@ -161,8 +170,7 @@ struct MediaBridge::Impl {
 
             auto& impl = *self->impl_;
             auto& media = src_leg == RelayLeg::kLegA ? impl.leg_a_media_ : impl.leg_b_media_;
-            if (!media.allows_source_ip(src_ep.address()) || !media.allows_source_port(src_ep.port()) ||
-                !impl.relay_allowed(src_leg)) {
+            if (!media.validate_source(src_ep) || !impl.relay_allowed(src_leg)) {
                 listen(std::move(self), src_leg, src, dst, dst_ep, process);
                 return;
             }
@@ -443,6 +451,10 @@ std::optional<boost::asio::ip::udp::endpoint> MediaBridge::remote_leg_b() const 
         return std::nullopt;
     }
     return *endpoint;
+}
+
+SourceValidationCounters MediaBridge::source_validation_counters(RelayLeg leg) const {
+    return impl_->media(leg).source_validation_counters_;
 }
 
 void MediaBridge::set_error_handler(MediaBridgeErrorHandler handler) {
