@@ -158,9 +158,12 @@ TEST_CASE("MediaBridge applies sendonly hold and resumes sendrecv media", "[Medi
     const auto caller_ep = caller_sock.local_endpoint();
     const auto callee_ep = callee_sock.local_endpoint();
 
-    bridge->set_remote_leg_a("127.0.0.1", caller_ep.port());
-    bridge->set_remote_leg_b("127.0.0.1", callee_ep.port());
-    bridge->set_leg_media_flow(RelayLeg::kLegA, LegFlow{.can_send_ = true, .can_receive_ = false});
+    bridge->set_initial_leg_media(
+        RelayLeg::kLegA,
+        "127.0.0.1",
+        caller_ep.port(),
+        LegFlow{.can_send_ = true, .can_receive_ = false});
+    bridge->set_initial_leg_media(RelayLeg::kLegB, "127.0.0.1", callee_ep.port(), LegFlow{});
     bridge->start_bridge_loop();
 
     const std::vector<std::uint8_t>

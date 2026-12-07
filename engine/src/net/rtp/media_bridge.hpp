@@ -70,6 +70,7 @@ public:
     void retarget_remote_leg_a(const std::string& addr, unsigned short port);
     void retarget_remote_leg_b(const std::string& addr, unsigned short port);
 
+    void set_initial_leg_media(RelayLeg leg, const std::string& addr, unsigned short port, LegFlow flow);
     void set_leg_media_flow(RelayLeg leg, LegFlow flow);
 
     // Returns the latest requested endpoint for signaling diagnostics.
@@ -110,11 +111,16 @@ public:
     void close();
 
 private:
-    void set_remote_endpoint(RelayLeg leg, const std::string& addr, unsigned short port);
+    void set_remote_endpoint(
+        RelayLeg leg,
+        const std::string& addr,
+        unsigned short port,
+        std::optional<LegFlow> initial_flow = std::nullopt);
     void update_leg_media(
         RelayLeg leg,
         const std::optional<boost::asio::ip::udp::endpoint>& endpoint,
-        std::optional<LegFlow> flow);
+        std::optional<LegFlow> flow,
+        const std::optional<boost::asio::ip::address>& source_ip = std::nullopt);
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

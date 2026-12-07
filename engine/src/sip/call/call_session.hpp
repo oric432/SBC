@@ -160,6 +160,7 @@ public:
     // log line -- nullopt before the call was answered.
     [[nodiscard]] std::optional<std::chrono::seconds> established_duration() const;
 
+    void set_initial_leg_media(Leg leg, const Sdp::RtpEndpoint& endpoint, Sdp::MediaDirection direction);
     void apply_media_direction(Leg leg, Sdp::MediaDirection direction);
 
 private:
