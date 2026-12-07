@@ -203,9 +203,9 @@ bool CallSession::hold_timeout_expired() {
            std::chrono::seconds(ctx_->config_.max_hold_duration_s_);
 }
 
-void CallSession::set_initial_leg_media(Leg leg, const Sdp::RtpEndpoint& endpoint, Sdp::MediaDirection direction) {
+void CallSession::set_negotiated_leg_media(Leg leg, const Sdp::RtpEndpoint& endpoint, Sdp::MediaDirection direction) {
     const RelayLeg relay_leg = leg == Leg::kCaller ? RelayLeg::kLegA : RelayLeg::kLegB;
-    media_bridge_->set_initial_leg_media(
+    media_bridge_->set_negotiated_leg_media(
         relay_leg,
         endpoint.ip_,
         endpoint.port_,

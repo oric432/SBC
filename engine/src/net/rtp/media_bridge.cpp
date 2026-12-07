@@ -351,7 +351,7 @@ void MediaBridge::retarget_remote_leg_b(const std::string& addr, unsigned short 
     set_remote_endpoint(RelayLeg::kLegB, addr, port);
 }
 
-void MediaBridge::set_initial_leg_media(RelayLeg leg, const std::string& addr, unsigned short port, LegFlow flow) {
+void MediaBridge::set_negotiated_leg_media(RelayLeg leg, const std::string& addr, unsigned short port, LegFlow flow) {
     set_remote_endpoint(leg, addr, port, flow);
 }
 
@@ -359,23 +359,23 @@ void MediaBridge::set_remote_endpoint(
     RelayLeg leg,
     const std::string& addr,
     unsigned short port,
-    std::optional<LegFlow> initial_flow) {
-    if (addr.empty() && initial_flow) {
-        set_leg_media_flow(leg, *initial_flow);
+    std::optional<LegFlow> negotiated_flow) {
+    if (addr.empty() && negotiated_flow) {
+        set_leg_media_flow(leg, *negotiated_flow);
         return;
     }
     boost::system::error_code error;
     const auto address = boost::asio::ip::make_address(addr, error);
     if (error) {
         Log::rtp()->warn("media bridge: invalid remote address for {}: {}", to_string(leg), error.message());
-        if (initial_flow) {
-            set_leg_media_flow(leg, *initial_flow);
+        if (negotiated_flow) {
+            set_leg_media_flow(leg, *negotiated_flow);
         }
         return;
     }
 
     auto endpoint = std::make_shared<boost::asio::ip::udp::endpoint>(address, port);
-    update_leg_media(leg, *endpoint, initial_flow, initial_flow ? std::optional{address} : std::nullopt);
+    update_leg_media(leg, *endpoint, negotiated_flow, negotiated_flow ? std::optional{address} : std::nullopt);
     auto& requested = leg == RelayLeg::kLegA ? impl_->requested_a_ : impl_->requested_b_;
     requested.store(std::move(endpoint), std::memory_order_release);
 }

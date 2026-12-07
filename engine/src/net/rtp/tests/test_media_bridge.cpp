@@ -158,12 +158,12 @@ TEST_CASE("MediaBridge applies sendonly hold and resumes sendrecv media", "[Medi
     const auto caller_ep = caller_sock.local_endpoint();
     const auto callee_ep = callee_sock.local_endpoint();
 
-    bridge->set_initial_leg_media(
+    bridge->set_negotiated_leg_media(
         RelayLeg::kLegA,
         "127.0.0.1",
         caller_ep.port(),
         LegFlow{.can_send_ = true, .can_receive_ = false});
-    bridge->set_initial_leg_media(RelayLeg::kLegB, "127.0.0.1", callee_ep.port(), LegFlow{});
+    bridge->set_negotiated_leg_media(RelayLeg::kLegB, "127.0.0.1", callee_ep.port(), LegFlow{});
     bridge->start_bridge_loop();
 
     const std::vector<std::uint8_t>
@@ -218,12 +218,15 @@ TEST_CASE("MediaBridge applies sendonly hold and resumes sendrecv media", "[Medi
     ioc.run_for(kRelayRunWindow);
     CHECK(bridge->last_packet_time() == last_relayed_packet_time);
 
-    bridge->set_leg_media_flow(RelayLeg::kLegA, LegFlow{});
+    udp::socket resumed_sock(ioc, udp::endpoint(make_address("127.0.0.2"), 0));
+    const auto resumed_ep = resumed_sock.local_endpoint();
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.2", resumed_ep.port(), LegFlow{});
+    CHECK(bridge->remote_leg_a() == resumed_ep);
     ioc.restart();
 
     bool resumed_packet_received = false;
 
-    caller_sock.async_receive_from(
+    resumed_sock.async_receive_from(
         buffer(caller_rx),
         caller_source,
         [&](const boost::system::error_code& err, std::size_t size) {

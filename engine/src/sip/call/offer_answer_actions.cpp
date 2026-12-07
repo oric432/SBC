@@ -77,7 +77,7 @@ bool OfferAnswerActions::create_outbound_leg(const std::string& destination) {
         return false;
     }
     const auto caller_rtp = Sdp::extract_rtp_endpoint(offer);
-    session_.set_initial_leg_media(Leg::kCaller, caller_rtp, Sdp::extract_audio_direction(offer, caller_rtp));
+    session_.set_negotiated_leg_media(Leg::kCaller, caller_rtp, Sdp::extract_audio_direction(offer, caller_rtp));
 
     // 2b. Offer the callee our own codec policy independently of what the
     // caller offered, rather than relaying the caller's raw format list — the
@@ -295,7 +295,7 @@ void OfferAnswerActions::send_answer(pjmedia_sdp_session* caller_answer) {
 
 void OfferAnswerActions::capture_callee_media(pjmedia_sdp_session* callee_answer) {
     const auto endpoint = Sdp::extract_rtp_endpoint(callee_answer);
-    session_.set_initial_leg_media(Leg::kCallee, endpoint, Sdp::extract_audio_direction(callee_answer, endpoint));
+    session_.set_negotiated_leg_media(Leg::kCallee, endpoint, Sdp::extract_audio_direction(callee_answer, endpoint));
     // Read the decided codec directly: PJSIP's active SDP may not yet be set
     // during its CONNECTING callback.
     session_.leg(Leg::kCallee).codec_ = Sdp::extract_active_audio_codec(callee_answer);

@@ -44,13 +44,7 @@ bool reconfigure_media_bridge(
     return true;
 }
 
-void retarget_leg(CallSession& session, Leg leg, const std::string& address, std::uint16_t port) {
-    if (leg == Leg::kCaller) {
-        session.media_bridge()->retarget_remote_leg_a(address, port);
-    }
-    else {
-        session.media_bridge()->retarget_remote_leg_b(address, port);
-    }
+void report_retarget(const CallSession& session, Leg leg, const std::string& address, std::uint16_t port) {
     Log::call()->debug("[{}] {} leg relay retargeted to {}:{}", session.call_id(), to_string(leg), address, port);
 
     // CUCM transfers by pointing each call's leg at the other call's media, which this SBC anchors.
@@ -99,7 +93,14 @@ void commit_negotiated_media(CallSession& session, Leg leg, const NegotiatedOffe
     current.codec_ = negotiated.codec_;
     current.dtmf_pt_ = negotiated.dtmf_pt_;
 
-    session.apply_media_direction(leg, negotiated.offer_direction_);
+    const auto& endpoint = negotiated.remote_endpoint_;
+    if (endpoint.port_ == 0 || endpoint.ip_.empty() || Sdp::is_hold_address(endpoint.ip_)) {
+        session.apply_media_direction(leg, negotiated.offer_direction_);
+    }
+    else {
+        session.set_negotiated_leg_media(leg, endpoint, negotiated.offer_direction_);
+        report_retarget(session, leg, endpoint.ip_, endpoint.port_);
+    }
 
     if (codec_changed) {
         session.report_call_updated();
@@ -163,10 +164,6 @@ negotiate_mid_dialog_offer(CallSession& session, const std::string& offer, Leg l
 
     Sdp::rewrite_connection_and_port(session.pool(), offer_sdp, session.ctx()->config_.local_ip_, *relay_port);
 
-    if (!Sdp::is_hold_address(offer_endpoint.ip_)) {
-        retarget_leg(session, leg, offer_endpoint.ip_, offer_endpoint.port_);
-    }
-
     if (codec_or_dtmf_changed) {
         Log::call()->info("[{}] codec changed to {} (re-INVITE from {})", session.call_id(), chosen->name_, leg_name);
     }
@@ -189,6 +186,7 @@ negotiate_mid_dialog_offer(CallSession& session, const std::string& offer, Leg l
         .answer_sdp_ = offer_sdp,
         .codec_ = Sdp::extract_active_audio_codec(offer_sdp),
         .dtmf_pt_ = dtmf_pt,
+        .remote_endpoint_ = offer_endpoint,
         .offer_direction_ = offer_direction,
     };
 }
@@ -218,15 +216,18 @@ bool apply_answered_media(CallSession& session, Leg leg, const pjmedia_sdp_sessi
             }
             codec = Sdp::extract_active_audio_codec(answer);
         }
-        if (!endpoint.ip_.empty() && !Sdp::is_hold_address(endpoint.ip_)) {
-            retarget_leg(session, leg, endpoint.ip_, endpoint.port_);
-        }
     }
 
     commit_negotiated_media(
         session,
         leg,
-        NegotiatedOffer{.answer_sdp_ = nullptr, .codec_ = codec, .dtmf_pt_ = dtmf_pt, .offer_direction_ = direction});
+        NegotiatedOffer{
+            .answer_sdp_ = nullptr,
+            .codec_ = codec,
+            .dtmf_pt_ = dtmf_pt,
+            .remote_endpoint_ = endpoint,
+            .offer_direction_ = direction,
+        });
     return true;
 }
 
