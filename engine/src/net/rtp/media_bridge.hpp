@@ -70,8 +70,13 @@ public:
     void retarget_remote_leg_a(const std::string& addr, unsigned short port);
     void retarget_remote_leg_b(const std::string& addr, unsigned short port);
 
-    void set_negotiated_leg_media(RelayLeg leg, const std::string& addr, unsigned short port, LegFlow flow);
-    void set_leg_media_flow(RelayLeg leg, LegFlow flow);
+    void set_negotiated_leg_media(
+        RelayLeg leg,
+        const std::string& addr,
+        unsigned short port,
+        LegFlow flow,
+        bool codec_changed = false);
+    void set_leg_media_flow(RelayLeg leg, LegFlow flow, bool codec_changed = false);
 
     // Returns the latest requested endpoint for signaling diagnostics.
     [[nodiscard]] std::optional<boost::asio::ip::udp::endpoint> remote_leg_a() const;
@@ -115,12 +120,13 @@ private:
         RelayLeg leg,
         const std::string& addr,
         unsigned short port,
-        std::optional<LegFlow> negotiated_flow = std::nullopt);
+        std::optional<LegFlow> negotiated_flow = std::nullopt,
+        bool codec_changed = false);
     void update_leg_media(
         RelayLeg leg,
         const std::optional<boost::asio::ip::udp::endpoint>& endpoint,
         std::optional<LegFlow> flow,
-        const std::optional<boost::asio::ip::address>& source_ip = std::nullopt);
+        bool codec_changed);
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

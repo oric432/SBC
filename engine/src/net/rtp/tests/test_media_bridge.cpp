@@ -193,6 +193,83 @@ TEST_CASE("MediaBridge relays only the sending leg's announced IP", "[MediaBridg
     check_relay(new_caller, true);
 }
 
+TEST_CASE("MediaBridge latches each leg's first accepted source port", "[MediaBridge]") {
+    io_context ioc;
+    auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());
+    const auto leg_a_port = bridge->bind_leg_a();
+    const auto leg_b_port = bridge->bind_leg_b();
+    REQUIRE(leg_a_port.has_value());
+    REQUIRE(leg_b_port.has_value());
+
+    const auto loopback = make_address("127.0.0.1");
+    const udp::endpoint leg_a(loopback, *leg_a_port);
+    const udp::endpoint leg_b(loopback, *leg_b_port);
+    udp::socket caller(ioc, udp::endpoint(loopback, 0));
+    udp::socket callee(ioc, udp::endpoint(loopback, 0));
+    udp::socket alternate(ioc, udp::endpoint(loopback, 0));
+    const auto caller_port = caller.local_endpoint().port();
+    caller.non_blocking(true);
+    callee.non_blocking(true);
+    alternate.non_blocking(true);
+
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", caller_port, LegFlow{});
+    bridge->set_remote_leg_b("127.0.0.1", callee.local_endpoint().port());
+    bridge->start_bridge_loop();
+
+    const auto packet = build_rtp_packet(0, 1, 0, 1, false, std::array<std::uint8_t, 1>{'a'});
+    const auto check_relay =
+        [&](udp::socket& sender, const udp::endpoint& ingress, udp::socket& destination, bool should_relay) {
+            const auto activity_before = bridge->last_packet_time();
+            sender.send_to(buffer(packet), ingress);
+            ioc.restart();
+            ioc.run_for(kRelayRunWindow);
+
+            std::array<std::uint8_t, kReceiveBufferSize> received{};
+            udp::endpoint source;
+            boost::system::error_code error;
+            const auto size = destination.receive_from(buffer(received), source, 0, error);
+            const auto expected_error = should_relay
+                                            ? boost::system::error_code{}
+                                            : boost::asio::error::make_error_code(boost::asio::error::would_block);
+            CHECK(error == expected_error);
+            const bool expected_packet_or_no_activity =
+                should_relay ? std::ranges::equal(packet, std::span(received).first(size))
+                             : bridge->last_packet_time() == activity_before;
+            CHECK(expected_packet_or_no_activity);
+        };
+
+    alternate.send_to(buffer(std::array<std::uint8_t, 1>{0}), leg_a);
+    ioc.run_for(kRelayRunWindow);
+    check_relay(callee, leg_a, callee, true);
+    check_relay(alternate, leg_b, caller, true);
+    check_relay(caller, leg_a, callee, false);
+    check_relay(callee, leg_b, caller, false);
+
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", caller_port, LegFlow{});
+    check_relay(alternate, leg_a, callee, false);
+    check_relay(callee, leg_a, callee, true);
+
+    const auto updated_port = alternate.local_endpoint().port();
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{});
+    check_relay(caller, leg_a, callee, true);
+    check_relay(callee, leg_a, callee, false);
+    check_relay(callee, leg_b, alternate, false);
+    check_relay(alternate, leg_b, alternate, true);
+
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{}, /*codec_changed=*/true);
+    check_relay(alternate, leg_a, callee, true);
+    check_relay(caller, leg_a, callee, false);
+
+    bridge->set_leg_media_flow(RelayLeg::kLegA, LegFlow{.can_send_ = false, .can_receive_ = false});
+    check_relay(alternate, leg_a, callee, false);
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{});
+    check_relay(callee, leg_a, callee, true);
+    check_relay(alternate, leg_a, callee, false);
+
+    bridge->close();
+    ioc.run_for(kRelayRunWindow);
+}
+
 TEST_CASE("MediaBridge applies sendonly hold and resumes sendrecv media", "[MediaBridge][hold]") {
     io_context ioc;
     auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());

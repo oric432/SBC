@@ -88,21 +88,27 @@ bool caller_codec_changed(
 
 void commit_negotiated_media(CallSession& session, Leg leg, const NegotiatedOffer& negotiated) {
     CallSession::CallLeg& current = session.leg(leg);
-    const bool codec_changed = caller_codec_changed(leg, current.codec_, negotiated.codec_);
+    const bool report_codec_changed = caller_codec_changed(leg, current.codec_, negotiated.codec_);
+    const auto& previous = current.codec_;
+    const auto& next = negotiated.codec_;
+    const bool codec_changed = previous.has_value() != next.has_value() || current.dtmf_pt_ != negotiated.dtmf_pt_ ||
+                               (previous && next &&
+                                (previous->name_ != next->name_ || previous->payload_type_ != next->payload_type_ ||
+                                 previous->clock_rate_ != next->clock_rate_));
 
     current.codec_ = negotiated.codec_;
     current.dtmf_pt_ = negotiated.dtmf_pt_;
 
     const auto& endpoint = negotiated.remote_endpoint_;
     if (endpoint.port_ == 0 || endpoint.ip_.empty() || Sdp::is_hold_address(endpoint.ip_)) {
-        session.apply_media_direction(leg, negotiated.offer_direction_);
+        session.apply_media_direction(leg, negotiated.offer_direction_, codec_changed);
     }
     else {
-        session.set_negotiated_leg_media(leg, endpoint, negotiated.offer_direction_);
+        session.set_negotiated_leg_media(leg, endpoint, negotiated.offer_direction_, codec_changed);
         report_retarget(session, leg, endpoint.ip_, endpoint.port_);
     }
 
-    if (codec_changed) {
+    if (report_codec_changed) {
         session.report_call_updated();
     }
 }
