@@ -1,6 +1,7 @@
 #include "media_bridge.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -23,6 +24,8 @@ namespace SbcEngine {
 using namespace RtpCpp;
 
 namespace {
+constexpr auto kSourceRejectionLogInterval = std::chrono::seconds(1);
+
 constexpr RelayLeg opposite(RelayLeg leg) {
     return leg == RelayLeg::kLegA ? RelayLeg::kLegB : RelayLeg::kLegA;
 }
@@ -65,6 +68,7 @@ struct MediaBridge::Impl {
         LegFlow flow_;
         std::optional<unsigned short> source_port_;
         SourceValidationCounters source_validation_counters_;
+        std::optional<std::chrono::steady_clock::time_point> last_source_rejection_log_;
 
         [[nodiscard]] bool allows_source_ip(const boost::asio::ip::address& address) const {
             if (!endpoint_) {
@@ -75,25 +79,25 @@ struct MediaBridge::Impl {
         }
 
         [[nodiscard]] bool validate_source(RelayLeg leg, const boost::asio::ip::udp::endpoint& source) {
-            std::string_view reason;
             if (!allows_source_ip(source.address())) {
                 ++source_validation_counters_.ip_mismatches_;
-                reason = "IP mismatch";
             }
             else if (source_port_ && *source_port_ != source.port()) {
                 ++source_validation_counters_.port_mismatches_;
-                reason = "port mismatch";
             }
             else {
                 return true;
             }
 
-            Log::rtp()->warn(
-                "media bridge: rejected RTP source {}:{} on {} ({})",
-                source.address().to_string(),
-                source.port(),
-                to_string(leg),
-                reason);
+            const auto now = std::chrono::steady_clock::now();
+            if (!last_source_rejection_log_ || now - *last_source_rejection_log_ >= kSourceRejectionLogInterval) {
+                last_source_rejection_log_ = now;
+                Log::rtp()->warn(
+                    "media bridge: rejected RTP source on {} (IP mismatches: {}, port mismatches: {})",
+                    to_string(leg),
+                    source_validation_counters_.ip_mismatches_,
+                    source_validation_counters_.port_mismatches_);
+            }
             return false;
         }
     };

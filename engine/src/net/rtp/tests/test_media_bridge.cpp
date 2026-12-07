@@ -295,7 +295,7 @@ TEST_CASE("MediaBridge latches each leg's first accepted source port", "[MediaBr
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) Catch2 assertions expand to control flow.
-TEST_CASE("MediaBridge logs every source rejection", "[MediaBridge]") {
+TEST_CASE("MediaBridge rate-limits cumulative source rejection logs per leg", "[MediaBridge]") {
     io_context ioc;
     const auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());
     const auto leg_a_port = bridge->bind_leg_a();
@@ -336,13 +336,9 @@ TEST_CASE("MediaBridge logs every source rejection", "[MediaBridge]") {
     send(wrong_ip, leg_b);
     send(wrong_ip, leg_b);
 
-    const std::array<std::string_view, 6> expected_logs{
-        "leg_a (IP mismatch)",
-        "leg_a (IP mismatch)",
-        "leg_a (port mismatch)",
-        "leg_a (port mismatch)",
-        "leg_b (IP mismatch)",
-        "leg_b (IP mismatch)"};
+    const std::array<std::string_view, 2> expected_logs{
+        "leg_a (IP mismatches: 1, port mismatches: 0)",
+        "leg_b (IP mismatches: 1, port mismatches: 0)"};
     CHECK(std::ranges::equal(sink->last_formatted(), expected_logs, [](const auto& log, auto expected) {
         return log.contains(expected);
     }));
@@ -351,6 +347,17 @@ TEST_CASE("MediaBridge logs every source rejection", "[MediaBridge]") {
     CHECK(leg_a_counts.ip_mismatches_ == 2);
     CHECK(leg_a_counts.port_mismatches_ == 2);
     CHECK(bridge->source_validation_counters(RelayLeg::kLegB).ip_mismatches_ == 2);
+
+    ioc.run_for(1s);
+    CHECK(sink->last_formatted().size() == expected_logs.size());
+
+    send(wrong_port, leg_a);
+    send(wrong_ip, leg_b);
+
+    const auto logs = sink->last_formatted();
+    REQUIRE(logs.size() == 4);
+    CHECK(logs.at(2).contains("leg_a (IP mismatches: 2, port mismatches: 3)"));
+    CHECK(logs.at(3).contains("leg_b (IP mismatches: 3, port mismatches: 0)"));
 
     bridge->close();
     ioc.run();
