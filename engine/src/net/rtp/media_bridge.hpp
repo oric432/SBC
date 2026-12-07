@@ -64,30 +64,15 @@ public:
     std::expected<unsigned short, std::error_code> leg_a_port() const;
     std::expected<unsigned short, std::error_code> leg_b_port() const;
 
-    // Not safe once start_bridge_loop() has been called: writes dest_a_/dest_b_
-    // directly on the caller's thread with no marshalling, unlike
-    // retarget_remote_leg_a/b below. Call only during setup, before the relay
-    // loop is armed; use retarget_remote_leg_a/b to change either leg's
-    // destination on a call whose loop may already be running.
+    // The SIP thread orders endpoint requests before posting them to the RTP executor.
     void set_remote_leg_a(const std::string& addr, unsigned short port);
     void set_remote_leg_b(const std::string& addr, unsigned short port);
+    void retarget_remote_leg_a(const std::string& addr, unsigned short port);
+    void retarget_remote_leg_b(const std::string& addr, unsigned short port);
 
-    // Same effect as set_remote_leg_a/b, but safe to call after
-    // start_bridge_loop() is already running: marshals the write onto this
-    // bridge's own executor so it can never race the relay loop's concurrent
-    // reads of the remote endpoint. Use this (not set_remote_leg_a/b) to
-    // retarget an already-active call's media path, e.g. for a re-INVITE
-    // that only changes one leg's own RTP address/port. Also arms the
-    // opposite leg's receive loop if it was never armed because this
-    // endpoint was still unknown when start_bridge_loop() first ran.
-    void retarget_remote_leg_a(std::string addr, unsigned short port);
-    void retarget_remote_leg_b(std::string addr, unsigned short port);
-
-    // Posts SIP-thread flow updates to the RTP executor, where the relay reads them.
     void set_leg_media_flow(RelayLeg leg, LegFlow flow);
 
-    // Empty until the corresponding set_remote_leg_* call — i.e. before the
-    // peer's SDP has been parsed.
+    // Returns the latest requested endpoint for signaling diagnostics.
     [[nodiscard]] std::optional<boost::asio::ip::udp::endpoint> remote_leg_a() const;
     [[nodiscard]] std::optional<boost::asio::ip::udp::endpoint> remote_leg_b() const;
 
@@ -125,6 +110,12 @@ public:
     void close();
 
 private:
+    void set_remote_endpoint(RelayLeg leg, const std::string& addr, unsigned short port);
+    void update_leg_media(
+        RelayLeg leg,
+        const std::optional<boost::asio::ip::udp::endpoint>& endpoint,
+        std::optional<LegFlow> flow);
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
