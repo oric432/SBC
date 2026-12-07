@@ -128,12 +128,11 @@ struct MediaBridge::Impl {
         ProcessPacket process) {
         src.receiver().async_receive_pkt([self = std::move(self), src_leg, &src, &dst, &dst_ep, process](
                                              const RtpPacketView& pkt,
-                                             [[maybe_unused]] const boost::asio::ip::udp::endpoint& src_ep,
+                                             const boost::asio::ip::udp::endpoint& src_ep,
                                              const std::error_code& err) mutable {
             if (self->impl_->closing_) {
                 return;
             }
-            // TODO: Implement Symmetric RTP latching using src_ep here
             if (err) {
                 if (is_operation_aborted(err)) {
                     return;
@@ -144,6 +143,12 @@ struct MediaBridge::Impl {
                 // Nothing to relay this iteration (the packet is not valid), but
                 // keep the loop alive so a transient error doesn't permanently
                 // kill the relay for the rest of the call.
+                listen(std::move(self), src_leg, src, dst, dst_ep, process);
+                return;
+            }
+
+            const auto& source_ip = self->impl_->media(src_leg).source_ip_;
+            if (!source_ip || source_ip->is_unspecified() || src_ep.address() != *source_ip) {
                 listen(std::move(self), src_leg, src, dst, dst_ep, process);
                 return;
             }
@@ -375,7 +380,7 @@ void MediaBridge::set_remote_endpoint(
     }
 
     auto endpoint = std::make_shared<boost::asio::ip::udp::endpoint>(address, port);
-    update_leg_media(leg, *endpoint, negotiated_flow, negotiated_flow ? std::optional{address} : std::nullopt);
+    update_leg_media(leg, *endpoint, negotiated_flow, address);
     auto& requested = leg == RelayLeg::kLegA ? impl_->requested_a_ : impl_->requested_b_;
     requested.store(std::move(endpoint), std::memory_order_release);
 }

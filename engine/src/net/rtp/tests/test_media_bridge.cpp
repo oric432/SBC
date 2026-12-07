@@ -142,6 +142,57 @@ TEST_CASE("MediaBridge loopback relay", "[MediaBridge]") {
     REQUIRE(recv_ep.port() == leg_b_port.value());
 }
 
+TEST_CASE("MediaBridge relays only the sending leg's announced IP", "[MediaBridge]") {
+    io_context ioc;
+    auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());
+    const auto leg_a_port = bridge->bind_leg_a();
+    REQUIRE(leg_a_port.has_value());
+    REQUIRE(bridge->bind_leg_b().has_value());
+
+    const auto loopback = make_address("127.0.0.1");
+    const auto other_loopback = make_address("127.0.0.2");
+    udp::socket caller(ioc, udp::endpoint(loopback, 0));
+    udp::socket new_caller(ioc, udp::endpoint(other_loopback, 0));
+    udp::socket callee(ioc, udp::endpoint(loopback, 0));
+    callee.non_blocking(true);
+
+    bridge->set_remote_leg_b("127.0.0.1", callee.local_endpoint().port());
+    bridge->start_bridge_loop();
+
+    const udp::endpoint bridge_ep(loopback, *leg_a_port);
+    const auto packet = build_rtp_packet(0, 1, 0, 1, false, std::array<std::uint8_t, 1>{'a'});
+    const auto check_relay = [&](udp::socket& sender, bool should_relay) {
+        const auto activity_before = bridge->last_packet_time();
+        sender.send_to(buffer(packet), bridge_ep);
+        ioc.run_for(kRelayRunWindow);
+        ioc.restart();
+
+        std::array<std::uint8_t, kReceiveBufferSize> received{};
+        udp::endpoint source;
+        boost::system::error_code error;
+        const auto size = callee.receive_from(buffer(received), source, 0, error);
+        if (should_relay) {
+            REQUIRE_FALSE(error);
+            CHECK(std::ranges::equal(packet, std::span(received).first(size)));
+        }
+        else {
+            CHECK(error == boost::asio::error::would_block);
+            CHECK(bridge->last_packet_time() == activity_before);
+        }
+    };
+
+    check_relay(caller, false);
+    bridge->set_remote_leg_a("0.0.0.0", caller.local_endpoint().port());
+    check_relay(caller, false);
+    bridge->set_remote_leg_a("127.0.0.1", caller.local_endpoint().port());
+    check_relay(new_caller, false);
+    check_relay(caller, true);
+
+    bridge->retarget_remote_leg_a("127.0.0.2", new_caller.local_endpoint().port());
+    check_relay(caller, false);
+    check_relay(new_caller, true);
+}
+
 TEST_CASE("MediaBridge applies sendonly hold and resumes sendrecv media", "[MediaBridge][hold]") {
     io_context ioc;
     auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());
