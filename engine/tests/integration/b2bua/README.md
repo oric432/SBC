@@ -10,10 +10,22 @@ just test-b2bua          # from engine/
 just test-b2bua --show-engine-logs  # also stream the spawned engine's logs
 ```
 
-This installs the Python dependencies declared in `../../pyproject.toml`,
-builds nothing itself (build the engine first with `just build-dev`), and
-runs pytest. It also checks that `sipp` is installed and has `CAP_NET_RAW`
-(needed for `play_pcap_audio`) and skips with instructions if not:
+Install SIPp and build the engine with `just build-dev` before the first run.
+`just test-b2bua` installs the Python dependencies from
+`../../pyproject.toml` using the host network. For an unprivileged local run,
+it then uses Linux user and network namespaces (`unshare` and `ip`) to run
+the integration suite on an isolated loopback interface. The namespace
+provides `CAP_NET_RAW` for SIPp playback and pcap capture.
+
+The suite automatically runs the four `rtp_source_latching` cases. They
+cover source IP and port rejection, re-latching after inactive hold, and
+SDP media IP changes through re-INVITE and UPDATE. Each expected drop
+requires a captured ingress packet and no matching relay egress packet.
+To run just these cases, use `just test-b2bua -k rtp_source_latching -rs`.
+
+If the host blocks unprivileged namespaces, the recipe falls back to the
+host network. SIPp playback then requires `CAP_NET_RAW` on the SIPp
+executable, and pcap cases skip if pytest cannot open a raw packet socket.
 
 ```bash
 sudo setcap cap_net_raw+ep "$(readlink -f "$(command -v sipp)")"
@@ -26,7 +38,7 @@ using `g711a.pcap` (G.711) unless a scenario's callee overrides it (see
 To instead run against an `SbcEngine` + Backend you've already started
 yourself in their own terminals (so you get their live logs and can attach a
 debugger, rather than this suite's captured-and-only-shown-on-failure
-output), add `--live-engine`:
+output), add `--live-engine`. This uses the host network to reach both processes.
 
 ```bash
 just test-b2bua --live-engine -k <name>
@@ -118,12 +130,13 @@ suite's own dependencies (see `../../pyproject.toml`).
 answer to the caller as a 183, with real RTP flowing before the 200 OK. As
 with the transcode and DTMF scenarios, `has_error_logs()` only confirms the
 protocol exchange completed cleanly, not that the relayed audio itself is
-correct — verify that with a capture:
+correct. After setting up the venv with `just test-b2bua`, run pytest directly
+so the test and tcpdump share the host network.
 
 ```bash
 sudo setcap cap_net_raw+ep "$(readlink -f "$(command -v tcpdump)")"  # once
 tcpdump -i lo -n udp -w capture.pcap &
-just test-b2bua -k test_b2bua_early_media
+tests/.venv/bin/pytest tests/integration/b2bua -k test_b2bua_early_media
 kill %1  # stop tcpdump once the run above finishes
 
 # RTP relayed to the caller (port 6002), in sequence order:
