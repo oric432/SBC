@@ -35,6 +35,7 @@
       t=0 0
       m=audio {{ rtp_sink_port | default('[media_port]') }} RTP/AVP 0
       a=rtpmap:0 PCMU/8000
+      {% if answer_direction is defined %}a={{ answer_direction }}{% endif %}
     ]]>
   </send>
 

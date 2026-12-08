@@ -422,6 +422,26 @@ def test_b2bua_hold_timeout_resets_after_resume(sbc_engine, render_scenario, run
     _assert_hold_timeout_removed(sbc_engine, caller_xml)
 
 
+@pytest.mark.parametrize("sbc_engine", [_HOLD_TIMEOUT_SETTINGS], indirect=True, ids=["5s-hold-limit"])
+@pytest.mark.parametrize("resume", [False, True], ids=["expires", "resumes"])
+def test_b2bua_initial_hold(sbc_engine, render_scenario, run_sipp_pair, resume):
+    caller_xml = render_scenario(
+        "hold_timeout_caller.xml.j2",
+        scenario_name="initial_hold",
+        initial_direction="sendonly",
+        initial_pause_ms=1000,
+        media_steps=[{"direction": "sendrecv", "pause_ms": 6000}] if resume else [],
+        caller_hangs_up=resume,
+    )
+    callee_xml = render_scenario("callee.xml.j2", scenario_name="initial_hold", answer_direction="recvonly")
+
+    run_sipp_pair(caller_xml, callee_xml, trace=True)
+    if not resume:
+        _assert_hold_timeout_removed(sbc_engine, caller_xml)
+    else:
+        assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
 def test_b2bua_caller_prack(sbc_engine, render_scenario, run_sipp_pair):
     """Issue #123: an INVITE that requires 100rel gets reliable provisional
     responses on the caller-facing leg -- the SBC's 180 carries RSeq and

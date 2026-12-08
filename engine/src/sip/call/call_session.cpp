@@ -101,6 +101,9 @@ void CallSession::report_call_started() {
 
 void CallSession::report_call_answered() {
     answered_at_ = std::chrono::steady_clock::now();
+    if (media_is_held()) {
+        hold_started_at_ = answered_at_;
+    }
     send_call_updated();
 }
 
