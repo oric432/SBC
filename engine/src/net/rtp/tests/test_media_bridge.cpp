@@ -286,6 +286,14 @@ TEST_CASE("MediaBridge latches each leg's first accepted source port", "[MediaBr
     check_relay(alternate, leg_a, callee, true, false);
     check_relay(callee, leg_a, callee, false, true);
 
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "media.example.test", updated_port, LegFlow{});
+    CHECK_FALSE(bridge->remote_leg_a().has_value());
+    check_relay(alternate, leg_a, callee, false, false, true);
+    check_relay(alternate, leg_b, alternate, false, false);
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{});
+    check_relay(callee, leg_a, callee, true, false);
+    check_relay(alternate, leg_b, alternate, true, false);
+
     bridge->set_negotiated_leg_media(RelayLeg::kLegA, "", 0, inactive);
     check_relay(callee, leg_a, callee, false, false, true);
     bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{});

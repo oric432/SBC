@@ -33,6 +33,13 @@ constexpr RelayLeg opposite(RelayLeg leg) {
 bool is_operation_aborted(const std::error_code& err) {
     return err == boost::asio::error::make_error_code(boost::asio::error::operation_aborted);
 }
+
+bool is_unusable_remote_endpoint(
+    const boost::asio::ip::address& address,
+    unsigned short port,
+    const boost::system::error_code& error) {
+    return port == 0 || error || !address.is_v4() || address.is_unspecified();
+}
 } // namespace
 
 std::string_view to_string(RelayLeg leg) {
@@ -106,7 +113,8 @@ struct MediaBridge::Impl {
     }
 
     [[nodiscard]] bool relay_allowed(RelayLeg src_leg) const {
-        return media(src_leg).flow_.can_send_ && media(opposite(src_leg)).flow_.can_receive_;
+        const auto& destination = media(opposite(src_leg));
+        return media(src_leg).flow_.can_send_ && destination.flow_.can_receive_;
     }
 
     MediaBridgeErrorHandler error_handler_;
@@ -153,9 +161,8 @@ struct MediaBridge::Impl {
         RelayLeg src_leg,
         RtpSession<BasicRawRtpSender>& src,
         RtpSession<BasicRawRtpSender>& dst,
-        boost::asio::ip::udp::endpoint& dst_ep,
         ProcessPacket process) {
-        src.receiver().async_receive_pkt([self = std::move(self), src_leg, &src, &dst, &dst_ep, process](
+        src.receiver().async_receive_pkt([self = std::move(self), src_leg, &src, &dst, process](
                                              const RtpPacketView& pkt,
                                              const boost::asio::ip::udp::endpoint& src_ep,
                                              const std::error_code& err) mutable {
@@ -172,21 +179,22 @@ struct MediaBridge::Impl {
                 // Nothing to relay this iteration (the packet is not valid), but
                 // keep the loop alive so a transient error doesn't permanently
                 // kill the relay for the rest of the call.
-                listen(std::move(self), src_leg, src, dst, dst_ep, process);
+                listen(std::move(self), src_leg, src, dst, process);
                 return;
             }
 
             auto& impl = *self->impl_;
             auto& media = src_leg == RelayLeg::kLegA ? impl.leg_a_media_ : impl.leg_b_media_;
-            if (!media.validate_source(src_leg, src_ep) || !impl.relay_allowed(src_leg)) {
-                listen(std::move(self), src_leg, src, dst, dst_ep, process);
+            const auto& destination = impl.media(opposite(src_leg)).endpoint_;
+            if (!media.validate_source(src_leg, src_ep) || !impl.relay_allowed(src_leg) || !destination) {
+                listen(std::move(self), src_leg, src, dst, process);
                 return;
             }
 
             if (!media.source_port_) {
                 media.source_port_ = src_ep.port();
             }
-            process(std::move(self), src_leg, src, dst, dst_ep, pkt);
+            process(std::move(self), src_leg, src, dst, *destination, pkt);
         });
     }
 
@@ -200,24 +208,22 @@ struct MediaBridge::Impl {
         RelayLeg src_leg,
         RtpSession<BasicRawRtpSender>& src,
         RtpSession<BasicRawRtpSender>& dst,
-        boost::asio::ip::udp::endpoint& dst_ep,
         ProcessPacket process) {
-        return [self, src_leg, &src, &dst, &dst_ep, process](
-                   std::size_t /*bytes_sent*/,
-                   const std::error_code& send_err) mutable {
-            if (self->impl_->closing_) {
-                return;
-            }
-            if (send_err) {
-                if (is_operation_aborted(send_err)) {
+        return
+            [self, src_leg, &src, &dst, process](std::size_t /*bytes_sent*/, const std::error_code& send_err) mutable {
+                if (self->impl_->closing_) {
                     return;
                 }
-                if (self->impl_->error_handler_) {
-                    self->impl_->error_handler_(opposite(src_leg), RelayOp::kSend, send_err);
+                if (send_err) {
+                    if (is_operation_aborted(send_err)) {
+                        return;
+                    }
+                    if (self->impl_->error_handler_) {
+                        self->impl_->error_handler_(opposite(src_leg), RelayOp::kSend, send_err);
+                    }
                 }
-            }
-            listen(std::move(self), src_leg, src, dst, dst_ep, process);
-        };
+                listen(std::move(self), src_leg, src, dst, process);
+            };
     }
 
     // Passthrough vs. transcoding is decided per packet, so configure_legs()
@@ -227,14 +233,12 @@ struct MediaBridge::Impl {
         RelayLeg src_leg,
         RtpSession<BasicRawRtpSender>& src,
         RtpSession<BasicRawRtpSender>& dst,
-        boost::asio::ip::udp::endpoint& dst_ep,
+        const boost::asio::ip::udp::endpoint& dst_ep,
         const RtpPacketView& pkt) {
         Impl& impl = *self->impl_;
         const bool from_leg_a = src_leg == RelayLeg::kLegA;
 
-        const auto rearm_receive_loop = [&]() {
-            listen(std::move(self), src_leg, src, dst, dst_ep, &Impl::process_packet);
-        };
+        const auto rearm_receive_loop = [&] { listen(std::move(self), src_leg, src, dst, &Impl::process_packet); };
 
         impl.last_packet_time_.store(std::chrono::steady_clock::now(), std::memory_order_relaxed);
 
@@ -250,7 +254,7 @@ struct MediaBridge::Impl {
             return;
         }
 
-        auto on_sent = send_completion(self, src_leg, src, dst, dst_ep, &Impl::process_packet);
+        auto on_sent = send_completion(self, src_leg, src, dst, &Impl::process_packet);
 
         // Copied, not referenced: a configure_legs() swap posted from the SIP
         // thread can run on this executor between this send and its
@@ -302,23 +306,11 @@ struct MediaBridge::Impl {
         }
         if (!self->impl_->leg_a_rx_armed_ && self->impl_->leg_b_media_.endpoint_) {
             self->impl_->leg_a_rx_armed_ = true;
-            listen(
-                self,
-                RelayLeg::kLegA,
-                self->impl_->session_a_,
-                self->impl_->session_b_,
-                *self->impl_->leg_b_media_.endpoint_,
-                &Impl::process_packet);
+            listen(self, RelayLeg::kLegA, self->impl_->session_a_, self->impl_->session_b_, &Impl::process_packet);
         }
         if (!self->impl_->leg_b_rx_armed_ && self->impl_->leg_a_media_.endpoint_) {
             self->impl_->leg_b_rx_armed_ = true;
-            listen(
-                self,
-                RelayLeg::kLegB,
-                self->impl_->session_b_,
-                self->impl_->session_a_,
-                *self->impl_->leg_a_media_.endpoint_,
-                &Impl::process_packet);
+            listen(self, RelayLeg::kLegB, self->impl_->session_b_, self->impl_->session_a_, &Impl::process_packet);
         }
     }
 };
@@ -399,28 +391,21 @@ void MediaBridge::set_remote_endpoint(
     unsigned short port,
     std::optional<LegFlow> negotiated_flow,
     bool codec_changed) {
-    if (negotiated_flow && (port == 0 || addr.empty())) {
-        update_leg_media(leg, std::nullopt, LegFlow{.can_send_ = false, .can_receive_ = false}, codec_changed, true);
-        return;
-    }
+    auto& requested = leg == RelayLeg::kLegA ? impl_->requested_a_ : impl_->requested_b_;
     boost::system::error_code error;
     const auto address = boost::asio::ip::make_address(addr, error);
-    if (error) {
-        Log::rtp()->warn("media bridge: invalid remote address for {}: {}", to_string(leg), error.message());
-        if (negotiated_flow) {
-            set_leg_media_flow(leg, *negotiated_flow, codec_changed);
-        }
+    if (negotiated_flow && is_unusable_remote_endpoint(address, port, error)) {
+        update_leg_media(leg, std::nullopt, LegFlow{.can_send_ = false, .can_receive_ = false}, codec_changed, true);
+        requested.store(nullptr, std::memory_order_release);
         return;
     }
-
-    if (negotiated_flow && address.is_unspecified()) {
-        update_leg_media(leg, std::nullopt, LegFlow{.can_send_ = false, .can_receive_ = false}, codec_changed, true);
+    if (error) {
+        Log::rtp()->warn("media bridge: invalid remote address for {}: {}", to_string(leg), error.message());
         return;
     }
 
     auto endpoint = std::make_shared<boost::asio::ip::udp::endpoint>(address, port);
     update_leg_media(leg, *endpoint, negotiated_flow, codec_changed);
-    auto& requested = leg == RelayLeg::kLegA ? impl_->requested_a_ : impl_->requested_b_;
     requested.store(std::move(endpoint), std::memory_order_release);
 }
 
@@ -452,6 +437,9 @@ void MediaBridge::update_leg_media(
         media.allowed_source_ip_ = std::move(allowed_source_ip);
         if (flow) {
             media.flow_ = *flow;
+        }
+        if (clear_source) {
+            media.endpoint_.reset();
         }
         if (endpoint) {
             media.endpoint_ = *endpoint;

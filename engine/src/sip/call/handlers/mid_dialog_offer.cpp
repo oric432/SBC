@@ -4,6 +4,8 @@
 #include <expected>
 #include <string_view>
 
+#include <boost/asio/ip/address.hpp>
+
 #include "core/utils/log.hpp"
 #include "net/rtp/media_bridge.hpp"
 #include "sip/call/call_manager.hpp"
@@ -14,6 +16,12 @@
 namespace SbcEngine {
 
 namespace {
+
+bool supports_media_address(const std::string& address_text) {
+    boost::system::error_code error;
+    const auto address = boost::asio::ip::make_address(address_text, error);
+    return !error && (address.is_v4() || address.is_unspecified());
+}
 
 bool reconfigure_media_bridge(
     CallSession& session,
@@ -125,7 +133,8 @@ negotiate_mid_dialog_offer(CallSession& session, const std::string& offer, Leg l
 
     pjmedia_sdp_session* offer_sdp = Sdp::parse(session.pool(), offer);
     const auto offer_endpoint = Sdp::extract_rtp_endpoint(offer_sdp);
-    if (offer_endpoint.ip_.empty()) {
+    if (!supports_media_address(offer_endpoint.ip_)) {
+        Log::call()->warn("[{}] rejected unusable mid-dialog RTP address from {}", session.call_id(), leg_name);
         return std::unexpected(ExchangeOutcome::kRolledBack);
     }
 
@@ -196,6 +205,15 @@ negotiate_mid_dialog_offer(CallSession& session, const std::string& offer, Leg l
 
 bool apply_answered_media(CallSession& session, Leg leg, const pjmedia_sdp_session* answer) {
     const auto endpoint = Sdp::extract_rtp_endpoint(answer);
+    if (endpoint.port_ != 0 && !supports_media_address(endpoint.ip_)) {
+        Log::call()->warn(
+            "[{}] disabling media for unusable RTP address in ACK answer from {}",
+            session.call_id(),
+            to_string(leg));
+        session.set_negotiated_leg_media(leg, {}, Sdp::MediaDirection::kInactive);
+        return true;
+    }
+
     const bool declined = endpoint.port_ == 0;
     const auto direction = declined ? Sdp::MediaDirection::kInactive : Sdp::extract_audio_direction(answer, endpoint);
 
