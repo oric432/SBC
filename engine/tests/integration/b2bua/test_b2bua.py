@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import socket
 import struct
@@ -1557,13 +1558,14 @@ def test_b2bua_callee_rejection_logged(sbc_engine, ports):
 
 @contextmanager
 def _capture_loopback_udp(path: Path):
+    capture_unavailable = pytest.fail if os.getenv("CI") == "true" else pytest.skip
     if not hasattr(socket, "AF_PACKET"):
-        pytest.skip("loopback pcap capture requires Linux packet sockets")
+        capture_unavailable("loopback pcap capture requires Linux packet sockets")
     ethernet_ipv4 = 0x0800
     try:
         capture = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ethernet_ipv4))
     except PermissionError:
-        pytest.skip("loopback pcap capture requires CAP_NET_RAW")
+        capture_unavailable("loopback pcap capture requires CAP_NET_RAW")
 
     with capture:
         capture.bind(("lo", ethernet_ipv4))
