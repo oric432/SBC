@@ -121,7 +121,7 @@ test-b2bua *args:
             "$VENV/bin/pytest" tests/integration/b2bua "$@"
     fi
 
-    echo "warning: loopback namespace unavailable; RTP capture cases may skip without CAP_NET_RAW" >&2
+    echo "warning: loopback namespace unavailable; running SIPp on the host network" >&2
     # play_pcap_audio opens a raw socket. Non-root runs therefore require
     # CAP_NET_RAW on the SIPp executable.
     if ! getcap "$(readlink -f "$SIPP_BIN")" 2>/dev/null | grep -q 'cap_net_raw'; then

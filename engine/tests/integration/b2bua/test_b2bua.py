@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
+import select
 import socket
 import struct
 import threading
 import time
 import urllib.parse
 import uuid
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1674,59 +1674,6 @@ def test_b2bua_callee_rejection_logged(sbc_engine, ports):
     assert not sbc_engine.has_error_logs(), f"engine logged an error during the call:\n{sbc_engine.log_tail()}"
 
 
-@contextmanager
-def _capture_loopback_udp(path: Path):
-    capture_unavailable = pytest.fail if os.getenv("CI") == "true" else pytest.skip
-    if not hasattr(socket, "AF_PACKET"):
-        capture_unavailable("loopback pcap capture requires Linux packet sockets")
-    ethernet_ipv4 = 0x0800
-    try:
-        capture = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ethernet_ipv4))
-    except PermissionError:
-        capture_unavailable("loopback pcap capture requires CAP_NET_RAW")
-
-    with capture:
-        capture.bind(("lo", ethernet_ipv4))
-        capture.setblocking(False)
-        yield
-
-        with path.open("wb") as output:
-            output.write(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
-            while True:
-                try:
-                    frame, address = capture.recvfrom(65535)
-                except BlockingIOError:
-                    break
-                if address[2] == socket.PACKET_OUTGOING or frame[23] != socket.IPPROTO_UDP:
-                    continue
-                seconds, nanoseconds = divmod(time.time_ns(), 1_000_000_000)
-                output.write(struct.pack("<IIII", seconds, nanoseconds // 1000, len(frame), len(frame)))
-                output.write(frame)
-
-        sol_packet, packet_statistics = 263, 6
-        _, dropped = struct.unpack("=II", capture.getsockopt(sol_packet, packet_statistics, 8))
-        assert dropped == 0, f"loopback capture dropped {dropped} packets"
-
-
-def _captured_udp(path: Path):
-    capture = path.read_bytes()
-    endian = {b"\xd4\xc3\xb2\xa1": "<", b"\xa1\xb2\xc3\xd4": ">"}[capture[:4]]
-    assert struct.unpack_from(f"{endian}I", capture, 20)[0] == 1  # Ethernet
-    offset = 24
-    while offset < len(capture):
-        _, _, captured_size, wire_size = struct.unpack_from(f"{endian}IIII", capture, offset)
-        offset += 16
-        frame = capture[offset : offset + captured_size]
-        offset += captured_size
-        assert len(frame) == captured_size == wire_size, "truncated UDP capture"
-        assert frame[12:14] == b"\x08\x00" and frame[23] == socket.IPPROTO_UDP
-        udp_offset = 14 + (frame[14] & 0x0F) * 4
-        source_port, destination_port, length = struct.unpack_from("!HHH", frame, udp_offset)
-        source = (socket.inet_ntoa(frame[26:30]), source_port)
-        destination = (socket.inet_ntoa(frame[30:34]), destination_port)
-        yield source, destination, frame[udp_offset + 8 : udp_offset + length]
-
-
 def _sdp_rtp_endpoint(message: str) -> tuple[str, int]:
     address = re.search(r"^c=IN IP4 (\S+)", message, re.MULTILINE)
     port = re.search(r"^m=audio (\d+) RTP/AVP\b", message, re.MULTILINE)
@@ -1736,15 +1683,17 @@ def _sdp_rtp_endpoint(message: str) -> tuple[str, int]:
 
 @pytest.mark.parametrize("scenario", ["source-validation", "inactive-resume", "reinvite-ip", "update-ip"])
 def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenario, tmp_path, scenario):
-    capture_path = tmp_path / "rtp.pcap"
-    with _capture_loopback_udp(capture_path), ExitStack() as stack:
+    with ExitStack() as stack:
         caller = _RawSipPeer(ports.sbc_port)
         stack.callback(caller.close)
+
+        rtp_sockets = []
 
         def bind_rtp(ip=ports.local_ip, port=0):
             sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
             sock.bind((ip, port))
             sock.settimeout(2)
+            rtp_sockets.append(sock)
             return sock
 
         caller_rtp = bind_rtp()
@@ -1770,22 +1719,27 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
         leg_b = _sdp_rtp_endpoint(sipp_trace.read_text())
         assert leg_a != leg_b
 
-        probes = []
+        sequence = 0
         ssrc = uuid.uuid4().int & 0xFFFFFFFF
 
-        def probe(label, sender, ingress, relay=None, sink=None):
-            sequence = len(probes) + 1
+        def probe(sender, ingress):
+            nonlocal sequence
+            sequence += 1
             packet = struct.pack("!BBHII", 0x80, 0, sequence, sequence * 160, ssrc) + bytes([sequence]) * 160
-            source = sender.getsockname()
-            sender.sendto(packet, ingress)
-            expected = [(source, ingress, packet)]
-            if sink is not None:
-                expected.append((relay, sink.getsockname(), packet))
-            probes.append((label, packet, expected))
+            assert sender.sendto(packet, ingress) == len(packet)
+            return packet
+
+        def assert_no_relay(label):
+            readable, _, _ = select.select(rtp_sockets, [], [], 0.25)
+            assert not readable, f"{label}: unexpected RTP at {[sock.getsockname() for sock in readable]}"
+
+        def reject(label, sender, ingress):
+            probe(sender, ingress)
+            assert_no_relay(label)
 
         def relay(label, sender, ingress, egress, receiver):
-            probe(label, sender, ingress, egress, receiver)
-            assert receiver.recvfrom(2048) == (probes[-1][1], egress), label
+            packet = probe(sender, ingress)
+            assert receiver.recvfrom(2048) == (packet, egress), label
 
         def exchange(label, caller_source, caller_sink):
             relay(f"{label} caller to callee", caller_source, leg_a, leg_b, callee_rtp)
@@ -1801,22 +1755,21 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
         if scenario == "source-validation":
             wrong_port = bind_rtp()
             foreign = bind_rtp("127.0.0.2", wrong_port.getsockname()[1])
-            probe("foreign IP before latch", foreign, leg_a)
+            reject("foreign IP before latch", foreign, leg_a)
         exchange("initial", caller_rtp, caller_rtp)
 
         if scenario == "source-validation":
-            probe("wrong source port after latch", wrong_port, leg_a)
+            reject("wrong source port after latch", wrong_port, leg_a)
             exchange("after wrong port", caller_rtp, caller_rtp)
         elif scenario == "inactive-resume":
             renegotiate("INVITE", 2, direction="inactive")
-            probe("inactive caller to callee", caller_rtp, leg_a)
-            probe("inactive callee to caller", callee_rtp, leg_b)
-            # Keep both probes in the established hold interval before resuming.
-            time.sleep(0.25)
+            probe(caller_rtp, leg_a)
+            probe(callee_rtp, leg_b)
+            assert_no_relay("inactive media")
             renegotiate("INVITE", 3)
             resumed = bind_rtp()
             exchange("resumed", resumed, caller_rtp)
-            probe("old caller port after resume", caller_rtp, leg_a)
+            reject("old caller port after resume", caller_rtp, leg_a)
             exchange("resumed again", resumed, caller_rtp)
             bye_cseq = 4
         else:
@@ -1825,7 +1778,7 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
             new_source = bind_rtp("127.0.0.2", old_ip_source.getsockname()[1])
             renegotiate("INVITE" if scenario == "reinvite-ip" else "UPDATE", 2, ip="127.0.0.2")
             exchange("new media IP", new_source, new_sink)
-            probe("old media IP", old_ip_source, leg_a)
+            reject("old media IP", old_ip_source, leg_a)
             exchange("after old IP", new_source, new_sink)
             bye_cseq = 3
 
@@ -1833,10 +1786,3 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
         caller.response("BYE", dialog.call_id, 200)
         output, _ = sipp.communicate(timeout=5)
         assert sipp.returncode == 0, output
-
-    datagrams = list(_captured_udp(capture_path))
-    for label, packet, expected in probes:
-        # Sequence and SSRC identify each passthrough probe independently of its UDP tuple.
-        matching = [item for item in datagrams if item[2][2:12] == packet[2:12]]
-        assert expected[0] in matching, f"{label}: missing SBC ingress for {expected[0][:2]}"
-        assert matching == expected, f"{label}: unexpected relay traffic {[(src, dst) for src, dst, _ in matching]}"

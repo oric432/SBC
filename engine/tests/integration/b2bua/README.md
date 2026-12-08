@@ -17,17 +17,18 @@ Install SIPp and build the engine with `just build-dev` before the first run.
 `../../pyproject.toml` using the host network. For an unprivileged local run,
 it then uses Linux user and network namespaces (`unshare` and `ip`) to run
 the integration suite on an isolated loopback interface. The namespace
-provides `CAP_NET_RAW` for SIPp playback and pcap capture.
+provides `CAP_NET_RAW` for SIPp playback.
 
 The suite automatically runs the four `rtp_source_latching` cases. They
 cover source IP and port rejection, re-latching after inactive hold, and
-SDP media IP changes through re-INVITE and UPDATE. Each expected drop
-requires a captured ingress packet and no matching relay egress packet.
+SDP media IP changes through re-INVITE and UPDATE. The tests send probes
+over UDP, check that accepted packets arrive from the expected relay socket,
+and watch all probe sockets for unexpected packets.
 To run just these cases, use `just test-b2bua -k rtp_source_latching -rs`.
 
 If the host blocks unprivileged namespaces, the recipe falls back to the
 host network. SIPp playback then requires `CAP_NET_RAW` on the SIPp
-executable, and pcap cases skip if pytest cannot open a raw packet socket.
+executable.
 
 ```bash
 sudo setcap cap_net_raw+ep "$(readlink -f "$(command -v sipp)")"
