@@ -1681,7 +1681,9 @@ def _sdp_rtp_endpoint(message: str) -> tuple[str, int]:
     return address[1], int(port[1])
 
 
-@pytest.mark.parametrize("scenario", ["source-validation", "inactive-resume", "reinvite-ip", "update-ip"])
+@pytest.mark.parametrize(
+    "scenario", ["source-validation", "inactive-resume", "reinvite-ip", "update-ip", "reinvite-codec", "update-codec"]
+)
 def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenario, tmp_path, scenario):
     with ExitStack() as stack:
         caller = _RawSipPeer(ports.sbc_port)
@@ -1712,7 +1714,7 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
             output, _ = sipp.communicate()
             pytest.fail(f"callee SIPp exited early ({sipp.returncode}):\n{output}")
 
-        dialog = caller.invite(body=_raw_sdp(caller_port))
+        dialog = caller.invite(body=_raw_sdp(caller_port, ip=ports.local_ip))
         dialog.final = caller.response("INVITE", dialog.call_id, 200).text
         caller.ack(dialog)
         leg_a = _sdp_rtp_endpoint(dialog.final)
@@ -1722,10 +1724,11 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
         sequence = 0
         ssrc = uuid.uuid4().int & 0xFFFFFFFF
 
-        def probe(sender, ingress):
+        def probe(sender, ingress, *, payload_type=0):
             nonlocal sequence
             sequence += 1
-            packet = struct.pack("!BBHII", 0x80, 0, sequence, sequence * 160, ssrc) + bytes([sequence]) * 160
+            packet = struct.pack("!BBHII", 0x80, payload_type, sequence, sequence * 160, ssrc)
+            packet += bytes([sequence]) * 160
             assert sender.sendto(packet, ingress) == len(packet)
             return packet
 
@@ -1733,8 +1736,8 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
             readable, _, _ = select.select(rtp_sockets, [], [], 0.25)
             assert not readable, f"{label}: unexpected RTP at {[sock.getsockname() for sock in readable]}"
 
-        def reject(label, sender, ingress):
-            probe(sender, ingress)
+        def reject(label, sender, ingress, *, payload_type=0):
+            probe(sender, ingress, payload_type=payload_type)
             assert_no_relay(label)
 
         def relay(label, sender, ingress, egress, receiver):
@@ -1772,6 +1775,31 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
             reject("old caller port after resume", caller_rtp, leg_a)
             exchange("resumed again", resumed, caller_rtp)
             bye_cseq = 4
+        elif scenario.endswith("-codec"):
+            new_source = bind_rtp()
+            reject("new source port before codec change", new_source, leg_a)
+
+            method = "INVITE" if scenario == "reinvite-codec" else "UPDATE"
+            offer = _raw_sdp(caller_port, ip=ports.local_ip, version=2).replace(
+                "RTP/AVP 0\r\na=rtpmap:0 PCMU/8000", "RTP/AVP 9\r\na=rtpmap:9 G722/8000"
+            )
+            answer = caller.renegotiate(dialog, method, 2, offer)
+            assert _sdp_rtp_endpoint(answer) == leg_a
+            assert "a=sendrecv\r\n" in answer
+            assert re.search(r"^m=audio \d+ RTP/AVP 9\r?$", answer, re.MULTILINE), answer
+
+            def assert_transcoded_relay(label):
+                probe(new_source, leg_a, payload_type=9)
+                readable, _, _ = select.select([callee_rtp], [], [], 2)
+                assert readable, f"new source port did not relay {label}\n{sbc_engine.log_tail()}"
+                packet, source = callee_rtp.recvfrom(2048)
+                assert source == leg_b
+                assert len(packet) > 12 and packet[0] >> 6 == 2 and (packet[1] & 0x7F) == 0
+
+            assert_transcoded_relay("after codec change")
+            reject("old source port after codec change", caller_rtp, leg_a, payload_type=9)
+            assert_transcoded_relay("after old source port was rejected")
+            bye_cseq = 3
         else:
             new_sink = bind_rtp("127.0.0.2", caller_port)
             old_ip_source = bind_rtp()
