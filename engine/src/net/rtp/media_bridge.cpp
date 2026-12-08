@@ -112,11 +112,6 @@ struct MediaBridge::Impl {
         return leg == RelayLeg::kLegA ? leg_a_media_ : leg_b_media_;
     }
 
-    [[nodiscard]] bool relay_allowed(RelayLeg src_leg) const {
-        const auto& destination = media(opposite(src_leg));
-        return media(src_leg).flow_.can_send_ && destination.flow_.can_receive_;
-    }
-
     MediaBridgeErrorHandler error_handler_;
     std::atomic<std::chrono::steady_clock::time_point> last_packet_time_;
 
@@ -185,8 +180,7 @@ struct MediaBridge::Impl {
 
             auto& impl = *self->impl_;
             auto& media = src_leg == RelayLeg::kLegA ? impl.leg_a_media_ : impl.leg_b_media_;
-            const auto& destination = impl.media(opposite(src_leg)).endpoint_;
-            if (!media.validate_source(src_leg, src_ep) || !impl.relay_allowed(src_leg) || !destination) {
+            if (!media.validate_source(src_leg, src_ep) || !media.flow_.can_send_) {
                 listen(std::move(self), src_leg, src, dst, process);
                 return;
             }
@@ -194,7 +188,13 @@ struct MediaBridge::Impl {
             if (!media.source_port_) {
                 media.source_port_ = src_ep.port();
             }
-            process(std::move(self), src_leg, src, dst, *destination, pkt);
+            const auto& destination = impl.media(opposite(src_leg));
+            if (!destination.flow_.can_receive_ || !destination.endpoint_) {
+                listen(std::move(self), src_leg, src, dst, process);
+                return;
+            }
+
+            process(std::move(self), src_leg, src, dst, *destination.endpoint_, pkt);
         });
     }
 

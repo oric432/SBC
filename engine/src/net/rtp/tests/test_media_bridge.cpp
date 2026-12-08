@@ -373,6 +373,56 @@ TEST_CASE("MediaBridge rate-limits cumulative source rejection logs per leg", "[
     ioc.run();
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) Catch2 assertions expand to control flow.
+TEST_CASE("MediaBridge latches a retargeted source during sendonly hold", "[MediaBridge][hold]") {
+    io_context ioc;
+    const auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());
+    REQUIRE(bridge->bind_leg_a().has_value());
+    const auto leg_b_port = bridge->bind_leg_b();
+    REQUIRE(leg_b_port.has_value());
+
+    const auto loopback = make_address("127.0.0.1");
+    const udp::endpoint leg_b(loopback, *leg_b_port);
+    udp::socket caller(ioc, udp::endpoint(loopback, 0));
+    udp::socket callee(ioc, udp::endpoint(loopback, 0));
+    udp::socket retargeted_callee(ioc, udp::endpoint(loopback, 0));
+    caller.non_blocking(true);
+
+    bridge->set_remote_leg_a("127.0.0.1", caller.local_endpoint().port());
+    bridge->set_remote_leg_b("127.0.0.1", callee.local_endpoint().port());
+    bridge->start_bridge_loop();
+
+    const auto packet = build_rtp_packet(0, 1, 0, 1, false, std::array<std::uint8_t, 1>{'a'});
+    const auto probe = [&](udp::socket& sender, bool should_relay) {
+        sender.send_to(buffer(packet), leg_b);
+        ioc.run_for(kRelayRunWindow);
+
+        std::array<std::uint8_t, kReceiveBufferSize> received{};
+        udp::endpoint source;
+        boost::system::error_code error;
+        const auto size = caller.receive_from(buffer(received), source, 0, error);
+        if (should_relay) {
+            REQUIRE_FALSE(error);
+            CHECK(std::ranges::equal(packet, std::span(received).first(size)));
+        }
+        else {
+            CHECK(error == boost::asio::error::would_block);
+        }
+    };
+
+    probe(callee, true);
+    bridge->set_leg_media_flow(RelayLeg::kLegA, LegFlow{.can_send_ = true, .can_receive_ = false});
+    bridge->retarget_remote_leg_b("127.0.0.1", retargeted_callee.local_endpoint().port());
+    probe(retargeted_callee, false);
+
+    bridge->set_leg_media_flow(RelayLeg::kLegA, LegFlow{});
+    probe(callee, false);
+    probe(retargeted_callee, true);
+
+    bridge->close();
+    ioc.run();
+}
+
 TEST_CASE("MediaBridge applies sendonly hold and resumes sendrecv media", "[MediaBridge][hold]") {
     io_context ioc;
     auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());
