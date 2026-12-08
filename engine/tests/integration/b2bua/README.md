@@ -8,6 +8,8 @@ pytest + SIPp integration tests for the SBC's B2BUA call handling. See
 ```bash
 just test-b2bua          # from engine/
 just test-b2bua --show-engine-logs  # also stream the spawned engine's logs
+just test-b2bua --demo  # run against local PostgreSQL + control plane
+just test-b2bua --demo --interactive  # run the suite, then inspect its results in the UI
 ```
 
 Install SIPp and build the engine with `just build-dev` before the first run.
@@ -35,6 +37,24 @@ RTP is streamed at realistic packet pacing (~30ms per packet) by both legs,
 using `g711a.pcap` (G.711) unless a scenario's callee overrides it (see
 `transcode_mismatched_codecs` below).
 
+`--demo` starts PostgreSQL and Backend, then pytest provisions
+the routes and SIP users and owns the SbcEngine process exactly as in the
+default mode. It exits with pytest's status and cleans up its supporting
+services. `--interactive` additionally starts the frontend and leaves all
+demo services running after the suite, so you can inspect call history in the
+printed UI; press Ctrl-C to stop them. Its cleanup runs `docker compose down
+--volumes --remove-orphans`, which removes the demo database volume as well as
+the containers and orphaned services. `--interactive` requires `--demo`.
+
+The demo uses ports `5432` (PostgreSQL), `3001` (Backend), and `5173` (UI) by
+default. Override any of them without changing local configuration, for
+example:
+
+```bash
+SBC_DEMO_POSTGRES_PORT=15432 SBC_DEMO_BACKEND_PORT=13001 SBC_DEMO_FRONTEND_PORT=15173 \
+  just test-b2bua --demo --interactive
+```
+
 To instead run against an `SbcEngine` + Backend you've already started
 yourself in their own terminals (so you get their live logs and can attach a
 debugger, rather than this suite's captured-and-only-shown-on-failure
@@ -61,6 +81,11 @@ Backend with `--live-backend-url` (default `http://127.0.0.1:3001`, matching
 `settings-example.toml`'s `[control_plane].ws_url` port). If a prior
 `--live-engine` run was interrupted before cleanup ran, the next run deletes
 and recreates the leftover row rather than failing on the conflict.
+
+The owned-engine fixture's control-plane stub sends a schema-v2 snapshot.
+Its policy cases cover allowed, source-CIDR-rejected (`403`), dial-pattern,
+and registered-user routes; they share the same engine fixture and use
+separate dialed destinations so their state stays isolated.
 
 ## Adding a new scenario
 

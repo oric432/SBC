@@ -14,10 +14,11 @@ from typing import Callable
 import pytest
 from jinja2 import Environment, FileSystemLoader
 
-from ..conftest import RouteRule, SipUserFixture
+from ..conftest import RouteRule, RouteTarget, SipUserFixture
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
 _BACKEND_TIMEOUT_S = 5
+_CONTROL_PLANE_CALLS_PAGE_SIZE = 100
 PCAP_PATHS = {
     "g711a": Path(__file__).parent / "g711a.pcap",
     # g711a.pcap re-encoded to real G.722 (same SSRC/seq/timestamps/packet
@@ -59,13 +60,32 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--live-backend-url",
         default="http://127.0.0.1:3001",
         help=(
-            "Base URL of the real Backend a --live-engine SbcEngine is connected "
-            "to (see settings.toml's [control_plane].ws_url on that engine). Used "
-            "only to provision this suite's registered_user/other_registered_user "
-            "through the Backend's REST API for the register scenarios -- ignored "
-            "otherwise."
+            "Base URL of the real Backend used by --demo or connected to "
+            "a --live-engine SbcEngine."
         ),
     )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line(
+        "markers",
+        "requires_backend: requires a real control-plane Backend instead of the websocket stub",
+    )
+    config.addinivalue_line(
+        "markers",
+        "requires_stub: requires the local websocket stub instead of a real control-plane Backend",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    real_backend = config.getoption("--demo") or config.getoption("--live-engine")
+    unavailable_marker = "requires_stub" if real_backend else "requires_backend"
+    unavailable_items = [item for item in items if item.get_closest_marker(unavailable_marker)]
+    if not unavailable_items:
+        return
+
+    config.hook.pytest_deselected(items=unavailable_items)
+    items[:] = [item for item in items if not item.get_closest_marker(unavailable_marker)]
 
 
 @pytest.fixture(scope="session")
@@ -85,21 +105,33 @@ def other_registered_user(registered_user: SipUserFixture) -> SipUserFixture:
 
 
 @pytest.fixture(scope="session")
-def sip_users(registered_user: SipUserFixture, other_registered_user: SipUserFixture) -> list[SipUserFixture]:
-    return [registered_user, other_registered_user]
+def sip_users(request, registered_user: SipUserFixture, other_registered_user: SipUserFixture) -> list[SipUserFixture]:
+    users = [registered_user, other_registered_user]
+    if request.config.getoption("--demo"):
+        _provision_sip_users(request.config.getoption("--live-backend-url"), users)
+    return users
 
 
 @pytest.fixture(scope="session")
-def initial_routes(ports: Ports) -> dict[int, RouteRule]:
-    # SIPp's [service] macro defaults to the literal "service", so this is
-    # the exact request-URI the caller scenario will send.
-    return {
-        2: RouteRule(
-            uri=f"sip:service@{ports.local_ip}:{ports.sbc_port}",
-            sip_address=ports.local_ip,
-            port=ports.callee_port,
+def initial_routes(ports: Ports, registered_user: SipUserFixture) -> list[RouteRule]:
+    callee = RouteTarget(kind="sip", address=ports.local_ip, port=ports.callee_port)
+    return [
+        RouteRule(id="allowed-service", dest_pattern="service", priority=20, targets=(callee,)),
+        RouteRule(
+            id="reject-local-source",
+            dest_pattern="blocked",
+            priority=10,
+            action="reject",
+            source_cidr=(f"{ports.local_ip}/32",),
         ),
-    }
+        RouteRule(id="pattern-service", dest_pattern="_12X", priority=20, targets=(callee,)),
+        RouteRule(
+            id="registered-alice",
+            dest_pattern="registered",
+            priority=20,
+            targets=(RouteTarget(kind="registered", address=f"{registered_user.username}@{registered_user.realm}"),),
+        ),
+    ]
 
 
 @pytest.fixture(scope="session")
@@ -205,7 +237,12 @@ def _communicate_sipp(
 @pytest.fixture
 def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., str | None]:
     def _run(
-        caller_scenario: Path, callee_scenario: Path, *, trace: bool = False, trace_callee_messages: bool = False
+        caller_scenario: Path,
+        callee_scenario: Path,
+        *,
+        callee_port: int | None = None,
+        trace: bool = False,
+        trace_callee_messages: bool = False,
     ) -> str | None:
         sbc_engine.log_start = len(sbc_engine.log_lines)
         callee_message_file = callee_scenario.with_suffix(".messages.log") if trace_callee_messages else None
@@ -214,7 +251,7 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
             callee_scenario,
             None,
             ports.local_ip,
-            ports.callee_port,
+            ports.callee_port if callee_port is None else callee_port,
             ports.callee_media_port,
             callee_message_file,
             trace=trace,
@@ -239,7 +276,7 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
             caller_output = _communicate_sipp(
                 caller, caller_scenario, "caller", sbc_engine, trace=trace
             )
-            if sbc_engine.process.poll() is not None:
+            if sbc_engine.process is not None and sbc_engine.process.poll() is not None:
                 pytest.fail(f"SbcEngine exited during the call ({sbc_engine.process.returncode}):\n{sbc_engine.log_tail()}")
             callee_output = _communicate_sipp(
                 callee,
@@ -311,6 +348,10 @@ def _backend_call(base_url: str, method: str, path: str, body: dict | None = Non
         pytest.fail(f"could not reach Backend at {base_url} ({exc.reason}); is it running?")
 
 
+def fetch_control_plane_calls(base_url: str) -> tuple[int, bytes]:
+    return _backend_call(base_url, "GET", f"/api/calls?pageSize={_CONTROL_PLANE_CALLS_PAGE_SIZE}")
+
+
 def _create_sip_user(base_url: str, user: SipUserFixture) -> int | None:
     status, raw = _backend_call(
         base_url,
@@ -339,6 +380,21 @@ def _delete_sip_user(base_url: str, user_id: int) -> None:
     _backend_call(base_url, "DELETE", f"/api/sip-users/{user_id}")
 
 
+def _provision_sip_users(base_url: str, users: list[SipUserFixture]) -> list[int]:
+    created_ids = []
+    for user in users:
+        user_id = _create_sip_user(base_url, user)
+        if user_id is None:
+            existing_id = _find_sip_user_id(base_url, user.username, user.realm)
+            if existing_id is not None:
+                _delete_sip_user(base_url, existing_id)
+            user_id = _create_sip_user(base_url, user)
+            if user_id is None:
+                pytest.fail(f"could not provision SIP user {user.username}@{user.realm} on the Backend")
+        created_ids.append(user_id)
+    return created_ids
+
+
 @pytest.fixture(scope="session")
 def _live_registered_users(request, sip_users: list[SipUserFixture]):
     """Provisions this suite's registered_user/other_registered_user for real
@@ -354,17 +410,7 @@ def _live_registered_users(request, sip_users: list[SipUserFixture]):
         return
 
     base_url = request.config.getoption("--live-backend-url")
-    created_ids = []
-    for user in sip_users:
-        user_id = _create_sip_user(base_url, user)
-        if user_id is None:
-            existing_id = _find_sip_user_id(base_url, user.username, user.realm)
-            if existing_id is not None:
-                _delete_sip_user(base_url, existing_id)
-            user_id = _create_sip_user(base_url, user)
-            if user_id is None:
-                pytest.fail(f"could not provision SIP user {user.username}@{user.realm} on the Backend")
-        created_ids.append(user_id)
+    created_ids = _provision_sip_users(base_url, sip_users)
 
     yield
 
