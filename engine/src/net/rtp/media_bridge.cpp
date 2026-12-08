@@ -161,15 +161,21 @@ struct MediaBridge::Impl {
                                              const RtpPacketView& pkt,
                                              const boost::asio::ip::udp::endpoint& src_ep,
                                              const std::error_code& err) mutable {
-            if (self->impl_->closing_) {
+            auto& impl = *self->impl_;
+            if (impl.closing_ || is_operation_aborted(err)) {
                 return;
             }
+
+            auto& media = src_leg == RelayLeg::kLegA ? impl.leg_a_media_ : impl.leg_b_media_;
+            const bool received_datagram = !err || err.category() == get_rtp_packet_catagory();
+            if (received_datagram && !media.validate_source(src_leg, src_ep)) {
+                listen(std::move(self), src_leg, src, dst, process);
+                return;
+            }
+
             if (err) {
-                if (is_operation_aborted(err)) {
-                    return;
-                }
-                if (self->impl_->error_handler_) {
-                    self->impl_->error_handler_(src_leg, RelayOp::kReceive, err);
+                if (impl.error_handler_) {
+                    impl.error_handler_(src_leg, RelayOp::kReceive, err);
                 }
                 // Nothing to relay this iteration (the packet is not valid), but
                 // keep the loop alive so a transient error doesn't permanently
@@ -178,9 +184,7 @@ struct MediaBridge::Impl {
                 return;
             }
 
-            auto& impl = *self->impl_;
-            auto& media = src_leg == RelayLeg::kLegA ? impl.leg_a_media_ : impl.leg_b_media_;
-            if (!media.validate_source(src_leg, src_ep) || !media.flow_.can_send_) {
+            if (!media.flow_.can_send_) {
                 listen(std::move(self), src_leg, src, dst, process);
                 return;
             }

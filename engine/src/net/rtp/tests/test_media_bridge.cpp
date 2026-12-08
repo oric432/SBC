@@ -213,6 +213,13 @@ TEST_CASE("MediaBridge latches each leg's first accepted source port", "[MediaBr
 
     bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", caller_port, LegFlow{});
     bridge->set_remote_leg_b("127.0.0.1", callee.local_endpoint().port());
+    int receive_errors = 0;
+    bridge->set_error_handler([&receive_errors](RelayLeg leg, RelayOp operation, std::error_code error) {
+        CHECK(leg == RelayLeg::kLegA);
+        CHECK(operation == RelayOp::kReceive);
+        CHECK(error);
+        ++receive_errors;
+    });
     bridge->start_bridge_loop();
 
     const auto packet = build_rtp_packet(0, 1, 0, 1, false, std::array<std::uint8_t, 1>{'a'});
@@ -251,6 +258,7 @@ TEST_CASE("MediaBridge latches each leg's first accepted source port", "[MediaBr
 
     alternate.send_to(buffer(std::array<std::uint8_t, 1>{0}), leg_a);
     ioc.run_for(kRelayRunWindow);
+    CHECK(receive_errors == 1);
     CHECK(bridge->source_validation_counters(RelayLeg::kLegA).port_mismatches_ == 0);
     CHECK(bridge->source_validation_counters(RelayLeg::kLegB).port_mismatches_ == 0);
     check_relay(callee, leg_a, callee, true, false);
@@ -321,6 +329,8 @@ TEST_CASE("MediaBridge rate-limits cumulative source rejection logs per leg", "[
     udp::socket wrong_ip(ioc, udp::endpoint(make_address("127.0.0.2"), 0));
     bridge->set_remote_leg_a("127.0.0.1", accepted.local_endpoint().port());
     bridge->set_remote_leg_b("127.0.0.1", accepted.local_endpoint().port());
+    int relay_errors = 0;
+    bridge->set_error_handler([&relay_errors](RelayLeg, RelayOp, std::error_code) { ++relay_errors; });
     bridge->start_bridge_loop();
 
     auto logger = Log::rtp();
@@ -331,20 +341,21 @@ TEST_CASE("MediaBridge rate-limits cumulative source rejection logs per leg", "[
     const std::unique_ptr<spdlog::sinks::sink, decltype(detach_sink)> sink_guard(sink.get(), detach_sink);
 
     const auto packet = build_rtp_packet(0, 1, 0, 1, false, std::array<std::uint8_t, 1>{'a'});
-    const auto send = [&](udp::socket& sender, const udp::endpoint& ingress) {
-        sender.send_to(buffer(packet), ingress);
+    const std::array<std::uint8_t, 1> malformed{0};
+    const auto send = [&](udp::socket& sender, const udp::endpoint& ingress, std::span<const std::uint8_t> bytes) {
+        sender.send_to(buffer(bytes.data(), bytes.size()), ingress);
         ioc.poll();
     };
 
-    send(accepted, leg_a);
+    send(accepted, leg_a, packet);
     CHECK(sink->last_formatted().empty());
 
-    send(wrong_ip, leg_a);
-    send(wrong_ip, leg_a);
-    send(wrong_port, leg_a);
-    send(wrong_port, leg_a);
-    send(wrong_ip, leg_b);
-    send(wrong_ip, leg_b);
+    send(wrong_ip, leg_a, malformed);
+    send(wrong_ip, leg_a, packet);
+    send(wrong_port, leg_a, malformed);
+    send(wrong_port, leg_a, malformed);
+    send(wrong_ip, leg_b, malformed);
+    send(wrong_ip, leg_b, malformed);
 
     const std::array<std::string_view, 2> expected_logs{
         "leg_a (IP mismatches: 1, port mismatches: 0)",
@@ -361,13 +372,14 @@ TEST_CASE("MediaBridge rate-limits cumulative source rejection logs per leg", "[
     ioc.run_for(1s);
     CHECK(sink->last_formatted().size() == expected_logs.size());
 
-    send(wrong_port, leg_a);
-    send(wrong_ip, leg_b);
+    send(wrong_port, leg_a, malformed);
+    send(wrong_ip, leg_b, malformed);
 
     const auto logs = sink->last_formatted();
     REQUIRE(logs.size() == 4);
     CHECK(logs.at(2).contains("leg_a (IP mismatches: 2, port mismatches: 3)"));
     CHECK(logs.at(3).contains("leg_b (IP mismatches: 3, port mismatches: 0)"));
+    CHECK(relay_errors == 0);
 
     bridge->close();
     ioc.run();
