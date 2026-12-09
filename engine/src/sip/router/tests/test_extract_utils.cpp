@@ -604,8 +604,9 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
 
 TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", "[setup_actions]") {
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     RoutesStore routes;
     Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
     snapshot.routes.emplace_back(
@@ -632,7 +633,6 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session(
         "ordered-route",
@@ -877,14 +877,14 @@ TEST_CASE("CallSession releases a leg's mod_data slot on destruction", "[call_se
 
 TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call_session]") {
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     context.module_id_ = 0;
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     pjsip_dialog caller_dialog{};
@@ -942,13 +942,13 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
 
 TEST_CASE("CallSession invalidates replaced outbound attempt generations", "[call_session]") {
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session(
         "attempt-generation",
@@ -980,13 +980,13 @@ TEST_CASE("CallSession invalidates replaced outbound attempt generations", "[cal
 
 TEST_CASE("CallSession reports only active outbound attempt deadlines", "[call_session]") {
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session(
         "attempt-deadline",
