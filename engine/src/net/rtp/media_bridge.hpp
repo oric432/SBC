@@ -48,6 +48,11 @@ struct LegFlow {
     bool can_receive_ = true;
 };
 
+struct SourceValidationCounters {
+    std::uint64_t ip_mismatches_ = 0;
+    std::uint64_t port_mismatches_ = 0;
+};
+
 class MediaBridge : public std::enable_shared_from_this<MediaBridge> {
 public:
     explicit MediaBridge(const boost::asio::any_io_executor& executor);
@@ -64,32 +69,26 @@ public:
     std::expected<unsigned short, std::error_code> leg_a_port() const;
     std::expected<unsigned short, std::error_code> leg_b_port() const;
 
-    // Not safe once start_bridge_loop() has been called: writes dest_a_/dest_b_
-    // directly on the caller's thread with no marshalling, unlike
-    // retarget_remote_leg_a/b below. Call only during setup, before the relay
-    // loop is armed; use retarget_remote_leg_a/b to change either leg's
-    // destination on a call whose loop may already be running.
+    // The SIP thread orders endpoint requests before posting them to the RTP executor.
     void set_remote_leg_a(const std::string& addr, unsigned short port);
     void set_remote_leg_b(const std::string& addr, unsigned short port);
+    void retarget_remote_leg_a(const std::string& addr, unsigned short port);
+    void retarget_remote_leg_b(const std::string& addr, unsigned short port);
 
-    // Same effect as set_remote_leg_a/b, but safe to call after
-    // start_bridge_loop() is already running: marshals the write onto this
-    // bridge's own executor so it can never race the relay loop's concurrent
-    // reads of the remote endpoint. Use this (not set_remote_leg_a/b) to
-    // retarget an already-active call's media path, e.g. for a re-INVITE
-    // that only changes one leg's own RTP address/port. Also arms the
-    // opposite leg's receive loop if it was never armed because this
-    // endpoint was still unknown when start_bridge_loop() first ran.
-    void retarget_remote_leg_a(std::string addr, unsigned short port);
-    void retarget_remote_leg_b(std::string addr, unsigned short port);
+    void set_negotiated_leg_media(
+        RelayLeg leg,
+        const std::string& addr,
+        unsigned short port,
+        LegFlow flow,
+        bool codec_changed = false);
+    void set_leg_media_flow(RelayLeg leg, LegFlow flow, bool codec_changed = false);
 
-    // Posts SIP-thread flow updates to the RTP executor, where the relay reads them.
-    void set_leg_media_flow(RelayLeg leg, LegFlow flow);
-
-    // Empty until the corresponding set_remote_leg_* call — i.e. before the
-    // peer's SDP has been parsed.
+    // Returns the latest requested endpoint for signaling diagnostics.
     [[nodiscard]] std::optional<boost::asio::ip::udp::endpoint> remote_leg_a() const;
     [[nodiscard]] std::optional<boost::asio::ip::udp::endpoint> remote_leg_b() const;
+
+    // Read on the RTP executor or while it is idle.
+    [[nodiscard]] SourceValidationCounters source_validation_counters(RelayLeg leg) const;
 
     // Not thread-safe against a running relay loop: call before start_bridge_loop(),
     // or otherwise marshal onto the bridge's own executor — the relay loop reads
@@ -125,6 +124,19 @@ public:
     void close();
 
 private:
+    void set_remote_endpoint(
+        RelayLeg leg,
+        const std::string& addr,
+        unsigned short port,
+        std::optional<LegFlow> negotiated_flow = std::nullopt,
+        bool codec_changed = false);
+    void update_leg_media(
+        RelayLeg leg,
+        const std::optional<boost::asio::ip::udp::endpoint>& endpoint,
+        std::optional<LegFlow> flow,
+        bool codec_changed,
+        bool clear_source = false);
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

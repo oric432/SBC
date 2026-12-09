@@ -101,6 +101,9 @@ void CallSession::report_call_started() {
 
 void CallSession::report_call_answered() {
     answered_at_ = std::chrono::steady_clock::now();
+    if (media_is_held()) {
+        hold_started_at_ = answered_at_;
+    }
     send_call_updated();
 }
 
@@ -218,11 +221,27 @@ bool CallSession::hold_timeout_expired() {
            std::chrono::seconds(ctx_->config_.max_hold_duration_s_);
 }
 
-void CallSession::apply_media_direction(Leg leg, Sdp::MediaDirection direction) {
+void CallSession::set_negotiated_leg_media(
+    Leg leg,
+    const Sdp::RtpEndpoint& endpoint,
+    Sdp::MediaDirection direction,
+    bool codec_changed) {
+    const RelayLeg relay_leg = leg == Leg::kCaller ? RelayLeg::kLegA : RelayLeg::kLegB;
+    media_bridge_->set_negotiated_leg_media(
+        relay_leg,
+        endpoint.ip_,
+        endpoint.port_,
+        LegFlow{.can_send_ = Sdp::can_send(direction), .can_receive_ = Sdp::can_receive(direction)},
+        codec_changed);
+    record_media_direction(leg, direction);
+}
+
+void CallSession::apply_media_direction(Leg leg, Sdp::MediaDirection direction, bool codec_changed) {
     const RelayLeg relay_leg = leg == Leg::kCaller ? RelayLeg::kLegA : RelayLeg::kLegB;
     media_bridge_->set_leg_media_flow(
         relay_leg,
-        LegFlow{.can_send_ = Sdp::can_send(direction), .can_receive_ = Sdp::can_receive(direction)});
+        LegFlow{.can_send_ = Sdp::can_send(direction), .can_receive_ = Sdp::can_receive(direction)},
+        codec_changed);
     record_media_direction(leg, direction);
 }
 
