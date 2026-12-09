@@ -63,12 +63,7 @@ namespace {
 constexpr pj_size_t kPoolInitial = 4096;
 constexpr pj_size_t kPoolIncrement = 4096;
 
-// A bare pjsip_endpt_create() (no transport started, no modules registered)
-// is what actually registers PJSIP's header-parser tables as a side effect
-// (init_sip_parser(), internal to sip_endpoint.c) — without a real endpoint,
-// pjsip_parse_rdata() scans with all-zero character-class tables and reads
-// past the end of the buffer. One process-lifetime endpoint is enough to
-// share that init across every TEST_CASE below; nothing here does network I/O.
+// The parser needs a live endpoint, and PJSIP shares module objects across endpoints.
 class PjEndpoint {
 public:
     PjEndpoint() noexcept {
@@ -96,22 +91,22 @@ private:
     pj_caching_pool caching_pool_{};
     pjsip_endpoint* endpt_ = nullptr;
 };
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables,readability-identifier-naming)
-const PjEndpoint kPjEndpoint;
 
 class ScopedPool {
 public:
     ScopedPool()
-        : pool_(pjsip_endpt_create_pool(kPjEndpoint.get(), "extract_utils_test_pool", kPoolInitial, kPoolIncrement)) {}
-    ~ScopedPool() { pjsip_endpt_release_pool(kPjEndpoint.get(), pool_); }
+        : pool_(pjsip_endpt_create_pool(endpoint_.get(), "extract_utils_test_pool", kPoolInitial, kPoolIncrement)) {}
+    ~ScopedPool() { pjsip_endpt_release_pool(endpoint_.get(), pool_); }
     ScopedPool(const ScopedPool&) = delete;
     ScopedPool& operator=(const ScopedPool&) = delete;
     ScopedPool(ScopedPool&&) = delete;
     ScopedPool& operator=(ScopedPool&&) = delete;
 
     [[nodiscard]] pj_pool_t* get() const { return pool_; }
+    [[nodiscard]] pjsip_endpoint* endpoint() const { return endpoint_.get(); }
 
 private:
+    PjEndpoint endpoint_;
     pj_pool_t* pool_;
 };
 
@@ -418,10 +413,10 @@ TEST_CASE("outbound Replaces requires extension support", "[sip_request_actions]
 
 TEST_CASE("replacement teardown runs after the replacement transition", "[sip_request_actions][call_session]") {
     boost::asio::io_context ioc;
-    PjContext context;
-    context.endpt_ = kPjEndpoint.get();
-    CallManager manager;
     const ScopedPool pool;
+    PjContext context;
+    context.endpt_ = pool.endpoint();
+    CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* old_session = manager.create_session("old-call", &context, EngineStores{}, ioc.get_executor(), &request);
 
@@ -539,8 +534,9 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
     constexpr int kRoutePort = 5070;
     constexpr char kSourceAddress[] = "198.51.100.25";
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     RoutesStore routes;
     Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
     snapshot.routes.emplace_back(
@@ -584,7 +580,6 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
                 .mirrored_at_ = {},
             }}) == BindingStore::ApplyResult::kApplied);
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     std::memcpy(request.pkt_info.src_name, kSourceAddress, sizeof(kSourceAddress));
     auto* session = manager.create_session(
@@ -667,8 +662,9 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
 TEST_CASE("SetupActions resolves a registered route target through its live binding", "[setup_actions]") {
     constexpr int kRegisteredPort = 5070;
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     RoutesStore routes;
     Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
     snapshot.routes.emplace_back(
@@ -702,7 +698,6 @@ TEST_CASE("SetupActions resolves a registered route target through its live bind
                 .mirrored_at_ = {},
             }}) == BindingStore::ApplyResult::kApplied);
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session(
         "registered-route",
@@ -725,8 +720,9 @@ TEST_CASE("SetupActions resolves a registered route target through its live bind
 
 TEST_CASE("SetupActions fails registered route targets without a live binding", "[setup_actions]") {
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     RoutesStore routes;
     Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
     snapshot.routes.emplace_back(
@@ -745,7 +741,6 @@ TEST_CASE("SetupActions fails registered route targets without a live binding", 
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session(
         "expired-registered-route",
@@ -783,8 +778,9 @@ TEST_CASE("SetupActions fails registered route targets without a live binding", 
 TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][call_session]") {
     constexpr int kTestRoutePort = 5060;
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     RoutesStore routes;
     Protocols::SipRouteSnapshot snapshot;
     snapshot.schema_version = 2;
@@ -808,7 +804,6 @@ TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     // No signaling legs are installed: the malformed offer must be rejected
     // before outbound creation. This exercises the synchronous exchange-result handling,
@@ -836,14 +831,14 @@ TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][
 
 TEST_CASE("CallSession releases a leg's mod_data slot on destruction", "[call_session]") {
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     context.module_id_ = 0;
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     // Plain zero-initialized PJSIP structs are enough to exercise both lookup
@@ -1033,13 +1028,13 @@ TEST_CASE("CallSession reports only active outbound attempt deadlines", "[call_s
 
 TEST_CASE("CallSession pauses RTP inactivity during hold and restarts it on resume", "[call_session][hold]") {
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     auto* session = manager.create_session(
@@ -1092,15 +1087,15 @@ TEST_CASE("CallSession pauses RTP inactivity during hold and restarts it on resu
 
 TEST_CASE("CallSession tracks consecutive hold periods and cancels expiry on termination", "[call_session][hold]") {
     boost::asio::io_context ioc;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     constexpr int kHoldLimitSeconds = 60;
     context.config_.max_hold_duration_s_ = kHoldLimitSeconds;
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session(
         "hold-timeout",
@@ -1178,11 +1173,11 @@ TEST_CASE("CallSession tracks consecutive hold periods and cancels expiry on ter
 TEST_CASE("CallSession reports media-peer changes before answer", "[call_session][call_events]") {
     boost::asio::io_context ioc;
     RecordingCallEventSink events;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     context.call_events_ = &events;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request);
 
@@ -1209,11 +1204,11 @@ TEST_CASE("CallSession reports media-peer changes before answer", "[call_session
 TEST_CASE("CallManager links reciprocal media peers", "[call_manager][call_events]") {
     boost::asio::io_context ioc;
     RecordingCallEventSink events;
+    const ScopedPool pool;
     PjContext context;
-    context.endpt_ = kPjEndpoint.get();
+    context.endpt_ = pool.endpoint();
     context.call_events_ = &events;
     CallManager manager;
-    const ScopedPool pool;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* first = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request);
     auto* second = manager.create_session("call-b", &context, EngineStores{}, ioc.get_executor(), &request);

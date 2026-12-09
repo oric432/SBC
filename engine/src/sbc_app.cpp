@@ -96,7 +96,7 @@ PjsipConfig SbcApp::init_pjsip(const Settings& settings) {
     config.max_hold_duration_s_ = settings.sip.max_hold_duration_s;
     config.pjsip_log_level_ = resolve_pjsip_log_level(settings.logging.pjsip_level);
 
-    if (auto res = stack_.init(config); !res) {
+    if (auto res = stack_.init(config, settings.sip.source_rate_limit); !res) {
         Log::crash_error(res.error().message());
     }
 

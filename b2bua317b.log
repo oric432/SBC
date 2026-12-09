@@ -1,0 +1,1551 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.4, pytest-8.4.2, pluggy-1.7.0
+rootdir: /tmp/claude-501/s/734123773389/scratchpad/wt319/engine/tests
+configfile: pyproject.toml
+collected 80 items / 1 deselected / 79 selected
+
+tests/integration/b2bua/test_b2bua.py::test_b2bua_call[bye_after_hold] 
+-------------------------------- live log setup --------------------------------
+starting SbcEngine...
+SbcEngine ready
+-------------------------------- live log call ---------------------------------
+running scenario 'bye_after_hold' (~10s call)...
+scenario 'bye_after_hold' passed
+PASSED                                                                   [  1%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_call[sustained_rtp_relay] 
+-------------------------------- live log call ---------------------------------
+running scenario 'sustained_rtp_relay' (~21s call)...
+scenario 'sustained_rtp_relay' passed
+PASSED                                                                   [  2%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_call[transcode_mismatched_codecs] 
+-------------------------------- live log call ---------------------------------
+running scenario 'transcode_mismatched_codecs' (~10s call)...
+scenario 'transcode_mismatched_codecs' passed
+PASSED                                                                   [  3%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_call[dtmf_pt_rewrite] 
+-------------------------------- live log call ---------------------------------
+running scenario 'dtmf_pt_rewrite' (~2s call)...
+scenario 'dtmf_pt_rewrite' passed
+PASSED                                                                   [  5%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_v2_policy_allows_call PASSED [  6%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_v2_policy_rejects_source_cidr PASSED [  7%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_v2_policy_selects_pattern_route PASSED [  8%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_v2_policy_routes_to_registered_user PASSED [ 10%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_ingress_throttling[two-soft-five-hard] 
+-------------------------------- live log setup --------------------------------
+stopping SbcEngine...
+starting SbcEngine...
+SbcEngine ready
+PASSED                                                                   [ 11%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_hold_timeout_terminates_and_removes_call[sendonly-5s-hold-limit] 
+-------------------------------- live log setup --------------------------------
+stopping SbcEngine...
+starting SbcEngine...
+SbcEngine ready
+PASSED                                                                   [ 12%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_hold_timeout_terminates_and_removes_call[inactive-5s-hold-limit] PASSED [ 13%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_hold_timeout_resets_after_resume[5s-hold-limit] PASSED [ 15%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_initial_hold[expires-5s-hold-limit] PASSED [ 16%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_initial_hold[resumes-5s-hold-limit] PASSED [ 17%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_same_sdp 
+-------------------------------- live log setup --------------------------------
+stopping SbcEngine...
+starting SbcEngine...
+SbcEngine ready
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_same_sdp' passed
+PASSED                                                                   [ 18%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-active-call-sendrecv] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 20%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-active-call-sendonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 21%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-active-call-recvonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 22%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-active-call-inactive] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 24%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-resume-after-sendonly-hold-sendrecv] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 25%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-resume-after-sendonly-hold-sendonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 26%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-resume-after-sendonly-hold-recvonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 27%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-resume-after-sendonly-hold-inactive] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 29%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-active-call-sendrecv] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 30%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-active-call-sendonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 31%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-active-call-recvonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 32%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-active-call-inactive] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 34%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-resume-after-sendonly-hold-sendrecv] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 35%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-resume-after-sendonly-hold-sendonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 36%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-resume-after-sendonly-hold-recvonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 37%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-resume-after-sendonly-hold-inactive] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 39%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_new_port 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_new_port' passed
+PASSED                                                                   [ 40%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_new_codec 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_new_codec' passed
+PASSED                                                                   [ 41%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_hold_directions[cisco-sendonly-hold-resume] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_hold_directions' passed
+PASSED                                                                   [ 43%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_hold_directions[cisco-legacy-zero-address-hold-resume] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_hold_directions' passed
+PASSED                                                                   [ 44%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_caller_prack 
+-------------------------------- live log call ---------------------------------
+scenario 'caller_prack' passed
+PASSED                                                                   [ 45%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_update_before_answer 
+-------------------------------- live log call ---------------------------------
+scenario 'update_before_answer' passed
+PASSED                                                                   [ 46%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_callee_prack_183 
+-------------------------------- live log call ---------------------------------
+scenario 'callee_prack_183' passed
+PASSED                                                                   [ 48%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_early_media 
+-------------------------------- live log call ---------------------------------
+scenario 'early_media' passed
+PASSED                                                                   [ 49%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_caller_and_callee_prack 
+-------------------------------- live log call ---------------------------------
+scenario 'caller_and_callee_prack' passed
+PASSED                                                                   [ 50%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_update_early_media 
+-------------------------------- live log call ---------------------------------
+scenario 'update_early_media' passed
+PASSED                                                                   [ 51%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_update_early_media_prack 
+-------------------------------- live log call ---------------------------------
+scenario 'update_early_media_prack' passed
+PASSED                                                                   [ 53%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_update_early_media_callee 
+-------------------------------- live log call ---------------------------------
+scenario 'update_early_media_callee' passed
+PASSED                                                                   [ 54%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_update_new_codec 
+-------------------------------- live log call ---------------------------------
+scenario 'update_new_codec' passed
+PASSED                                                                   [ 55%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_register_correct_credentials 
+-------------------------------- live log call ---------------------------------
+scenario 'register_correct_credentials' passed
+PASSED                                                                   [ 56%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_register_wrong_password 
+-------------------------------- live log call ---------------------------------
+scenario 'register_wrong_password' passed
+PASSED                                                                   [ 58%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_register_expires_too_short 
+-------------------------------- live log call ---------------------------------
+scenario 'register_expires_too_short' passed
+PASSED                                                                   [ 59%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_register_deregister 
+-------------------------------- live log call ---------------------------------
+scenario 'register_deregister' passed
+PASSED                                                                   [ 60%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_register_wrong_aor_rejected 
+-------------------------------- live log call ---------------------------------
+scenario 'register_wrong_aor_rejected' passed
+PASSED                                                                   [ 62%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_rejected_by_peer PASSED [ 63%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_accepted[accepted] PASSED [ 64%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_accepted[busy_collision] PASSED [ 65%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_invalid_refer_to[missing-None-400] PASSED [ 67%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_invalid_refer_to[malformed_uri-not-a-sip-uri-400] PASSED [ 68%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_invalid_refer_to[garbled_replaces-<sip:transfer@example.com?Replaces=call%ZZid>-400] PASSED [ 69%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_invalid_refer_to[unknown_replaces_dialog-<sip:transfer@example.com?Replaces=missing%3Bto-tag%3Dmissing%3Bfrom-tag%3Dmissing>-481] PASSED [ 70%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_failure_notify PASSED [ 72%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_bye_during_refer PASSED [ 73%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_out_of_dialog PASSED [ 74%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_normal_call_during_burst[source-limits] 
+-------------------------------- live log setup --------------------------------
+stopping SbcEngine...
+starting SbcEngine...
+SbcEngine ready
+FAILED                                                                   [ 75%]
+------------------------------ live log teardown -------------------------------
+stopping SbcEngine...
+
+tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_established_call_survives_throttling[source-limits] 
+-------------------------------- live log setup --------------------------------
+starting SbcEngine...
+SbcEngine ready
+FAILED                                                                   [ 77%]
+------------------------------ live log teardown -------------------------------
+stopping SbcEngine...
+
+tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_register_throttling_isolated_from_invite[source-limits] 
+-------------------------------- live log setup --------------------------------
+starting SbcEngine...
+SbcEngine ready
+FAILED                                                                   [ 78%]
+------------------------------ live log teardown -------------------------------
+stopping SbcEngine...
+
+tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_admitted_udp_invite_retransmission[two-invite-tokens] 
+-------------------------------- live log setup --------------------------------
+starting SbcEngine...
+SbcEngine ready
+FAILED                                                                   [ 79%]
+------------------------------ live log teardown -------------------------------
+stopping SbcEngine...
+
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_confirmed_dialog_terminates_old_call_with_bye 
+-------------------------------- live log setup --------------------------------
+starting SbcEngine...
+SbcEngine ready
+FAILED                                                                   [ 81%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_destination_acceptance_ends_old_call_before_replacement_ack FAILED [ 82%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_early_uac_dialog_forwards_replaces_and_cancels_old_invite FAILED [ 83%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_early_uas_dialog_is_rejected_and_original_completes FAILED [ 84%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rejected_invite_replaces_preserves_confirmed_old_call[busy] FAILED [ 86%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rejected_invite_replaces_preserves_confirmed_old_call[dialog-does-not-exist] FAILED [ 87%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_early_only_rejects_confirmed_dialog FAILED [ 88%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_cancel_200_race_acks_then_byes_old_dialog FAILED [ 89%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_transfer_chain_logged_and_reported_to_stub FAILED [ 91%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_callee_rejection_logged FAILED [ 92%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[source-validation] FAILED [ 93%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[inactive-resume] FAILED [ 94%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[reinvite-ip] FAILED [ 96%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[update-ip] FAILED [ 97%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[reinvite-codec] FAILED [ 98%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[update-codec] FAILED [100%]
+------------------------------ live log teardown -------------------------------
+stopping SbcEngine...
+
+
+=================================== FAILURES ===================================
+__________ test_b2bua_ingress_normal_call_during_burst[source-limits] __________
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...ied 2 SIP user(s)', '[2026:12:09 12:31:07.207] [33383] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=44)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+render_scenario = <function render_scenario.<locals>._render at 0xffff909d1010>
+run_sipp_callee = <function run_sipp_callee.<locals>._run at 0xffff909d1590>
+
+    @pytest.mark.parametrize("sbc_engine", [_ISOLATION_SETTINGS], indirect=True, scope="function", ids=["source-limits"])
+    def test_b2bua_ingress_normal_call_during_burst(sbc_engine, ports, render_scenario, run_sipp_callee):
+        callee = render_scenario("callee_delayed_200.xml.j2", scenario_name="source_isolation", answer_delay_ms=1500)
+        with (
+            closing(_RawSipPeer(ports.sbc_port, local_ip="127.0.0.2")) as burst,
+            closing(_RawSipPeer(ports.sbc_port, local_ip="127.0.0.3")) as normal,
+            run_sipp_callee(callee, calls=2),
+        ):
+>           first = burst.invite()
+                    ^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1232: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <integration.b2bua.test_b2bua._RawSipPeer object at 0xffff909e1400>
+
+    def invite(self, *, replaces: str | None = None, early_only: bool = False) -> _InboundDialog:
+        call_id = f"raw-{uuid.uuid4().hex}@{self._ip}"
+        from_tag = f"peer-{uuid.uuid4().hex[:12]}"
+        branch = f"z9hG4bK-{uuid.uuid4().hex[:12]}"
+        extra_headers = []
+        if replaces is not None:
+            suffix = ";early-only" if early_only else ""
+            extra_headers.extend(["Require: replaces", f"Replaces: {replaces}{suffix}"])
+        invite = self._build_request(
+            "INVITE",
+            call_id,
+            from_tag,
+            "",
+            1,
+            branch,
+            extra_headers,
+>           _raw_sdp(41000) if body is None else body,
+                               ^^^^
+        )
+E       NameError: name 'body' is not defined
+
+tests/integration/b2bua/test_b2bua.py:1075: NameError
+
+During handling of the above exception, another exception occurred:
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...ied 2 SIP user(s)', '[2026:12:09 12:31:07.207] [33383] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=44)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+render_scenario = <function render_scenario.<locals>._render at 0xffff909d1010>
+run_sipp_callee = <function run_sipp_callee.<locals>._run at 0xffff909d1590>
+
+    @pytest.mark.parametrize("sbc_engine", [_ISOLATION_SETTINGS], indirect=True, scope="function", ids=["source-limits"])
+    def test_b2bua_ingress_normal_call_during_burst(sbc_engine, ports, render_scenario, run_sipp_callee):
+        callee = render_scenario("callee_delayed_200.xml.j2", scenario_name="source_isolation", answer_delay_ms=1500)
+        with (
+            closing(_RawSipPeer(ports.sbc_port, local_ip="127.0.0.2")) as burst,
+            closing(_RawSipPeer(ports.sbc_port, local_ip="127.0.0.3")) as normal,
+>           run_sipp_callee(callee, calls=2),
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        ):
+
+tests/integration/b2bua/test_b2bua.py:1230: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.14/contextlib.py:162: in __exit__
+    self.gen.throw(value)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+scenario = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_ingress_normal_call0/callee_delayed_200.xml')
+
+    @contextmanager
+    def _run(scenario: Path, *, calls: int):
+        sbc_engine.log_start = len(sbc_engine.log_lines)
+        callee = start_sipp(
+            sipp_binary,
+            scenario,
+            None,
+            ports.local_ip,
+            ports.callee_port,
+            ports.callee_media_port,
+            calls=calls,
+            trace=True,
+        )
+        try:
+            time.sleep(1)
+            assert callee.poll() is None, f"callee SIPp exited early:\n{callee.communicate()[0]}"
+            yield
+            output = _communicate_sipp(callee, scenario, "callee", sbc_engine, trace=True)
+            assert callee.returncode == 0, f"{output}{_sipp_trace(scenario, 'callee')}\n{sbc_engine.log_tail()}"
+        finally:
+>           _stop(callee)
+            ^^^^^
+E           NameError: name '_stop' is not defined
+
+tests/integration/b2bua/conftest.py:347: NameError
+------------------------------ Captured log setup ------------------------------
+INFO     integration:conftest.py:481 stopping SbcEngine...
+INFO     integration:conftest.py:446 starting SbcEngine...
+INFO     integration:conftest.py:477 SbcEngine ready
+---------------------------- Captured log teardown -----------------------------
+INFO     integration:conftest.py:481 stopping SbcEngine...
+____ test_b2bua_ingress_established_call_survives_throttling[source-limits] ____
+
+scenario = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_ingress_established0/callee.xml')
+
+    @contextmanager
+    def _run(scenario: Path, *, calls: int):
+        sbc_engine.log_start = len(sbc_engine.log_lines)
+        callee = start_sipp(
+            sipp_binary,
+            scenario,
+            None,
+            ports.local_ip,
+            ports.callee_port,
+            ports.callee_media_port,
+            calls=calls,
+            trace=True,
+        )
+        try:
+            time.sleep(1)
+>           assert callee.poll() is None, f"callee SIPp exited early:\n{callee.communicate()[0]}"
+E           AssertionError: callee SIPp exited early:
+E             2026-12-09	12:31:09.546604	1796812269.546604: Unable to bind main socket, errno = 98 (Address already in use)
+E             ------------------------------ Scenario Screen -------- [1-9]: Change Screen --
+E               Port   Total-time  Total-calls  Transport
+E               0          0.00 s            0  UDP
+E             
+E               0 new calls during 0.000 s period       0 ms scheduler resolution            
+E               0 calls                                 Peak was 0 calls, after 0 s
+E               0 Running, 0 Paused, 0 Woken up
+E               0 dead call msg (discarded)           
+E               1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E               1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E             
+E                                              Messages  Retrans   Timeout   Unexpected-Msg
+E             0 :  ----------> INVITE             0         0         0         0                  
+E             
+E             1 :  <---------- 180                0         0                                      
+E             2 :  <---------- 200                0         0         0                            
+E             3 :  ----------> ACK         E-RTD1 0         0         0         0                  
+E             
+E             4 :  ----------> BYE                0         0         0         0                  
+E             
+E             5 :  <---------- 200                0         0                                      
+E             ------------------------------ Test Terminated --------------------------------
+E             ----------------------------- Statistics Screen ------- [1-9]: Change Screen --
+E               Start Time             | 2026-12-09	12:31:09.546270	1796812269.546270         
+E               Last Reset Time        | 2026-12-09	12:31:09.546270	1796812269.546270         
+E               Current Time           | 2026-12-09	12:31:09.546648	1796812269.546648         
+E             -------------------------+---------------------------+--------------------------
+E               Counter Name           | Periodic value            | Cumulative value
+E             -------------------------+---------------------------+--------------------------
+E               Elapsed Time           | 00:00:00:000000           | 00:00:00:000000          
+E               Call Rate              |    0.000 cps              |    0.000 cps             
+E             -------------------------+---------------------------+--------------------------
+E               Incoming calls created |        0                  |        0                 
+E               Outgoing calls created |        0                  |        0                 
+E               Total Calls created    |                           |        0                 
+E               Current Calls          |        0                  |                          
+E             -------------------------+---------------------------+--------------------------
+E               Successful call        |        0                  |        0                 
+E               Failed call            |        0                  |        0                 
+E             -------------------------+---------------------------+--------------------------
+E               Response Time 1        | 00:00:00:000000           | 00:00:00:000000          
+E               Call Length            | 00:00:00:000000           | 00:00:00:000000          
+E             ------------------------------ Test Terminated --------------------------------
+E             
+E           assert 254 is None
+E            +  where 254 = poll()
+E            +    where poll = <Popen: returncode: 254 args: ['/usr/bin/sipp', '-sf', '/tmp/pytest-of-oric/...>.poll
+
+tests/integration/b2bua/conftest.py:342: AssertionError
+
+During handling of the above exception, another exception occurred:
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...ied 2 SIP user(s)', '[2026:12:09 12:31:08.937] [33415] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=44)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+render_scenario = <function render_scenario.<locals>._render at 0xffff90a3ee50>
+run_sipp_callee = <function run_sipp_callee.<locals>._run at 0xffff90a3f060>
+
+    @pytest.mark.parametrize("sbc_engine", [_ISOLATION_SETTINGS], indirect=True, scope="function", ids=["source-limits"])
+    def test_b2bua_ingress_established_call_survives_throttling(sbc_engine, ports, render_scenario, run_sipp_callee):
+        callee = render_scenario("callee.xml.j2", scenario_name="dialog_isolation", timed_probes=[])
+>       with closing(_RawSipPeer(ports.sbc_port)) as caller, run_sipp_callee(callee, calls=1):
+                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1254: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+scenario = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_ingress_established0/callee.xml')
+
+    @contextmanager
+    def _run(scenario: Path, *, calls: int):
+        sbc_engine.log_start = len(sbc_engine.log_lines)
+        callee = start_sipp(
+            sipp_binary,
+            scenario,
+            None,
+            ports.local_ip,
+            ports.callee_port,
+            ports.callee_media_port,
+            calls=calls,
+            trace=True,
+        )
+        try:
+            time.sleep(1)
+            assert callee.poll() is None, f"callee SIPp exited early:\n{callee.communicate()[0]}"
+            yield
+            output = _communicate_sipp(callee, scenario, "callee", sbc_engine, trace=True)
+            assert callee.returncode == 0, f"{output}{_sipp_trace(scenario, 'callee')}\n{sbc_engine.log_tail()}"
+        finally:
+>           _stop(callee)
+            ^^^^^
+E           NameError: name '_stop' is not defined
+
+tests/integration/b2bua/conftest.py:347: NameError
+------------------------------ Captured log setup ------------------------------
+INFO     integration:conftest.py:446 starting SbcEngine...
+INFO     integration:conftest.py:477 SbcEngine ready
+---------------------------- Captured log teardown -----------------------------
+INFO     integration:conftest.py:481 stopping SbcEngine...
+__ test_b2bua_ingress_register_throttling_isolated_from_invite[source-limits] __
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...ied 2 SIP user(s)', '[2026:12:09 12:31:10.618] [33432] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=44)
+registered_user = SipUserFixture(username='alice', realm='sbc-test.local', password='secret123', enabled=True)
+render_scenario = <function render_scenario.<locals>._render at 0xffff90a3fcc0>
+run_sipp_register = <function run_sipp_register.<locals>._run at 0xffff90a3fe20>
+run_sipp_pair = <function run_sipp_pair.<locals>._run at 0xffff90cc8040>
+tmp_path = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_ingress_register_th0')
+
+    @pytest.mark.parametrize("sbc_engine", [_ISOLATION_SETTINGS], indirect=True, scope="function", ids=["source-limits"])
+    def test_b2bua_ingress_register_throttling_isolated_from_invite(
+        sbc_engine, registered_user, render_scenario, run_sipp_register, run_sipp_pair, tmp_path
+    ):
+        registration = {
+            "username": registered_user.username,
+            "realm": registered_user.realm,
+            "expires": 60,
+        }
+        register = render_scenario(
+            "register.xml.j2",
+            scenario_name="register_admitted",
+            password=registered_user.password,
+            expected_status=200,
+            **registration,
+        )
+        run_sipp_register(register)
+    
+        burst = render_scenario(
+            "register.xml.j2", scenario_name="register_burst", retry_after_s=7, **registration,
+        )
+        action_log = tmp_path / "register-burst.log"
+        run_sipp_register(burst, calls=3, rate=20, action_log=action_log)
+        assert _ingress_outcomes(action_log) == {"503 Retry-After 7": 1, "timeout": 2}
+        assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+    
+        caller = render_scenario("caller.xml.j2", scenario_name="method_isolation", holds_ms=[])
+        callee = render_scenario("callee.xml.j2", scenario_name="method_isolation", timed_probes=[])
+>       run_sipp_pair(caller, callee, trace=True)
+
+tests/integration/b2bua/test_b2bua.py:1296: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+caller_scenario = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_ingress_register_th0/caller.xml')
+callee_scenario = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_ingress_register_th0/callee.xml')
+
+    def _run(
+        caller_scenario: Path,
+        callee_scenario: Path,
+        *,
+        callee_port: int | None = None,
+        trace: bool = False,
+        trace_callee_messages: bool = False,
+        caller_ip: str | None = None,
+        caller_calls: int = 1,
+        callee_calls: int = 1,
+        caller_rate: int | None = None,
+        caller_log: Path | None = None,
+    ) -> str | None:
+        sbc_engine.log_start = len(sbc_engine.log_lines)
+        callee_message_file = callee_scenario.with_suffix(".messages.log") if trace_callee_messages else None
+        callee = start_sipp(
+            sipp_binary,
+            callee_scenario,
+            None,
+            ports.local_ip,
+            ports.callee_port if callee_port is None else callee_port,
+            ports.callee_media_port,
+            callee_message_file,
+            trace=trace,
+            calls=callee_calls,
+        )
+        # Give the callee time to bind before the caller dials it; matches
+        # the previous run_test.py orchestration.
+        time.sleep(1)
+        if callee.poll() is not None:
+            output, _ = callee.communicate()
+>           pytest.fail(f"callee sipp exited early ({callee.returncode}):\n{output}")
+E           Failed: callee sipp exited early (254):
+E           2026-12-09	12:31:13.526550	1796812273.526550: Unable to bind main socket, errno = 98 (Address already in use)
+E           ------------------------------ Scenario Screen -------- [1-9]: Change Screen --
+E             Port   Total-time  Total-calls  Transport
+E             0          0.00 s            0  UDP
+E           
+E             0 new calls during 0.000 s period       0 ms scheduler resolution            
+E             0 calls                                 Peak was 0 calls, after 0 s
+E             0 Running, 0 Paused, 0 Woken up
+E             0 dead call msg (discarded)           
+E             1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E             1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E           
+E                                            Messages  Retrans   Timeout   Unexpected-Msg
+E           0 :  ----------> INVITE             0         0         0         0                  
+E           
+E           1 :  <---------- 180                0         0                                      
+E           2 :  <---------- 200                0         0         0                            
+E           3 :  ----------> ACK         E-RTD1 0         0         0         0                  
+E           
+E           4 :  ----------> BYE                0         0         0         0                  
+E           
+E           5 :  <---------- 200                0         0                                      
+E           ------------------------------ Test Terminated --------------------------------
+E           ----------------------------- Statistics Screen ------- [1-9]: Change Screen --
+E             Start Time             | 2026-12-09	12:31:13.526211	1796812273.526211         
+E             Last Reset Time        | 2026-12-09	12:31:13.526211	1796812273.526211         
+E             Current Time           | 2026-12-09	12:31:13.526608	1796812273.526608         
+E           -------------------------+---------------------------+--------------------------
+E             Counter Name           | Periodic value            | Cumulative value
+E           -------------------------+---------------------------+--------------------------
+E             Elapsed Time           | 00:00:00:000000           | 00:00:00:000000          
+E             Call Rate              |    0.000 cps              |    0.000 cps             
+E           -------------------------+---------------------------+--------------------------
+E             Incoming calls created |        0                  |        0                 
+E             Outgoing calls created |        0                  |        0                 
+E             Total Calls created    |                           |        0                 
+E             Current Calls          |        0                  |                          
+E           -------------------------+---------------------------+--------------------------
+E             Successful call        |        0                  |        0                 
+E             Failed call            |        0                  |        0                 
+E           -------------------------+---------------------------+--------------------------
+E             Response Time 1        | 00:00:00:000000           | 00:00:00:000000          
+E             Call Length            | 00:00:00:000000           | 00:00:00:000000          
+E           ------------------------------ Test Terminated --------------------------------
+
+tests/integration/b2bua/conftest.py:278: Failed
+------------------------------ Captured log setup ------------------------------
+INFO     integration:conftest.py:446 starting SbcEngine...
+INFO     integration:conftest.py:477 SbcEngine ready
+---------------------------- Captured log teardown -----------------------------
+INFO     integration:conftest.py:481 stopping SbcEngine...
+___ test_b2bua_ingress_admitted_udp_invite_retransmission[two-invite-tokens] ___
+
+scenario = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_ingress_admitted_ud0/callee_delayed_200.xml')
+
+    @contextmanager
+    def _run(scenario: Path, *, calls: int):
+        sbc_engine.log_start = len(sbc_engine.log_lines)
+        callee = start_sipp(
+            sipp_binary,
+            scenario,
+            None,
+            ports.local_ip,
+            ports.callee_port,
+            ports.callee_media_port,
+            calls=calls,
+            trace=True,
+        )
+        try:
+            time.sleep(1)
+>           assert callee.poll() is None, f"callee SIPp exited early:\n{callee.communicate()[0]}"
+E           AssertionError: callee SIPp exited early:
+E             2026-12-09	12:31:15.183902	1796812275.183902: Unable to bind main socket, errno = 98 (Address already in use)
+E             ------------------------------ Scenario Screen -------- [1-9]: Change Screen --
+E               Port   Total-time  Total-calls  Transport
+E               0          0.00 s            0  UDP
+E             
+E               0 new calls during 0.000 s period       0 ms scheduler resolution            
+E               0 calls                                 Peak was 0 calls, after 0 s
+E               0 Running, 0 Paused, 0 Woken up
+E               0 dead call msg (discarded)           
+E               1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E               1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E             
+E                                              Messages  Retrans   Timeout   Unexpected-Msg
+E             0 :  ----------> INVITE             0         0         0         0                  
+E             
+E             1 :  <---------- 180                0         0                                      
+E             2 :  [   1500ms] Pause              0                             0        
+E             3 :  <---------- 200                0         0         0                            
+E             4 :  ----------> ACK         E-RTD1 0         0         0         0                  
+E             
+E             5 :              [ NOP ]              
+E             6 :  ----------> BYE                0         0         0         0                  
+E             
+E             7 :  <---------- 200                0         0                                      
+E             ------------------------------ Test Terminated --------------------------------
+E             ----------------------------- Statistics Screen ------- [1-9]: Change Screen --
+E               Start Time             | 2026-12-09	12:31:15.183194	1796812275.183194         
+E               Last Reset Time        | 2026-12-09	12:31:15.183194	1796812275.183194         
+E               Current Time           | 2026-12-09	12:31:15.183962	1796812275.183962         
+E             -------------------------+---------------------------+--------------------------
+E               Counter Name           | Periodic value            | Cumulative value
+E             -------------------------+---------------------------+--------------------------
+E               Elapsed Time           | 00:00:00:000000           | 00:00:00:000000          
+E               Call Rate              |    0.000 cps              |    0.000 cps             
+E             -------------------------+---------------------------+--------------------------
+E               Incoming calls created |        0                  |        0                 
+E               Outgoing calls created |        0                  |        0                 
+E               Total Calls created    |                           |        0                 
+E               Current Calls          |        0                  |                          
+E             -------------------------+---------------------------+--------------------------
+E               Successful call        |        0                  |        0                 
+E               Failed call            |        0                  |        0                 
+E             -------------------------+---------------------------+--------------------------
+E               Response Time 1        | 00:00:00:000000           | 00:00:00:000000          
+E               Call Length            | 00:00:00:000000           | 00:00:00:000000          
+E             ------------------------------ Test Terminated --------------------------------
+E             
+E           assert 254 is None
+E            +  where 254 = poll()
+E            +    where poll = <Popen: returncode: 254 args: ['/usr/bin/sipp', '-sf', '/tmp/pytest-of-oric/...>.poll
+
+tests/integration/b2bua/conftest.py:342: AssertionError
+
+During handling of the above exception, another exception occurred:
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...ied 2 SIP user(s)', '[2026:12:09 12:31:14.575] [33493] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=44)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+render_scenario = <function render_scenario.<locals>._render at 0xffff90cc8ca0>
+run_sipp_callee = <function run_sipp_callee.<locals>._run at 0xffff90cc8eb0>
+
+    @pytest.mark.parametrize(
+        "sbc_engine", [_RETRANSMISSION_SETTINGS], indirect=True, scope="function", ids=["two-invite-tokens"]
+    )
+    def test_b2bua_ingress_admitted_udp_invite_retransmission(sbc_engine, ports, render_scenario, run_sipp_callee):
+        callee = render_scenario("callee_delayed_200.xml.j2", scenario_name="udp_retransmission", answer_delay_ms=1500)
+>       with closing(_RawSipPeer(ports.sbc_port)) as caller, run_sipp_callee(callee, calls=2):
+                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1305: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+scenario = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_ingress_admitted_ud0/callee_delayed_200.xml')
+
+    @contextmanager
+    def _run(scenario: Path, *, calls: int):
+        sbc_engine.log_start = len(sbc_engine.log_lines)
+        callee = start_sipp(
+            sipp_binary,
+            scenario,
+            None,
+            ports.local_ip,
+            ports.callee_port,
+            ports.callee_media_port,
+            calls=calls,
+            trace=True,
+        )
+        try:
+            time.sleep(1)
+            assert callee.poll() is None, f"callee SIPp exited early:\n{callee.communicate()[0]}"
+            yield
+            output = _communicate_sipp(callee, scenario, "callee", sbc_engine, trace=True)
+            assert callee.returncode == 0, f"{output}{_sipp_trace(scenario, 'callee')}\n{sbc_engine.log_tail()}"
+        finally:
+>           _stop(callee)
+            ^^^^^
+E           NameError: name '_stop' is not defined
+
+tests/integration/b2bua/conftest.py:347: NameError
+------------------------------ Captured log setup ------------------------------
+INFO     integration:conftest.py:446 starting SbcEngine...
+INFO     integration:conftest.py:477 SbcEngine ready
+---------------------------- Captured log teardown -----------------------------
+INFO     integration:conftest.py:481 stopping SbcEngine...
+___ test_b2bua_invite_replaces_confirmed_dialog_terminates_old_call_with_bye ___
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+
+    def test_b2bua_invite_replaces_confirmed_dialog_terminates_old_call_with_bye(sbc_engine, ports):
+        caller = _RawSipPeer(ports.sbc_port)
+>       callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1434: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <integration.b2bua.test_b2bua._RawSipPeer object at 0xffff91243890>
+sbc_port = 5060, local_port = 5061
+
+    def __init__(self, sbc_port: int, local_port: int = 0, *, local_ip: str = "127.0.0.1") -> None:
+        self._sbc = ("127.0.0.1", sbc_port)
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+>       self._sock.bind((local_ip, local_port))
+E       OSError: [Errno 98] Address already in use
+
+tests/integration/b2bua/test_b2bua.py:971: OSError
+------------------------------ Captured log setup ------------------------------
+INFO     integration:conftest.py:446 starting SbcEngine...
+INFO     integration:conftest.py:477 SbcEngine ready
+_ test_b2bua_invite_replaces_destination_acceptance_ends_old_call_before_replacement_ack _
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+
+    def test_b2bua_invite_replaces_destination_acceptance_ends_old_call_before_replacement_ack(sbc_engine, ports):
+        """RFC 3891 lets the destination end its old dialog after accepting the
+        replacement, before the incoming replacement INVITE has an ACK."""
+        caller = _RawSipPeer(ports.sbc_port)
+>       callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1464: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <integration.b2bua.test_b2bua._RawSipPeer object at 0xffff90a8a580>
+sbc_port = 5060, local_port = 5061
+
+    def __init__(self, sbc_port: int, local_port: int = 0, *, local_ip: str = "127.0.0.1") -> None:
+        self._sbc = ("127.0.0.1", sbc_port)
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+>       self._sock.bind((local_ip, local_port))
+E       OSError: [Errno 98] Address already in use
+
+tests/integration/b2bua/test_b2bua.py:971: OSError
+_ test_b2bua_invite_replaces_early_uac_dialog_forwards_replaces_and_cancels_old_invite _
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+
+    def test_b2bua_invite_replaces_early_uac_dialog_forwards_replaces_and_cancels_old_invite(sbc_engine, ports):
+        caller = _RawSipPeer(ports.sbc_port)
+>       callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1501: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <integration.b2bua.test_b2bua._RawSipPeer object at 0xffff90d85850>
+sbc_port = 5060, local_port = 5061
+
+    def __init__(self, sbc_port: int, local_port: int = 0, *, local_ip: str = "127.0.0.1") -> None:
+        self._sbc = ("127.0.0.1", sbc_port)
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+>       self._sock.bind((local_ip, local_port))
+E       OSError: [Errno 98] Address already in use
+
+tests/integration/b2bua/test_b2bua.py:971: OSError
+_ test_b2bua_invite_replaces_early_uas_dialog_is_rejected_and_original_completes _
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+
+    def test_b2bua_invite_replaces_early_uas_dialog_is_rejected_and_original_completes(sbc_engine, ports):
+        caller = _RawSipPeer(ports.sbc_port)
+>       callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1542: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <integration.b2bua.test_b2bua._RawSipPeer object at 0xffff90a83e30>
+sbc_port = 5060, local_port = 5061
+
+    def __init__(self, sbc_port: int, local_port: int = 0, *, local_ip: str = "127.0.0.1") -> None:
+        self._sbc = ("127.0.0.1", sbc_port)
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+>       self._sock.bind((local_ip, local_port))
+E       OSError: [Errno 98] Address already in use
+
+tests/integration/b2bua/test_b2bua.py:971: OSError
+____ test_b2bua_rejected_invite_replaces_preserves_confirmed_old_call[busy] ____
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+rejection_status = 486
+
+    @pytest.mark.parametrize("rejection_status", [486, 481], ids=["busy", "dialog-does-not-exist"])
+    def test_b2bua_rejected_invite_replaces_preserves_confirmed_old_call(sbc_engine, ports, rejection_status):
+        caller = _RawSipPeer(ports.sbc_port)
+>       callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1574: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <integration.b2bua.test_b2bua._RawSipPeer object at 0xffff91297af0>
+sbc_port = 5060, local_port = 5061
+
+    def __init__(self, sbc_port: int, local_port: int = 0, *, local_ip: str = "127.0.0.1") -> None:
+        self._sbc = ("127.0.0.1", sbc_port)
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+>       self._sock.bind((local_ip, local_port))
+E       OSError: [Errno 98] Address already in use
+
+tests/integration/b2bua/test_b2bua.py:971: OSError
+_ test_b2bua_rejected_invite_replaces_preserves_confirmed_old_call[dialog-does-not-exist] _
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+rejection_status = 481
+
+    @pytest.mark.parametrize("rejection_status", [486, 481], ids=["busy", "dialog-does-not-exist"])
+    def test_b2bua_rejected_invite_replaces_preserves_confirmed_old_call(sbc_engine, ports, rejection_status):
+        caller = _RawSipPeer(ports.sbc_port)
+>       callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1574: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <integration.b2bua.test_b2bua._RawSipPeer object at 0xffff911d2810>
+sbc_port = 5060, local_port = 5061
+
+    def __init__(self, sbc_port: int, local_port: int = 0, *, local_ip: str = "127.0.0.1") -> None:
+        self._sbc = ("127.0.0.1", sbc_port)
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+>       self._sock.bind((local_ip, local_port))
+E       OSError: [Errno 98] Address already in use
+
+tests/integration/b2bua/test_b2bua.py:971: OSError
+________ test_b2bua_invite_replaces_early_only_rejects_confirmed_dialog ________
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+
+    def test_b2bua_invite_replaces_early_only_rejects_confirmed_dialog(sbc_engine, ports):
+        caller = _RawSipPeer(ports.sbc_port)
+>       callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1599: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <integration.b2bua.test_b2bua._RawSipPeer object at 0xffff90a3ec50>
+sbc_port = 5060, local_port = 5061
+
+    def __init__(self, sbc_port: int, local_port: int = 0, *, local_ip: str = "127.0.0.1") -> None:
+        self._sbc = ("127.0.0.1", sbc_port)
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+>       self._sock.bind((local_ip, local_port))
+E       OSError: [Errno 98] Address already in use
+
+tests/integration/b2bua/test_b2bua.py:971: OSError
+_____ test_b2bua_invite_replaces_cancel_200_race_acks_then_byes_old_dialog _____
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+
+    def test_b2bua_invite_replaces_cancel_200_race_acks_then_byes_old_dialog(sbc_engine, ports):
+        caller = _RawSipPeer(ports.sbc_port)
+>       callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1621: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <integration.b2bua.test_b2bua._RawSipPeer object at 0xffff90d9ceb0>
+sbc_port = 5060, local_port = 5061
+
+    def __init__(self, sbc_port: int, local_port: int = 0, *, local_ip: str = "127.0.0.1") -> None:
+        self._sbc = ("127.0.0.1", sbc_port)
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+>       self._sock.bind((local_ip, local_port))
+E       OSError: [Errno 98] Address already in use
+
+tests/integration/b2bua/test_b2bua.py:971: OSError
+____________ test_b2bua_transfer_chain_logged_and_reported_to_stub _____________
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+routes_stub_server = <integration.conftest.RoutesStubServer object at 0xffff9222f380>
+
+    @pytest.mark.requires_stub
+    def test_b2bua_transfer_chain_logged_and_reported_to_stub(sbc_engine, ports, routes_stub_server):
+        event_start = routes_stub_server.event_count()
+>       transfer = _run_transfer_chain(sbc_engine, ports)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1841: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/integration/b2bua/test_b2bua.py:1809: in _run_transfer_chain
+    uas = _RawUas(ports.callee_port)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <integration.b2bua.test_b2bua._RawUas object at 0xffff909e17f0>
+port = 5061, status = 200
+
+    def __init__(self, port: int, status: int = 200) -> None:
+        self._status = status
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+>       self._sock.bind(("127.0.0.1", port))
+E       OSError: [Errno 98] Address already in use
+
+tests/integration/b2bua/test_b2bua.py:1671: OSError
+______________________ test_b2bua_callee_rejection_logged ______________________
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+
+    def test_b2bua_callee_rejection_logged(sbc_engine, ports):
+        """A callee that rejects the INVITE is relayed to the caller, and the engine log says why setup failed."""
+        if sbc_engine.process is None:
+            pytest.skip("asserts on the log of the engine this suite spawned")
+        start = len(sbc_engine.log_lines)
+>       uas = _RawUas(ports.callee_port, status=404)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1895: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <integration.b2bua.test_b2bua._RawUas object at 0xffff909e5090>
+port = 5061, status = 404
+
+    def __init__(self, port: int, status: int = 200) -> None:
+        self._status = status
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+>       self._sock.bind(("127.0.0.1", port))
+E       OSError: [Errno 98] Address already in use
+
+tests/integration/b2bua/test_b2bua.py:1671: OSError
+______________ test_b2bua_rtp_source_latching[source-validation] _______________
+
+sipp_binary = PosixPath('/usr/bin/sipp')
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+render_scenario = <function render_scenario.<locals>._render at 0xffff90cca770>
+tmp_path = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_rtp_source_latching0')
+scenario = 'source-validation'
+
+    @pytest.mark.parametrize(
+        "scenario", ["source-validation", "inactive-resume", "reinvite-ip", "update-ip", "reinvite-codec", "update-codec"]
+    )
+    def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenario, tmp_path, scenario):
+        with ExitStack() as stack:
+            caller = _RawSipPeer(ports.sbc_port)
+            stack.callback(caller.close)
+    
+            rtp_sockets = []
+    
+            def bind_rtp(ip=ports.local_ip, port=0):
+                sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                sock.bind((ip, port))
+                sock.settimeout(2)
+                rtp_sockets.append(sock)
+                return sock
+    
+            caller_rtp = bind_rtp()
+            callee_rtp = bind_rtp()
+            caller_port = caller_rtp.getsockname()[1]
+            callee_xml = render_scenario(
+                "callee.xml.j2", scenario_name=scenario, rtp_sink_port=callee_rtp.getsockname()[1], timed_probes=[]
+            )
+            sipp_trace = tmp_path / "callee-messages.log"
+            sipp = start_sipp(
+                sipp_binary, callee_xml, None, ports.local_ip, ports.callee_port, ports.callee_media_port, sipp_trace
+            )
+            stack.callback(stop_sipp, sipp)
+            time.sleep(1)  # Match the SIPp pair fixture's listener startup delay.
+            if sipp.poll() is not None:
+                output, _ = sipp.communicate()
+>               pytest.fail(f"callee SIPp exited early ({sipp.returncode}):\n{output}")
+E               Failed: callee SIPp exited early (254):
+E               2026-12-09	12:31:17.139130	1796812277.139130: Unable to bind main socket, errno = 98 (Address already in use)
+E               2026-12-09	12:31:17.139130	1796812277.139130: Unable to bind main socket, errno = 98 (Address already in use)
+E               ------------------------------ Scenario Screen -------- [1-9]: Change Screen --
+E                 Port   Total-time  Total-calls  Transport
+E                 0          0.00 s            0  UDP
+E               
+E                 0 new calls during 0.000 s period       0 ms scheduler resolution            
+E                 0 calls                                 Peak was 0 calls, after 0 s
+E                 0 Running, 0 Paused, 0 Woken up
+E                 0 dead call msg (discarded)           
+E                 1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E                 1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E               
+E                                                Messages  Retrans   Timeout   Unexpected-Msg
+E               0 :  ----------> INVITE             0         0         0         0                  
+E               
+E               1 :  <---------- 180                0         0                                      
+E               2 :  <---------- 200                0         0         0                            
+E               3 :  ----------> ACK         E-RTD1 0         0         0         0                  
+E               
+E               4 :  ----------> BYE                0         0         0         0                  
+E               
+E               5 :  <---------- 200                0         0                                      
+E               ------------------------------ Test Terminated --------------------------------
+E               ----------------------------- Statistics Screen ------- [1-9]: Change Screen --
+E                 Start Time             | 2026-12-09	12:31:17.138909	1796812277.138909         
+E                 Last Reset Time        | 2026-12-09	12:31:17.138909	1796812277.138909         
+E                 Current Time           | 2026-12-09	12:31:17.139151	1796812277.139151         
+E               -------------------------+---------------------------+--------------------------
+E                 Counter Name           | Periodic value            | Cumulative value
+E               -------------------------+---------------------------+--------------------------
+E                 Elapsed Time           | 00:00:00:000000           | 00:00:00:000000          
+E                 Call Rate              |    0.000 cps              |    0.000 cps             
+E               -------------------------+---------------------------+--------------------------
+E                 Incoming calls created |        0                  |        0                 
+E                 Outgoing calls created |        0                  |        0                 
+E                 Total Calls created    |                           |        0                 
+E                 Current Calls          |        0                  |                          
+E               -------------------------+---------------------------+--------------------------
+E                 Successful call        |        0                  |        0                 
+E                 Failed call            |        0                  |        0                 
+E               -------------------------+---------------------------+--------------------------
+E                 Response Time 1        | 00:00:00:000000           | 00:00:00:000000          
+E                 Call Length            | 00:00:00:000000           | 00:00:00:000000          
+E               ------------------------------ Test Terminated --------------------------------
+
+tests/integration/b2bua/test_b2bua.py:1952: Failed
+_______________ test_b2bua_rtp_source_latching[inactive-resume] ________________
+
+sipp_binary = PosixPath('/usr/bin/sipp')
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+render_scenario = <function render_scenario.<locals>._render at 0xffff90cc8f60>
+tmp_path = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_rtp_source_latching1')
+scenario = 'inactive-resume'
+
+    @pytest.mark.parametrize(
+        "scenario", ["source-validation", "inactive-resume", "reinvite-ip", "update-ip", "reinvite-codec", "update-codec"]
+    )
+    def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenario, tmp_path, scenario):
+        with ExitStack() as stack:
+            caller = _RawSipPeer(ports.sbc_port)
+            stack.callback(caller.close)
+    
+            rtp_sockets = []
+    
+            def bind_rtp(ip=ports.local_ip, port=0):
+                sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                sock.bind((ip, port))
+                sock.settimeout(2)
+                rtp_sockets.append(sock)
+                return sock
+    
+            caller_rtp = bind_rtp()
+            callee_rtp = bind_rtp()
+            caller_port = caller_rtp.getsockname()[1]
+            callee_xml = render_scenario(
+                "callee.xml.j2", scenario_name=scenario, rtp_sink_port=callee_rtp.getsockname()[1], timed_probes=[]
+            )
+            sipp_trace = tmp_path / "callee-messages.log"
+            sipp = start_sipp(
+                sipp_binary, callee_xml, None, ports.local_ip, ports.callee_port, ports.callee_media_port, sipp_trace
+            )
+            stack.callback(stop_sipp, sipp)
+            time.sleep(1)  # Match the SIPp pair fixture's listener startup delay.
+            if sipp.poll() is not None:
+                output, _ = sipp.communicate()
+>               pytest.fail(f"callee SIPp exited early ({sipp.returncode}):\n{output}")
+E               Failed: callee SIPp exited early (254):
+E               2026-12-09	12:31:18.181639	1796812278.181639: Unable to bind main socket, errno = 98 (Address already in use)
+E               2026-12-09	12:31:18.181639	1796812278.181639: Unable to bind main socket, errno = 98 (Address already in use)
+E               ------------------------------ Scenario Screen -------- [1-9]: Change Screen --
+E                 Port   Total-time  Total-calls  Transport
+E                 0          0.00 s            0  UDP
+E               
+E                 0 new calls during 0.000 s period       0 ms scheduler resolution            
+E                 0 calls                                 Peak was 0 calls, after 0 s
+E                 0 Running, 0 Paused, 0 Woken up
+E                 0 dead call msg (discarded)           
+E                 1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E                 1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E               
+E                                                Messages  Retrans   Timeout   Unexpected-Msg
+E               0 :  ----------> INVITE             0         0         0         0                  
+E               
+E               1 :  <---------- 180                0         0                                      
+E               2 :  <---------- 200                0         0         0                            
+E               3 :  ----------> ACK         E-RTD1 0         0         0         0                  
+E               
+E               4 :  ----------> BYE                0         0         0         0                  
+E               
+E               5 :  <---------- 200                0         0                                      
+E               ------------------------------ Test Terminated --------------------------------
+E               ----------------------------- Statistics Screen ------- [1-9]: Change Screen --
+E                 Start Time             | 2026-12-09	12:31:18.181386	1796812278.181386         
+E                 Last Reset Time        | 2026-12-09	12:31:18.181386	1796812278.181386         
+E                 Current Time           | 2026-12-09	12:31:18.181664	1796812278.181664         
+E               -------------------------+---------------------------+--------------------------
+E                 Counter Name           | Periodic value            | Cumulative value
+E               -------------------------+---------------------------+--------------------------
+E                 Elapsed Time           | 00:00:00:000000           | 00:00:00:000000          
+E                 Call Rate              |    0.000 cps              |    0.000 cps             
+E               -------------------------+---------------------------+--------------------------
+E                 Incoming calls created |        0                  |        0                 
+E                 Outgoing calls created |        0                  |        0                 
+E                 Total Calls created    |                           |        0                 
+E                 Current Calls          |        0                  |                          
+E               -------------------------+---------------------------+--------------------------
+E                 Successful call        |        0                  |        0                 
+E                 Failed call            |        0                  |        0                 
+E               -------------------------+---------------------------+--------------------------
+E                 Response Time 1        | 00:00:00:000000           | 00:00:00:000000          
+E                 Call Length            | 00:00:00:000000           | 00:00:00:000000          
+E               ------------------------------ Test Terminated --------------------------------
+
+tests/integration/b2bua/test_b2bua.py:1952: Failed
+_________________ test_b2bua_rtp_source_latching[reinvite-ip] __________________
+
+sipp_binary = PosixPath('/usr/bin/sipp')
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+render_scenario = <function render_scenario.<locals>._render at 0xffff90cc81a0>
+tmp_path = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_rtp_source_latching2')
+scenario = 'reinvite-ip'
+
+    @pytest.mark.parametrize(
+        "scenario", ["source-validation", "inactive-resume", "reinvite-ip", "update-ip", "reinvite-codec", "update-codec"]
+    )
+    def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenario, tmp_path, scenario):
+        with ExitStack() as stack:
+            caller = _RawSipPeer(ports.sbc_port)
+            stack.callback(caller.close)
+    
+            rtp_sockets = []
+    
+            def bind_rtp(ip=ports.local_ip, port=0):
+                sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                sock.bind((ip, port))
+                sock.settimeout(2)
+                rtp_sockets.append(sock)
+                return sock
+    
+            caller_rtp = bind_rtp()
+            callee_rtp = bind_rtp()
+            caller_port = caller_rtp.getsockname()[1]
+            callee_xml = render_scenario(
+                "callee.xml.j2", scenario_name=scenario, rtp_sink_port=callee_rtp.getsockname()[1], timed_probes=[]
+            )
+            sipp_trace = tmp_path / "callee-messages.log"
+            sipp = start_sipp(
+                sipp_binary, callee_xml, None, ports.local_ip, ports.callee_port, ports.callee_media_port, sipp_trace
+            )
+            stack.callback(stop_sipp, sipp)
+            time.sleep(1)  # Match the SIPp pair fixture's listener startup delay.
+            if sipp.poll() is not None:
+                output, _ = sipp.communicate()
+>               pytest.fail(f"callee SIPp exited early ({sipp.returncode}):\n{output}")
+E               Failed: callee SIPp exited early (254):
+E               2026-12-09	12:31:19.223022	1796812279.223022: Unable to bind main socket, errno = 98 (Address already in use)
+E               2026-12-09	12:31:19.223022	1796812279.223022: Unable to bind main socket, errno = 98 (Address already in use)
+E               ------------------------------ Scenario Screen -------- [1-9]: Change Screen --
+E                 Port   Total-time  Total-calls  Transport
+E                 0          0.00 s            0  UDP
+E               
+E                 0 new calls during 0.000 s period       0 ms scheduler resolution            
+E                 0 calls                                 Peak was 0 calls, after 0 s
+E                 0 Running, 0 Paused, 0 Woken up
+E                 0 dead call msg (discarded)           
+E                 1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E                 1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E               
+E                                                Messages  Retrans   Timeout   Unexpected-Msg
+E               0 :  ----------> INVITE             0         0         0         0                  
+E               
+E               1 :  <---------- 180                0         0                                      
+E               2 :  <---------- 200                0         0         0                            
+E               3 :  ----------> ACK         E-RTD1 0         0         0         0                  
+E               
+E               4 :  ----------> BYE                0         0         0         0                  
+E               
+E               5 :  <---------- 200                0         0                                      
+E               ------------------------------ Test Terminated --------------------------------
+E               ----------------------------- Statistics Screen ------- [1-9]: Change Screen --
+E                 Start Time             | 2026-12-09	12:31:19.222824	1796812279.222824         
+E                 Last Reset Time        | 2026-12-09	12:31:19.222824	1796812279.222824         
+E                 Current Time           | 2026-12-09	12:31:19.223041	1796812279.223041         
+E               -------------------------+---------------------------+--------------------------
+E                 Counter Name           | Periodic value            | Cumulative value
+E               -------------------------+---------------------------+--------------------------
+E                 Elapsed Time           | 00:00:00:000000           | 00:00:00:000000          
+E                 Call Rate              |    0.000 cps              |    0.000 cps             
+E               -------------------------+---------------------------+--------------------------
+E                 Incoming calls created |        0                  |        0                 
+E                 Outgoing calls created |        0                  |        0                 
+E                 Total Calls created    |                           |        0                 
+E                 Current Calls          |        0                  |                          
+E               -------------------------+---------------------------+--------------------------
+E                 Successful call        |        0                  |        0                 
+E                 Failed call            |        0                  |        0                 
+E               -------------------------+---------------------------+--------------------------
+E                 Response Time 1        | 00:00:00:000000           | 00:00:00:000000          
+E                 Call Length            | 00:00:00:000000           | 00:00:00:000000          
+E               ------------------------------ Test Terminated --------------------------------
+
+tests/integration/b2bua/test_b2bua.py:1952: Failed
+__________________ test_b2bua_rtp_source_latching[update-ip] ___________________
+
+sipp_binary = PosixPath('/usr/bin/sipp')
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+render_scenario = <function render_scenario.<locals>._render at 0xffff90cca1f0>
+tmp_path = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_rtp_source_latching3')
+scenario = 'update-ip'
+
+    @pytest.mark.parametrize(
+        "scenario", ["source-validation", "inactive-resume", "reinvite-ip", "update-ip", "reinvite-codec", "update-codec"]
+    )
+    def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenario, tmp_path, scenario):
+        with ExitStack() as stack:
+            caller = _RawSipPeer(ports.sbc_port)
+            stack.callback(caller.close)
+    
+            rtp_sockets = []
+    
+            def bind_rtp(ip=ports.local_ip, port=0):
+                sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                sock.bind((ip, port))
+                sock.settimeout(2)
+                rtp_sockets.append(sock)
+                return sock
+    
+            caller_rtp = bind_rtp()
+            callee_rtp = bind_rtp()
+            caller_port = caller_rtp.getsockname()[1]
+            callee_xml = render_scenario(
+                "callee.xml.j2", scenario_name=scenario, rtp_sink_port=callee_rtp.getsockname()[1], timed_probes=[]
+            )
+            sipp_trace = tmp_path / "callee-messages.log"
+            sipp = start_sipp(
+                sipp_binary, callee_xml, None, ports.local_ip, ports.callee_port, ports.callee_media_port, sipp_trace
+            )
+            stack.callback(stop_sipp, sipp)
+            time.sleep(1)  # Match the SIPp pair fixture's listener startup delay.
+            if sipp.poll() is not None:
+                output, _ = sipp.communicate()
+>               pytest.fail(f"callee SIPp exited early ({sipp.returncode}):\n{output}")
+E               Failed: callee SIPp exited early (254):
+E               2026-12-09	12:31:20.273116	1796812280.273116: Unable to bind main socket, errno = 98 (Address already in use)
+E               2026-12-09	12:31:20.273116	1796812280.273116: Unable to bind main socket, errno = 98 (Address already in use)
+E               ------------------------------ Scenario Screen -------- [1-9]: Change Screen --
+E                 Port   Total-time  Total-calls  Transport
+E                 0          0.00 s            0  UDP
+E               
+E                 0 new calls during 0.000 s period       0 ms scheduler resolution            
+E                 0 calls                                 Peak was 0 calls, after 0 s
+E                 0 Running, 0 Paused, 0 Woken up
+E                 0 dead call msg (discarded)           
+E                 1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E                 1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E               
+E                                                Messages  Retrans   Timeout   Unexpected-Msg
+E               0 :  ----------> INVITE             0         0         0         0                  
+E               
+E               1 :  <---------- 180                0         0                                      
+E               2 :  <---------- 200                0         0         0                            
+E               3 :  ----------> ACK         E-RTD1 0         0         0         0                  
+E               
+E               4 :  ----------> BYE                0         0         0         0                  
+E               
+E               5 :  <---------- 200                0         0                                      
+E               ------------------------------ Test Terminated --------------------------------
+E               ----------------------------- Statistics Screen ------- [1-9]: Change Screen --
+E                 Start Time             | 2026-12-09	12:31:20.272886	1796812280.272886         
+E                 Last Reset Time        | 2026-12-09	12:31:20.272886	1796812280.272886         
+E                 Current Time           | 2026-12-09	12:31:20.273135	1796812280.273135         
+E               -------------------------+---------------------------+--------------------------
+E                 Counter Name           | Periodic value            | Cumulative value
+E               -------------------------+---------------------------+--------------------------
+E                 Elapsed Time           | 00:00:00:000000           | 00:00:00:000000          
+E                 Call Rate              |    0.000 cps              |    0.000 cps             
+E               -------------------------+---------------------------+--------------------------
+E                 Incoming calls created |        0                  |        0                 
+E                 Outgoing calls created |        0                  |        0                 
+E                 Total Calls created    |                           |        0                 
+E                 Current Calls          |        0                  |                          
+E               -------------------------+---------------------------+--------------------------
+E                 Successful call        |        0                  |        0                 
+E                 Failed call            |        0                  |        0                 
+E               -------------------------+---------------------------+--------------------------
+E                 Response Time 1        | 00:00:00:000000           | 00:00:00:000000          
+E                 Call Length            | 00:00:00:000000           | 00:00:00:000000          
+E               ------------------------------ Test Terminated --------------------------------
+
+tests/integration/b2bua/test_b2bua.py:1952: Failed
+________________ test_b2bua_rtp_source_latching[reinvite-codec] ________________
+
+sipp_binary = PosixPath('/usr/bin/sipp')
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+render_scenario = <function render_scenario.<locals>._render at 0xffff90ccb060>
+tmp_path = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_rtp_source_latching4')
+scenario = 'reinvite-codec'
+
+    @pytest.mark.parametrize(
+        "scenario", ["source-validation", "inactive-resume", "reinvite-ip", "update-ip", "reinvite-codec", "update-codec"]
+    )
+    def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenario, tmp_path, scenario):
+        with ExitStack() as stack:
+            caller = _RawSipPeer(ports.sbc_port)
+            stack.callback(caller.close)
+    
+            rtp_sockets = []
+    
+            def bind_rtp(ip=ports.local_ip, port=0):
+                sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                sock.bind((ip, port))
+                sock.settimeout(2)
+                rtp_sockets.append(sock)
+                return sock
+    
+            caller_rtp = bind_rtp()
+            callee_rtp = bind_rtp()
+            caller_port = caller_rtp.getsockname()[1]
+            callee_xml = render_scenario(
+                "callee.xml.j2", scenario_name=scenario, rtp_sink_port=callee_rtp.getsockname()[1], timed_probes=[]
+            )
+            sipp_trace = tmp_path / "callee-messages.log"
+            sipp = start_sipp(
+                sipp_binary, callee_xml, None, ports.local_ip, ports.callee_port, ports.callee_media_port, sipp_trace
+            )
+            stack.callback(stop_sipp, sipp)
+            time.sleep(1)  # Match the SIPp pair fixture's listener startup delay.
+            if sipp.poll() is not None:
+                output, _ = sipp.communicate()
+>               pytest.fail(f"callee SIPp exited early ({sipp.returncode}):\n{output}")
+E               Failed: callee SIPp exited early (254):
+E               2026-12-09	12:31:21.316937	1796812281.316937: Unable to bind main socket, errno = 98 (Address already in use)
+E               2026-12-09	12:31:21.316937	1796812281.316937: Unable to bind main socket, errno = 98 (Address already in use)
+E               ------------------------------ Scenario Screen -------- [1-9]: Change Screen --
+E                 Port   Total-time  Total-calls  Transport
+E                 0          0.00 s            0  UDP
+E               
+E                 0 new calls during 0.000 s period       0 ms scheduler resolution            
+E                 0 calls                                 Peak was 0 calls, after 0 s
+E                 0 Running, 0 Paused, 0 Woken up
+E                 0 dead call msg (discarded)           
+E                 1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E                 1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E               
+E                                                Messages  Retrans   Timeout   Unexpected-Msg
+E               0 :  ----------> INVITE             0         0         0         0                  
+E               
+E               1 :  <---------- 180                0         0                                      
+E               2 :  <---------- 200                0         0         0                            
+E               3 :  ----------> ACK         E-RTD1 0         0         0         0                  
+E               
+E               4 :  ----------> BYE                0         0         0         0                  
+E               
+E               5 :  <---------- 200                0         0                                      
+E               ------------------------------ Test Terminated --------------------------------
+E               ----------------------------- Statistics Screen ------- [1-9]: Change Screen --
+E                 Start Time             | 2026-12-09	12:31:21.316751	1796812281.316751         
+E                 Last Reset Time        | 2026-12-09	12:31:21.316751	1796812281.316751         
+E                 Current Time           | 2026-12-09	12:31:21.316955	1796812281.316955         
+E               -------------------------+---------------------------+--------------------------
+E                 Counter Name           | Periodic value            | Cumulative value
+E               -------------------------+---------------------------+--------------------------
+E                 Elapsed Time           | 00:00:00:000000           | 00:00:00:000000          
+E                 Call Rate              |    0.000 cps              |    0.000 cps             
+E               -------------------------+---------------------------+--------------------------
+E                 Incoming calls created |        0                  |        0                 
+E                 Outgoing calls created |        0                  |        0                 
+E                 Total Calls created    |                           |        0                 
+E                 Current Calls          |        0                  |                          
+E               -------------------------+---------------------------+--------------------------
+E                 Successful call        |        0                  |        0                 
+E                 Failed call            |        0                  |        0                 
+E               -------------------------+---------------------------+--------------------------
+E                 Response Time 1        | 00:00:00:000000           | 00:00:00:000000          
+E                 Call Length            | 00:00:00:000000           | 00:00:00:000000          
+E               ------------------------------ Test Terminated --------------------------------
+
+tests/integration/b2bua/test_b2bua.py:1952: Failed
+_________________ test_b2bua_rtp_source_latching[update-codec] _________________
+
+sipp_binary = PosixPath('/usr/bin/sipp')
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...lied 2 SIP user(s)', '[2026:12:09 12:31:16.253] [33506] [info] [app] SBC running: SIP on 127.0.0.1:5060'], log_start=0)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+render_scenario = <function render_scenario.<locals>._render at 0xffff90d3c040>
+tmp_path = PosixPath('/tmp/pytest-of-oric/pytest-4/test_b2bua_rtp_source_latching5')
+scenario = 'update-codec'
+
+    @pytest.mark.parametrize(
+        "scenario", ["source-validation", "inactive-resume", "reinvite-ip", "update-ip", "reinvite-codec", "update-codec"]
+    )
+    def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenario, tmp_path, scenario):
+        with ExitStack() as stack:
+            caller = _RawSipPeer(ports.sbc_port)
+            stack.callback(caller.close)
+    
+            rtp_sockets = []
+    
+            def bind_rtp(ip=ports.local_ip, port=0):
+                sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                sock.bind((ip, port))
+                sock.settimeout(2)
+                rtp_sockets.append(sock)
+                return sock
+    
+            caller_rtp = bind_rtp()
+            callee_rtp = bind_rtp()
+            caller_port = caller_rtp.getsockname()[1]
+            callee_xml = render_scenario(
+                "callee.xml.j2", scenario_name=scenario, rtp_sink_port=callee_rtp.getsockname()[1], timed_probes=[]
+            )
+            sipp_trace = tmp_path / "callee-messages.log"
+            sipp = start_sipp(
+                sipp_binary, callee_xml, None, ports.local_ip, ports.callee_port, ports.callee_media_port, sipp_trace
+            )
+            stack.callback(stop_sipp, sipp)
+            time.sleep(1)  # Match the SIPp pair fixture's listener startup delay.
+            if sipp.poll() is not None:
+                output, _ = sipp.communicate()
+>               pytest.fail(f"callee SIPp exited early ({sipp.returncode}):\n{output}")
+E               Failed: callee SIPp exited early (254):
+E               2026-12-09	12:31:22.356047	1796812282.356047: Unable to bind main socket, errno = 98 (Address already in use)
+E               2026-12-09	12:31:22.356047	1796812282.356047: Unable to bind main socket, errno = 98 (Address already in use)
+E               ------------------------------ Scenario Screen -------- [1-9]: Change Screen --
+E                 Port   Total-time  Total-calls  Transport
+E                 0          0.00 s            0  UDP
+E               
+E                 0 new calls during 0.000 s period       0 ms scheduler resolution            
+E                 0 calls                                 Peak was 0 calls, after 0 s
+E                 0 Running, 0 Paused, 0 Woken up
+E                 0 dead call msg (discarded)           
+E                 1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E                 1 open sockets                          0/0/0 UDP errors (send/recv/cong)
+E               
+E                                                Messages  Retrans   Timeout   Unexpected-Msg
+E               0 :  ----------> INVITE             0         0         0         0                  
+E               
+E               1 :  <---------- 180                0         0                                      
+E               2 :  <---------- 200                0         0         0                            
+E               3 :  ----------> ACK         E-RTD1 0         0         0         0                  
+E               
+E               4 :  ----------> BYE                0         0         0         0                  
+E               
+E               5 :  <---------- 200                0         0                                      
+E               ------------------------------ Test Terminated --------------------------------
+E               ----------------------------- Statistics Screen ------- [1-9]: Change Screen --
+E                 Start Time             | 2026-12-09	12:31:22.355766	1796812282.355766         
+E                 Last Reset Time        | 2026-12-09	12:31:22.355766	1796812282.355766         
+E                 Current Time           | 2026-12-09	12:31:22.356070	1796812282.356070         
+E               -------------------------+---------------------------+--------------------------
+E                 Counter Name           | Periodic value            | Cumulative value
+E               -------------------------+---------------------------+--------------------------
+E                 Elapsed Time           | 00:00:00:000000           | 00:00:00:000000          
+E                 Call Rate              |    0.000 cps              |    0.000 cps             
+E               -------------------------+---------------------------+--------------------------
+E                 Incoming calls created |        0                  |        0                 
+E                 Outgoing calls created |        0                  |        0                 
+E                 Total Calls created    |                           |        0                 
+E                 Current Calls          |        0                  |                          
+E               -------------------------+---------------------------+--------------------------
+E                 Successful call        |        0                  |        0                 
+E                 Failed call            |        0                  |        0                 
+E               -------------------------+---------------------------+--------------------------
+E                 Response Time 1        | 00:00:00:000000           | 00:00:00:000000          
+E                 Call Length            | 00:00:00:000000           | 00:00:00:000000          
+E               ------------------------------ Test Terminated --------------------------------
+
+tests/integration/b2bua/test_b2bua.py:1952: Failed
+---------------------------- Captured log teardown -----------------------------
+INFO     integration:conftest.py:481 stopping SbcEngine...
+=========================== short test summary info ============================
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_normal_call_during_burst[source-limits]
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_established_call_survives_throttling[source-limits]
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_register_throttling_isolated_from_invite[source-limits]
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_admitted_udp_invite_retransmission[two-invite-tokens]
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_confirmed_dialog_terminates_old_call_with_bye
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_destination_acceptance_ends_old_call_before_replacement_ack
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_early_uac_dialog_forwards_replaces_and_cancels_old_invite
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_early_uas_dialog_is_rejected_and_original_completes
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_rejected_invite_replaces_preserves_confirmed_old_call[busy]
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_rejected_invite_replaces_preserves_confirmed_old_call[dialog-does-not-exist]
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_early_only_rejects_confirmed_dialog
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_cancel_200_race_acks_then_byes_old_dialog
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_transfer_chain_logged_and_reported_to_stub
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_callee_rejection_logged
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[source-validation]
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[inactive-resume]
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[reinvite-ip]
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[update-ip]
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[reinvite-codec]
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[update-codec]
+=========== 20 failed, 59 passed, 1 deselected in 289.30s (0:04:49) ============
+error: Recipe `test-b2bua` failed with exit code 1
