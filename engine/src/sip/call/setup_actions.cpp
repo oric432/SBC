@@ -90,6 +90,7 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
         return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
     }
     const auto& target = route.targets.at(candidate_index);
+    const bool has_successor = candidate_index + 1 < route.targets.size();
 
     std::string target_address = target.address;
     int target_port = target.port;
@@ -102,7 +103,7 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
                 "[{}] registered route target {} has no active binding",
                 session_.call_id(),
                 target.address);
-            return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
+            return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}, .try_next_candidate_ = has_successor};
         }
         target_address = binding->source_address_;
         target_port = binding->source_port_;
@@ -122,7 +123,7 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
             request_uri,
             target_address,
             target_port);
-        return {.kind_ = RouteResolution::Kind::kLoop, .attempt_ = {}};
+        return {.kind_ = RouteResolution::Kind::kLoop, .attempt_ = {}, .try_next_candidate_ = has_successor};
     }
 
     std::optional<Protocols::SupportedCodec> required_codec;
@@ -139,7 +140,11 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
                 session_.call_id(),
                 request_uri,
                 *target.codec);
-            return {.kind_ = RouteResolution::Kind::kCodecMismatch, .attempt_ = {}};
+            return {
+                .kind_ = RouteResolution::Kind::kCodecMismatch,
+                .attempt_ = {},
+                .try_next_candidate_ = has_successor,
+            };
         }
         const pjmedia_sdp_session* caller_offer = Sdp::parse(session_.pool(), session_.caller_offer_sdp());
         const auto offered = Sdp::extract_all_audio_codecs(caller_offer);
@@ -151,7 +156,11 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
                 session_.call_id(),
                 request_uri,
                 supported->name_);
-            return {.kind_ = RouteResolution::Kind::kCodecMismatch, .attempt_ = {}};
+            return {
+                .kind_ = RouteResolution::Kind::kCodecMismatch,
+                .attempt_ = {},
+                .try_next_candidate_ = has_successor,
+            };
         }
         required_codec = *supported;
     }
@@ -169,7 +178,7 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
                 .destination_ = dest,
                 .required_codec_ = required_codec,
                 .failoverable_ = target.kind != Protocols::SipRouteTargetKind::kRegistered,
-                .has_successor_ = candidate_index + 1 < route.targets.size(),
+                .has_successor_ = has_successor,
             },
     };
 }
@@ -224,10 +233,18 @@ void SetupActions::route_rejected() {
     Inv::answer(session_.inv_caller(), PJSIP_SC_FORBIDDEN);
 }
 void SetupActions::routing_loop_detected() {
+    if (last_attempt_failure_) {
+        route_failed();
+        return;
+    }
     note_failure(Protocols::CallStatus::kFailed, "routing loop detected");
     Inv::answer(session_.inv_caller(), PJSIP_SC_LOOP_DETECTED);
 }
 void SetupActions::codec_mismatch_detected() {
+    if (last_attempt_failure_) {
+        route_failed();
+        return;
+    }
     note_failure(Protocols::CallStatus::kFailed, "no codec in common with the route");
     Inv::answer(session_.inv_caller(), PJSIP_SC_NOT_ACCEPTABLE_HERE);
 }

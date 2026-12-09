@@ -471,6 +471,37 @@ TEST_CASE("Setup failover depends on whether progress was relayed", "[setup_sm]"
     }
 }
 
+TEST_CASE("Setup skips unusable route candidates", "[setup_sm]") {
+    MockSetupActions actions;
+    actions.route_resolutions_ = {
+        {
+            .kind_ = RouteResolution::Kind::kFound,
+            .attempt_ = {.destination_ = "first", .required_codec_ = std::nullopt},
+        },
+        {.kind_ = RouteResolution::Kind::kLoop, .attempt_ = {}, .try_next_candidate_ = true},
+        {.kind_ = RouteResolution::Kind::kCodecMismatch, .attempt_ = {}, .try_next_candidate_ = true},
+        {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}, .try_next_candidate_ = true},
+        {
+            .kind_ = RouteResolution::Kind::kFound,
+            .attempt_ = {.destination_ = "backup", .required_codec_ = std::nullopt},
+        },
+    };
+    SetupSmRunner runner(actions, "setup");
+    REQUIRE(runner.process_event(Setup::Requested{}));
+    REQUIRE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kRolledBack}));
+    CHECK_FALSE(runner.is_done());
+    CHECK(
+        actions.calls_ == std::vector<std::string>{
+                              "begin_setup",
+                              "resolve_route:0",
+                              "start_exchange:first",
+                              "resolve_route:1",
+                              "resolve_route:2",
+                              "resolve_route:3",
+                              "resolve_route:4",
+                              "start_exchange:backup"});
+}
+
 TEST_CASE("Setup stops retrying when route candidates are exhausted", "[setup_sm]") {
     MockSetupActions actions;
     actions.route_resolutions_ = {
