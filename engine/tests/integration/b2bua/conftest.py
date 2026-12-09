@@ -388,7 +388,7 @@ def run_sipp_failover(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[.
     ) -> None:
         sbc_engine.log_start = len(sbc_engine.log_lines)
         caller = None
-        first_target = _run_sipp(
+        first_target = start_sipp(
             sipp_binary,
             first_target_scenario,
             None,
@@ -397,7 +397,7 @@ def run_sipp_failover(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[.
             ports.callee_media_port,
             ignore_unexpected=True,
         )
-        second_target = _run_sipp(
+        second_target = start_sipp(
             sipp_binary,
             second_target_scenario,
             None,
@@ -412,7 +412,7 @@ def run_sipp_failover(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[.
                     output, _ = process.communicate()
                     pytest.fail(f"{role} sipp exited early ({process.returncode}):\n{output}")
 
-            caller = _run_sipp(
+            caller = start_sipp(
                 sipp_binary,
                 caller_scenario,
                 f"{ports.local_ip}:{ports.sbc_port}",
@@ -444,9 +444,9 @@ def run_sipp_failover(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[.
                     pytest.fail(f"second target sipp failed ({second_target.returncode}):\n{output}")
         finally:
             if caller is not None:
-                _stop(caller)
-            _stop(first_target)
-            _stop(second_target)
+                stop_sipp(caller)
+            stop_sipp(first_target)
+            stop_sipp(second_target)
 
         if caller is not None and caller.returncode != 0:
             pytest.fail(f"caller sipp failed ({caller.returncode}):\n{caller_output}\nSbcEngine log:\n{sbc_engine.log_tail()}")
