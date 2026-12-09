@@ -241,7 +241,10 @@ ExchangeOutcome SetupActions::start_exchange(const RouteAttempt& attempt) {
     if (!session_.create_exchange(attempt.destination_, attempt.required_codec_)) {
         return ExchangeOutcome::kFailed;
     }
-    static_cast<void>(session_.outbound_attempt_timer().arm(std::chrono::milliseconds(attempt.timeout_ms_)));
+    if (!session_.outbound_attempt_timer().arm(std::chrono::milliseconds(attempt.timeout_ms_))) {
+        session_.release_exchange();
+        return ExchangeOutcome::kFailed;
+    }
     const auto outcome = session_.exchange()->start(session_.caller_offer_sdp());
     if (outcome == ExchangeOutcome::kRetryableTransportFailure) {
         last_attempt_failure_ =

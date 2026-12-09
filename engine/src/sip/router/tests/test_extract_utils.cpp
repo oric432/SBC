@@ -29,12 +29,8 @@ struct CallSessionTestAccess {
         return session.hold_started_at_;
     }
 
-    static std::chrono::steady_clock::time_point outbound_attempt_timer_expiry(const CallSession& session) {
-        return session.outbound_attempt_timer_.timer_.expiry();
-    }
-
     static std::size_t outbound_attempt_timeout_count(const CallSession& session) {
-        return session.outbound_attempt_timer_.deadline_->timeout_count_;
+        return session.outbound_attempt_timer_.timeout_count_;
     }
 };
 
@@ -969,20 +965,19 @@ TEST_CASE("CallSession invalidates replaced outbound attempt generations", "[cal
     using namespace std::chrono_literals;
 
     const auto first_generation = session->outbound_attempt_timer().arm(1s);
-    CHECK(first_generation == 1);
-    CHECK(session->outbound_attempt_timer().is_current(first_generation));
-    CHECK(CallSessionTestAccess::outbound_attempt_timer_expiry(*session) > std::chrono::steady_clock::now());
+    REQUIRE(first_generation == 1);
+    CHECK(session->outbound_attempt_timer().is_current(first_generation.value_or(0)));
 
     session->discard_outbound_attempt();
-    CHECK_FALSE(session->outbound_attempt_timer().is_current(first_generation));
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(first_generation.value_or(0)));
 
     const auto second_generation = session->outbound_attempt_timer().arm(1s);
-    CHECK(second_generation == first_generation + 1);
-    CHECK_FALSE(session->outbound_attempt_timer().is_current(first_generation));
-    CHECK(session->outbound_attempt_timer().is_current(second_generation));
+    REQUIRE(second_generation == first_generation.value_or(0) + 1);
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(first_generation.value_or(0)));
+    CHECK(session->outbound_attempt_timer().is_current(second_generation.value_or(0)));
 
     session->outbound_attempt_timer().cancel();
-    CHECK_FALSE(session->outbound_attempt_timer().is_current(second_generation));
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(second_generation.value_or(0)));
 
     manager.schedule_remove("attempt-generation");
     manager.purge_scheduled();
@@ -1006,27 +1001,34 @@ TEST_CASE("CallSession reports only active outbound attempt deadlines", "[call_s
         &request);
 
     using namespace std::chrono_literals;
-    const auto generation = session->outbound_attempt_timer().arm(1ms);
-    CHECK(session->outbound_attempt_timer().is_current(generation));
-    ioc.run();
+    const pj_time_val no_wait{};
+    const auto superseded = session->outbound_attempt_timer().arm(0ms);
+    REQUIRE(superseded);
+    const auto generation = session->outbound_attempt_timer().arm(0ms);
+    REQUIRE(generation == superseded.value_or(0) + 1);
+    CHECK(session->outbound_attempt_timer().is_current(generation.value_or(0)));
+    REQUIRE(pjsip_endpt_handle_events(context.endpt_, &no_wait) == PJ_SUCCESS);
     CHECK(CallSessionTestAccess::outbound_attempt_timeout_count(*session) == 1);
 
-    ioc.restart();
-    const auto replacement = session->outbound_attempt_timer().arm(1ms);
+    const auto replacement = session->outbound_attempt_timer().arm(0ms);
+    REQUIRE(replacement);
     session->discard_outbound_attempt();
-    ioc.run();
-    CHECK_FALSE(session->outbound_attempt_timer().is_current(replacement));
+    REQUIRE(pjsip_endpt_handle_events(context.endpt_, &no_wait) == PJ_SUCCESS);
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(replacement.value_or(0)));
     CHECK(CallSessionTestAccess::outbound_attempt_timeout_count(*session) == 1);
 
-    ioc.restart();
-    const auto cancelled = session->outbound_attempt_timer().arm(1ms);
+    const auto cancelled = session->outbound_attempt_timer().arm(0ms);
+    REQUIRE(cancelled);
     session->outbound_attempt_timer().cancel();
-    ioc.run();
-    CHECK_FALSE(session->outbound_attempt_timer().is_current(cancelled));
+    REQUIRE(pjsip_endpt_handle_events(context.endpt_, &no_wait) == PJ_SUCCESS);
+    CHECK_FALSE(session->outbound_attempt_timer().is_current(cancelled.value_or(0)));
     CHECK(CallSessionTestAccess::outbound_attempt_timeout_count(*session) == 1);
 
+    const auto timer_count = pj_timer_heap_count(pjsip_endpt_get_timer_heap(context.endpt_));
+    REQUIRE(session->outbound_attempt_timer().arm(0ms));
     manager.schedule_remove("attempt-deadline");
     manager.purge_scheduled();
+    CHECK(pj_timer_heap_count(pjsip_endpt_get_timer_heap(context.endpt_)) == timer_count);
 }
 
 TEST_CASE("CallSession pauses RTP inactivity during hold and restarts it on resume", "[call_session][hold]") {

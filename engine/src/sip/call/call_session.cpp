@@ -47,7 +47,7 @@ CallSession::CallSession(
     , dialog_actions_(*this)
     , setup_sm_(setup_actions_, call_id_)
     , dialog_sm_(dialog_actions_, call_id_)
-    , outbound_attempt_timer_(executor, call_id_, [this](std::uint64_t generation) {
+    , outbound_attempt_timer_(ctx->endpt_, call_id_, [this](std::uint64_t generation) {
         setup_actions_.on_outbound_attempt_timeout(generation);
     }) {}
 
@@ -65,6 +65,7 @@ std::shared_ptr<MediaBridge> CallSession::make_media_bridge() const {
 }
 
 CallSession::~CallSession() {
+    outbound_attempt_timer_.cancel();
     hold_started_at_.reset();
     release_mod_data(inv_caller());
     release_mod_data(inv_callee());
