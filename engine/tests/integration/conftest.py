@@ -117,9 +117,9 @@ class RoutesStubServer:
     def __init__(self) -> None:
         self._routes: list[RouteRule] = []
         self._users: list[SipUserFixture] = []
+        self._events: list[dict[str, object]] = []
         self._lock = threading.Lock()
-        self._call_terminated: list[dict] = []
-        self._call_terminated_received = threading.Condition(self._lock)
+        self._events_received = threading.Condition(self._lock)
         stub = self
 
         class Handler(socketserver.BaseRequestHandler):
@@ -256,10 +256,10 @@ class RoutesStubServer:
                         } or not envelope.get(message_type):
                             continue
 
-                        if message_type == "call_terminated":
-                            with stub._call_terminated_received:
-                                stub._call_terminated.append(envelope["call_terminated"])
-                                stub._call_terminated_received.notify_all()
+                        with stub._events_received:
+                            stub._events.append(envelope)
+                            if message_type == "call_terminated":
+                                stub._events_received.notify_all()
 
                         ack = json.dumps(
                             {"type": "ack", "success": True}, separators=(",", ":")
@@ -304,12 +304,25 @@ class RoutesStubServer:
 
     def wait_for_call_terminated(self, call_id: str, timeout_s: float = 5.0) -> dict:
         def matching_event() -> dict | None:
-            return next((event for event in self._call_terminated if event["sip_call_id"] == call_id), None)
+            for envelope in self._events:
+                if envelope.get("type") == "call_terminated":
+                    event = envelope.get("call_terminated")
+                    if isinstance(event, dict) and event.get("sip_call_id") == call_id:
+                        return event
+            return None
 
-        with self._call_terminated_received:
-            event = self._call_terminated_received.wait_for(matching_event, timeout=timeout_s)
+        with self._events_received:
+            event = self._events_received.wait_for(matching_event, timeout=timeout_s)
         assert event is not None, f"timed out waiting for call_terminated for {call_id}"
         return event
+
+    def event_count(self) -> int:
+        with self._lock:
+            return len(self._events)
+
+    def events_since(self, index: int) -> list[dict[str, object]]:
+        with self._lock:
+            return list(self._events[index:])
 
     def stop(self) -> None:
         self._server.shutdown()
@@ -361,6 +374,14 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "`sip_users` seeding has no effect in this mode. Log-based "
             "assertions (`has_error_logs`/`log_tail`) trivially pass since "
             "there is nothing captured to check."
+        ),
+    )
+    parser.addoption(
+        "--demo",
+        action="store_true",
+        default=False,
+        help=(
+            "Use the demo control plane instead of the local websocket stub."
         ),
     )
 
@@ -427,9 +448,13 @@ def sbc_engine(
     routes_stub_server.set_users(sip_users)
 
     work_dir = tmp_path_factory.mktemp("sbc_engine")
+    ws_url = routes_stub_server.url
+    if request.config.getoption("--demo"):
+        live_backend_url = request.config.getoption("--live-backend-url").rstrip("/")
+        ws_url = f"{live_backend_url.replace('http://', 'ws://', 1)}/ws/engine"
     settings = {
         "sip": {"address": "127.0.0.1", "port": sip_port},
-        "control_plane": {"ws_url": routes_stub_server.url},
+        "control_plane": {"ws_url": ws_url},
         "registrar": {"min_expires_s": 60, "max_expires_s": 120},
     }
     for section, overrides in settings_overrides.items():
