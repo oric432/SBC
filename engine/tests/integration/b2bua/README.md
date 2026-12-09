@@ -78,19 +78,17 @@ separate dialed destinations so their state stays isolated.
 ## Setup failover policy and invariants
 
 Route targets are tried in their configured order. Each target has an
-independent setup deadline: `timeout_ms` is expressed in milliseconds, and an
+independent deadline for setup progress. `timeout_ms` is expressed in milliseconds, and an
 omitted or zero value uses the default of **4,000 ms**. A deadline that expires
-before progress is received ends that B-leg with `408` and proceeds to the next
+before progress is relayed ends that B-leg with `408` and proceeds to the next
 target, when one is available.
 
-Failover is deliberately limited to the pre-`18x` phase. Before the SBC
-receives any `180` or `183`, it tries the next SIP target after a timeout,
+Before the SBC relays a `180` or `183` to the caller, it tries the next SIP target after a timeout,
 transport failure, or one of these final responses: `408`, `500`, `502`,
-`503`, or `504`. Any other final response is terminal. Once a `180` or `183`
-has been received, no outcome can select a successor: the active target's
-final response or deadline is returned to the caller. This preserves the
-caller's early-dialog semantics; it never receives progress from one target
-and a final answer from another. Registered targets are also non-failoverable.
+`503`, or `504`. Any other final response is terminal. Relaying progress
+cancels the route target deadline and commits the call to the active target.
+That target can keep ringing beyond `timeout_ms` and still provide the final
+response. Registered targets are also non-failoverable.
 
 Every retry is a fresh outbound attempt. The failed B-leg is detached and its
 invite-session and dialog `mod_data` slots are cleared before a replacement
