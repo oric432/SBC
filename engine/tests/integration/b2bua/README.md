@@ -8,12 +8,27 @@ pytest + SIPp integration tests for the SBC's B2BUA call handling. See
 ```bash
 just test-b2bua          # from engine/
 just test-b2bua --show-engine-logs  # also stream the spawned engine's logs
+just test-b2bua --demo  # run against local PostgreSQL + control plane
+just test-b2bua --demo --interactive  # run the suite, then inspect its results in the UI
 ```
 
-This installs the Python dependencies declared in `../../pyproject.toml`,
-builds nothing itself (build the engine first with `just build-dev`), and
-runs pytest. It also checks that `sipp` is installed and has `CAP_NET_RAW`
-(needed for `play_pcap_audio`) and skips with instructions if not:
+Install SIPp and build the engine with `just build-dev` before the first run.
+`just test-b2bua` installs the Python dependencies from
+`../../pyproject.toml` using the host network. For an unprivileged local run,
+it then uses Linux user and network namespaces (`unshare` and `ip`) to run
+the integration suite on an isolated loopback interface. The namespace
+provides `CAP_NET_RAW` for SIPp playback.
+
+The suite automatically runs the four `rtp_source_latching` cases. They
+cover source IP and port rejection, re-latching after inactive hold, and
+SDP media IP changes through re-INVITE and UPDATE. The tests send probes
+over UDP, check that accepted packets arrive from the expected relay socket,
+and watch all probe sockets for unexpected packets.
+To run just these cases, use `just test-b2bua -k rtp_source_latching -rs`.
+
+If the host blocks unprivileged namespaces, the recipe falls back to the
+host network. SIPp playback then requires `CAP_NET_RAW` on the SIPp
+executable.
 
 ```bash
 sudo setcap cap_net_raw+ep "$(readlink -f "$(command -v sipp)")"
@@ -23,10 +38,28 @@ RTP is streamed at realistic packet pacing (~30ms per packet) by both legs,
 using `g711a.pcap` (G.711) unless a scenario's callee overrides it (see
 `transcode_mismatched_codecs` below).
 
+`--demo` starts PostgreSQL and Backend, then pytest provisions
+the routes and SIP users and owns the SbcEngine process exactly as in the
+default mode. It exits with pytest's status and cleans up its supporting
+services. `--interactive` additionally starts the frontend and leaves all
+demo services running after the suite, so you can inspect call history in the
+printed UI; press Ctrl-C to stop them. Its cleanup runs `docker compose down
+--volumes --remove-orphans`, which removes the demo database volume as well as
+the containers and orphaned services. `--interactive` requires `--demo`.
+
+The demo uses ports `5432` (PostgreSQL), `3001` (Backend), and `5173` (UI) by
+default. Override any of them without changing local configuration, for
+example:
+
+```bash
+SBC_DEMO_POSTGRES_PORT=15432 SBC_DEMO_BACKEND_PORT=13001 SBC_DEMO_FRONTEND_PORT=15173 \
+  just test-b2bua --demo --interactive
+```
+
 To instead run against an `SbcEngine` + Backend you've already started
 yourself in their own terminals (so you get their live logs and can attach a
 debugger, rather than this suite's captured-and-only-shown-on-failure
-output), add `--live-engine`:
+output), add `--live-engine`. This uses the host network to reach both processes.
 
 ```bash
 just test-b2bua --live-engine -k <name>
@@ -49,6 +82,11 @@ Backend with `--live-backend-url` (default `http://127.0.0.1:3001`, matching
 `settings-example.toml`'s `[control_plane].ws_url` port). If a prior
 `--live-engine` run was interrupted before cleanup ran, the next run deletes
 and recreates the leftover row rather than failing on the conflict.
+
+The owned-engine fixture's control-plane stub sends a schema-v2 snapshot.
+Its policy cases cover allowed, source-CIDR-rejected (`403`), dial-pattern,
+and registered-user routes; they share the same engine fixture and use
+separate dialed destinations so their state stays isolated.
 
 ## Adding a new scenario
 
@@ -118,12 +156,13 @@ suite's own dependencies (see `../../pyproject.toml`).
 answer to the caller as a 183, with real RTP flowing before the 200 OK. As
 with the transcode and DTMF scenarios, `has_error_logs()` only confirms the
 protocol exchange completed cleanly, not that the relayed audio itself is
-correct — verify that with a capture:
+correct. After setting up the venv with `just test-b2bua`, run pytest directly
+so the test and tcpdump share the host network.
 
 ```bash
 sudo setcap cap_net_raw+ep "$(readlink -f "$(command -v tcpdump)")"  # once
 tcpdump -i lo -n udp -w capture.pcap &
-just test-b2bua -k test_b2bua_early_media
+tests/.venv/bin/pytest tests/integration/b2bua -k test_b2bua_early_media
 kill %1  # stop tcpdump once the run above finishes
 
 # RTP relayed to the caller (port 6002), in sequence order:

@@ -39,11 +39,22 @@ _WS_HANDSHAKE_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
 @dataclass(frozen=True)
-class RouteRule:
-    uri: str
-    sip_address: str
-    port: int
+class RouteTarget:
+    kind: str
+    address: str
+    port: int = 0
     codec: str | None = None
+
+
+@dataclass(frozen=True)
+class RouteRule:
+    id: str
+    dest_pattern: str
+    priority: int
+    targets: tuple[RouteTarget, ...] = ()
+    action: str = "route"
+    source_cidr: tuple[str, ...] = ()
+    source_user: str | None = None
 
 
 @dataclass(frozen=True)
@@ -103,8 +114,9 @@ class RoutesStubServer:
     """
 
     def __init__(self) -> None:
-        self._routes: dict[int, RouteRule] = {}
+        self._routes: list[RouteRule] = []
         self._users: list[SipUserFixture] = []
+        self._events: list[dict[str, object]] = []
         self._lock = threading.Lock()
         stub = self
 
@@ -173,17 +185,33 @@ class RoutesStubServer:
                 envelope = {
                     "type": "snapshot",
                     "routes_snapshot": {
+                        "schema_version": 2,
                         "table_id": "pytest-stub",
                         "version": 1,
-                        "routes": {
-                            str(priority): {
-                                "uri": rule.uri,
-                                "sip_address": rule.sip_address,
-                                "port": rule.port,
-                                "codec": rule.codec,
+                        "routes": [
+                            {
+                                "id": rule.id,
+                                "match": {
+                                    "dest_pattern": rule.dest_pattern,
+                                    "source_cidr": list(rule.source_cidr),
+                                    "source_user": rule.source_user,
+                                },
+                                "action": rule.action,
+                                "priority": rule.priority,
+                                "targets": [
+                                    {
+                                        "kind": target.kind,
+                                        "address": target.address,
+                                        "port": target.port,
+                                        "codec": target.codec,
+                                        "timeout_ms": 1000,
+                                    }
+                                    for target in rule.targets
+                                ],
+                                "rewrite": {},
                             }
-                            for priority, rule in routes.items()
-                        },
+                            for rule in routes
+                        ],
                     },
                     "users_snapshot": {
                         "users": [
@@ -226,6 +254,9 @@ class RoutesStubServer:
                         } or not envelope.get(message_type):
                             continue
 
+                        with stub._lock:
+                            stub._events.append(envelope)
+
                         ack = json.dumps(
                             {"type": "ack", "success": True}, separators=(",", ":")
                         ).encode()
@@ -259,13 +290,21 @@ class RoutesStubServer:
         host, port = self._server.server_address
         return f"ws://{host}:{port}/ws/engine"
 
-    def set_routes(self, routes: dict[int, RouteRule]) -> None:
+    def set_routes(self, routes: list[RouteRule]) -> None:
         with self._lock:
-            self._routes = dict(routes)
+            self._routes = list(routes)
 
     def set_users(self, users: list[SipUserFixture]) -> None:
         with self._lock:
             self._users = list(users)
+
+    def event_count(self) -> int:
+        with self._lock:
+            return len(self._events)
+
+    def events_since(self, index: int) -> list[dict[str, object]]:
+        with self._lock:
+            return list(self._events[index:])
 
     def stop(self) -> None:
         self._server.shutdown()
@@ -319,6 +358,14 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "there is nothing captured to check."
         ),
     )
+    parser.addoption(
+        "--demo",
+        action="store_true",
+        default=False,
+        help=(
+            "Use the demo control plane instead of the local websocket stub."
+        ),
+    )
 
 
 @pytest.fixture(scope="session")
@@ -347,8 +394,8 @@ def sip_port() -> int:
 
 
 @pytest.fixture(scope="session")
-def initial_routes() -> dict[int, RouteRule]:
-    return {}
+def initial_routes() -> list[RouteRule]:
+    return []
 
 
 @pytest.fixture(scope="session")
@@ -376,9 +423,15 @@ def sbc_engine(request, tmp_path_factory, routes_stub_server, sip_port, initial_
     routes_stub_server.set_users(sip_users)
 
     work_dir = tmp_path_factory.mktemp("sbc_engine")
+    backend_demo = request.config.getoption("--demo")
+    live_backend_url = request.config.getoption("--live-backend-url").rstrip("/")
     settings = {
         "sip": {"address": "127.0.0.1", "port": sip_port},
-        "control_plane": {"ws_url": routes_stub_server.url},
+        "control_plane": {
+            "ws_url": f"{live_backend_url.replace('http://', 'ws://', 1)}/ws/engine"
+            if backend_demo
+            else routes_stub_server.url
+        },
         "registrar": {"min_expires_s": 60, "max_expires_s": 120},
     }
     for section, overrides in settings_overrides.items():
