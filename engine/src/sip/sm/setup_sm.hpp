@@ -191,8 +191,6 @@ struct SetupSm {
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[transport_failure] / route_failed) = Sml::state<Setup::Failed>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[rolled_back] / failed)      = Sml::state<Setup::Failed>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[fatal]       / failed)      = Sml::state<Setup::Failed>,
-             Sml::state<Setup::Ringing>     + (Sml::event<Setup::AttemptTimedOut>[current_attempt_timeout] / attempt_timed_out) = Sml::state<Setup::Ringing>,
-             Sml::state<Setup::Ringing>     + Sml::event<Setup::AttemptTimedOut>[!current_attempt_timeout] = Sml::state<Setup::Ringing>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::CancelRequested>               / cancel)      = Sml::state<Setup::Cancelling>,
 
              // Cancelling state

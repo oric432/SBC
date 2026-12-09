@@ -313,6 +313,7 @@ bool SetupActions::report_progress(int status_code, bool has_early_answer) {
     if (early_sdp != nullptr) {
         session_.exchange()->mark_early_media_relayed();
     }
+    session_.outbound_attempt_timer().cancel();
     last_relayed_status_code_ = code;
     return true;
 }

@@ -1449,11 +1449,23 @@ def test_b2bua_progress_before_target_deadline_prevents_failover(sbc_engine, por
     try:
         incoming = caller.invite(destination="failover-progress")
         first_outbound = first_target.request("INVITE")
-        first_target.reply(first_outbound, 180, to_tag=f"ringing-{uuid.uuid4().hex[:10]}")
+        callee_tag = f"ringing-{uuid.uuid4().hex[:10]}"
+        outgoing_call_id = _header_value(first_outbound.text, "Call-ID")
+        first_target.reply(first_outbound, 180, to_tag=callee_tag)
         incoming.provisional = caller.response("INVITE", incoming.call_id, 180).text
-        incoming.final = caller.response("INVITE", incoming.call_id, 408, timeout_s=2).text
-        caller.ack(incoming)
+        # Keep ringing beyond the first target's 300 ms deadline.
         second_target.assert_no_request("INVITE", timeout_s=0.5)
+        first_target.assert_no_request("CANCEL", outgoing_call_id)
+        first_target.reply(first_outbound, 200, to_tag=callee_tag, body=_raw_sdp(42000))
+        incoming.final = caller._receive(
+            lambda message: (_sip_status(message) or 0) >= 200
+            and _sip_cseq(message)[1] == "INVITE"
+            and _header_value(message, "Call-ID") == incoming.call_id
+        ).text
+        assert _sip_status(incoming.final) == 200, incoming.final
+        first_target.request("ACK", outgoing_call_id)
+        caller.ack(incoming)
+        _end_call_from_caller(caller, first_target, incoming, outgoing_call_id)
     finally:
         caller.close()
         first_target.close()

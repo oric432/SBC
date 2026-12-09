@@ -243,7 +243,7 @@ TEST_CASE("Setup classifies active target timeouts for failover", "[setup_sm]") 
                                   "start_exchange:second"});
     }
 
-    SECTION("Relayed progress makes the timeout terminal") {
+    SECTION("Ringing ignores an attempt timeout") {
         MockSetupActions actions;
         actions.active_attempt_generation_ = kGeneration;
         actions.route_resolutions_ = {
@@ -256,10 +256,11 @@ TEST_CASE("Setup classifies active target timeouts for failover", "[setup_sm]") 
 
         REQUIRE(runner.process_event(Setup::Requested{}));
         REQUIRE(runner.process_event(Setup::ProgressReceived{.status_code_ = 180, .has_early_answer_ = false}));
-        REQUIRE(runner.process_event(Setup::AttemptTimedOut{kGeneration}));
-        REQUIRE(runner.is_done());
+        REQUIRE_FALSE(runner.process_event(Setup::AttemptTimedOut{kGeneration}));
+        REQUIRE(runner.is_ringing());
+        REQUIRE_FALSE(actions.was_called("abort_timed_out_attempt"));
         REQUIRE_FALSE(actions.was_called("resolve_route:1"));
-        REQUIRE(actions.was_called("terminate_call"));
+        REQUIRE_FALSE(actions.was_called("terminate_call"));
     }
 
     SECTION("Registered target timeout is terminal") {
