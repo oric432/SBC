@@ -242,6 +242,8 @@ ExchangeOutcome SetupActions::start_exchange(const RouteAttempt& attempt) {
         return ExchangeOutcome::kFailed;
     }
     if (!session_.outbound_attempt_timer().arm(std::chrono::milliseconds(attempt.timeout_ms_))) {
+        caller_failure_status_code_ = PJSIP_SC_INTERNAL_SERVER_ERROR;
+        note_failure(Protocols::CallStatus::kFailed, "outbound attempt timer scheduling failed");
         session_.release_exchange();
         return ExchangeOutcome::kFailed;
     }
@@ -374,7 +376,7 @@ void SetupActions::terminate_call() {
         session_.release_exchange();
     }
     session_.outbound_attempt_timer().cancel();
-    Inv::end_session(session_.inv_caller(), PJSIP_SC_REQUEST_TIMEOUT);
+    Inv::end_session(session_.inv_caller(), caller_failure_status_code_);
     Inv::end_session(session_.inv_callee(), PJSIP_SC_REQUEST_TIMEOUT);
 }
 
