@@ -8,6 +8,7 @@ namespace SbcEngine {
 
 namespace {
 
+constexpr double kHardBurstMultiplier = 2.0;
 constexpr auto kIdleTimeout = std::chrono::minutes{10};
 constexpr auto kCapacitySweepInterval = std::chrono::seconds{1};
 
@@ -25,6 +26,11 @@ std::vector<boost::asio::ip::network_v4> parse_exempt_ipv4(const std::vector<std
 }
 
 } // namespace
+
+double SourceRateLimiter::Limits::hard_capacity() const {
+    return hard_burst_capacity_ ? static_cast<double>(*hard_burst_capacity_)
+                                : static_cast<double>(burst_capacity_) * kHardBurstMultiplier;
+}
 
 SourceRateLimiter::SourceRateLimiter(const Config& config, std::function<std::chrono::steady_clock::time_point()> now)
     : invite_{.limits_ = config.invite_, .sources_ = {}}
@@ -60,24 +66,28 @@ void SourceRateLimiter::evict_idle(std::chrono::steady_clock::time_point now, bo
 }
 
 void SourceRateLimiter::evict_refilled(MethodBuckets& buckets, std::chrono::steady_clock::time_point now) {
-    const auto [burst_capacity, requests_per_second] = buckets.limits_;
-    std::erase_if(buckets.sources_, [now, burst_capacity, requests_per_second](const auto& entry) {
+    const auto requests_per_second = buckets.limits_.requests_per_second_;
+    const auto hard_capacity = buckets.limits_.hard_capacity();
+    std::erase_if(buckets.sources_, [now, hard_capacity, requests_per_second](const auto& entry) {
         const auto& bucket = entry.second;
         const auto elapsed = now - bucket.last_refill_;
-        const auto tokens = bucket.tokens_ + (std::chrono::duration<double>(elapsed).count() * requests_per_second);
-        return elapsed >= kIdleTimeout && tokens >= static_cast<double>(burst_capacity);
+        const auto hard_tokens =
+            bucket.hard_tokens_ + (std::chrono::duration<double>(elapsed).count() * requests_per_second);
+        return elapsed >= kIdleTimeout && hard_tokens >= hard_capacity;
     });
 }
 
-bool SourceRateLimiter::allow(const boost::asio::ip::address& source, MethodClass method) {
+SourceRateLimiter::Decision SourceRateLimiter::decide(const boost::asio::ip::address& source, MethodClass method) {
     if (is_exempt(source)) {
-        return true;
+        return Decision::kAllow;
     }
 
     auto& method_buckets = method == MethodClass::kInvite ? invite_ : register_;
-    const auto [burst_capacity, requests_per_second] = method_buckets.limits_;
+    const auto& limits = method_buckets.limits_;
+    const auto burst_capacity = limits.burst_capacity_;
+    const auto requests_per_second = limits.requests_per_second_;
     if (burst_capacity == 0 || !std::isfinite(requests_per_second) || requests_per_second < 0.0) {
-        return false;
+        return Decision::kDrop;
     }
 
     const auto now = now_();
@@ -85,25 +95,34 @@ bool SourceRateLimiter::allow(const boost::asio::ip::address& source, MethodClas
     const bool needs_capacity = sources.size() >= max_sources_per_method_ && !sources.contains(source);
     evict_idle(now, needs_capacity);
     const auto capacity = static_cast<double>(burst_capacity);
+    const auto hard_capacity = limits.hard_capacity();
     auto entry = sources.find(source);
     if (entry == sources.end()) {
         if (sources.size() >= max_sources_per_method_) {
-            return false;
+            return Decision::kDrop;
         }
-        entry = sources.try_emplace(source, Bucket{.tokens_ = capacity, .last_refill_ = now}).first;
+        entry =
+            sources.try_emplace(source, Bucket{.tokens_ = capacity, .hard_tokens_ = hard_capacity, .last_refill_ = now})
+                .first;
     }
     auto& bucket = entry->second;
     if (now > bucket.last_refill_) {
         const std::chrono::duration<double> elapsed = now - bucket.last_refill_;
-        bucket.tokens_ = std::min(capacity, bucket.tokens_ + (elapsed.count() * requests_per_second));
+        const auto refill = elapsed.count() * requests_per_second;
+        bucket.tokens_ = std::min(capacity, bucket.tokens_ + refill);
+        bucket.hard_tokens_ = std::min(hard_capacity, bucket.hard_tokens_ + refill);
         bucket.last_refill_ = now;
     }
 
+    if (bucket.hard_tokens_ < 1.0) {
+        return Decision::kDrop;
+    }
+    bucket.hard_tokens_ -= 1.0;
     if (bucket.tokens_ < 1.0) {
-        return false;
+        return Decision::kThrottle;
     }
     bucket.tokens_ -= 1.0;
-    return true;
+    return Decision::kAllow;
 }
 
 } // namespace SbcEngine

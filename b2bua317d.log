@@ -1,0 +1,427 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.4, pytest-8.4.2, pluggy-1.7.0
+rootdir: /tmp/claude-501/s/734123773389/scratchpad/wt319/engine/tests
+configfile: pyproject.toml
+collected 80 items / 1 deselected / 79 selected
+
+tests/integration/b2bua/test_b2bua.py::test_b2bua_call[bye_after_hold] 
+-------------------------------- live log setup --------------------------------
+starting SbcEngine...
+SbcEngine ready
+-------------------------------- live log call ---------------------------------
+running scenario 'bye_after_hold' (~10s call)...
+scenario 'bye_after_hold' passed
+PASSED                                                                   [  1%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_call[sustained_rtp_relay] 
+-------------------------------- live log call ---------------------------------
+running scenario 'sustained_rtp_relay' (~21s call)...
+scenario 'sustained_rtp_relay' passed
+PASSED                                                                   [  2%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_call[transcode_mismatched_codecs] 
+-------------------------------- live log call ---------------------------------
+running scenario 'transcode_mismatched_codecs' (~10s call)...
+scenario 'transcode_mismatched_codecs' passed
+PASSED                                                                   [  3%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_call[dtmf_pt_rewrite] 
+-------------------------------- live log call ---------------------------------
+running scenario 'dtmf_pt_rewrite' (~2s call)...
+scenario 'dtmf_pt_rewrite' passed
+PASSED                                                                   [  5%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_v2_policy_allows_call PASSED [  6%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_v2_policy_rejects_source_cidr PASSED [  7%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_v2_policy_selects_pattern_route PASSED [  8%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_v2_policy_routes_to_registered_user PASSED [ 10%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_ingress_throttling[two-soft-five-hard] 
+-------------------------------- live log setup --------------------------------
+stopping SbcEngine...
+starting SbcEngine...
+SbcEngine ready
+PASSED                                                                   [ 11%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_hold_timeout_terminates_and_removes_call[sendonly-5s-hold-limit] 
+-------------------------------- live log setup --------------------------------
+stopping SbcEngine...
+starting SbcEngine...
+SbcEngine ready
+PASSED                                                                   [ 12%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_hold_timeout_terminates_and_removes_call[inactive-5s-hold-limit] PASSED [ 13%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_hold_timeout_resets_after_resume[5s-hold-limit] PASSED [ 15%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_initial_hold[expires-5s-hold-limit] PASSED [ 16%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_initial_hold[resumes-5s-hold-limit] PASSED [ 17%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_same_sdp 
+-------------------------------- live log setup --------------------------------
+stopping SbcEngine...
+starting SbcEngine...
+SbcEngine ready
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_same_sdp' passed
+PASSED                                                                   [ 18%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-active-call-sendrecv] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 20%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-active-call-sendonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 21%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-active-call-recvonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 22%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-active-call-inactive] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 24%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-resume-after-sendonly-hold-sendrecv] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 25%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-resume-after-sendonly-hold-sendonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 26%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-resume-after-sendonly-hold-recvonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 27%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[normal-address-resume-after-sendonly-hold-inactive] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 29%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-active-call-sendrecv] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 30%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-active-call-sendonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 31%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-active-call-recvonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 32%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-active-call-inactive] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 34%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-resume-after-sendonly-hold-sendrecv] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 35%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-resume-after-sendonly-hold-sendonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 36%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-resume-after-sendonly-hold-recvonly] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 37%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_offerless[zero-address-resume-after-sendonly-hold-inactive] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_offerless' passed
+PASSED                                                                   [ 39%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_new_port 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_new_port' passed
+PASSED                                                                   [ 40%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_new_codec 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_new_codec' passed
+PASSED                                                                   [ 41%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_hold_directions[cisco-sendonly-hold-resume] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_hold_directions' passed
+PASSED                                                                   [ 43%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_reinvite_hold_directions[cisco-legacy-zero-address-hold-resume] 
+-------------------------------- live log call ---------------------------------
+scenario 'reinvite_hold_directions' passed
+PASSED                                                                   [ 44%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_caller_prack 
+-------------------------------- live log call ---------------------------------
+scenario 'caller_prack' passed
+PASSED                                                                   [ 45%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_update_before_answer 
+-------------------------------- live log call ---------------------------------
+scenario 'update_before_answer' passed
+PASSED                                                                   [ 46%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_callee_prack_183 
+-------------------------------- live log call ---------------------------------
+scenario 'callee_prack_183' passed
+PASSED                                                                   [ 48%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_early_media 
+-------------------------------- live log call ---------------------------------
+scenario 'early_media' passed
+PASSED                                                                   [ 49%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_caller_and_callee_prack 
+-------------------------------- live log call ---------------------------------
+scenario 'caller_and_callee_prack' passed
+PASSED                                                                   [ 50%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_update_early_media 
+-------------------------------- live log call ---------------------------------
+scenario 'update_early_media' passed
+PASSED                                                                   [ 51%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_update_early_media_prack 
+-------------------------------- live log call ---------------------------------
+scenario 'update_early_media_prack' passed
+PASSED                                                                   [ 53%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_update_early_media_callee 
+-------------------------------- live log call ---------------------------------
+scenario 'update_early_media_callee' passed
+PASSED                                                                   [ 54%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_update_new_codec 
+-------------------------------- live log call ---------------------------------
+scenario 'update_new_codec' passed
+PASSED                                                                   [ 55%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_register_correct_credentials 
+-------------------------------- live log call ---------------------------------
+scenario 'register_correct_credentials' passed
+PASSED                                                                   [ 56%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_register_wrong_password 
+-------------------------------- live log call ---------------------------------
+scenario 'register_wrong_password' passed
+PASSED                                                                   [ 58%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_register_expires_too_short 
+-------------------------------- live log call ---------------------------------
+scenario 'register_expires_too_short' passed
+PASSED                                                                   [ 59%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_register_deregister 
+-------------------------------- live log call ---------------------------------
+scenario 'register_deregister' passed
+PASSED                                                                   [ 60%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_register_wrong_aor_rejected 
+-------------------------------- live log call ---------------------------------
+scenario 'register_wrong_aor_rejected' passed
+PASSED                                                                   [ 62%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_rejected_by_peer PASSED [ 63%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_accepted[accepted] PASSED [ 64%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_accepted[busy_collision] PASSED [ 65%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_invalid_refer_to[missing-None-400] PASSED [ 67%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_invalid_refer_to[malformed_uri-not-a-sip-uri-400] PASSED [ 68%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_invalid_refer_to[garbled_replaces-<sip:transfer@example.com?Replaces=call%ZZid>-400] PASSED [ 69%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_invalid_refer_to[unknown_replaces_dialog-<sip:transfer@example.com?Replaces=missing%3Bto-tag%3Dmissing%3Bfrom-tag%3Dmissing>-481] PASSED [ 70%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_failure_notify PASSED [ 72%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_bye_during_refer PASSED [ 73%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_refer_out_of_dialog PASSED [ 74%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_normal_call_during_burst[source-limits] 
+-------------------------------- live log setup --------------------------------
+stopping SbcEngine...
+starting SbcEngine...
+SbcEngine ready
+FAILED                                                                   [ 75%]
+------------------------------ live log teardown -------------------------------
+stopping SbcEngine...
+
+tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_established_call_survives_throttling[source-limits] 
+-------------------------------- live log setup --------------------------------
+starting SbcEngine...
+SbcEngine ready
+FAILED                                                                   [ 77%]
+------------------------------ live log teardown -------------------------------
+stopping SbcEngine...
+
+tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_register_throttling_isolated_from_invite[source-limits] 
+-------------------------------- live log setup --------------------------------
+starting SbcEngine...
+SbcEngine ready
+PASSED                                                                   [ 78%]
+------------------------------ live log teardown -------------------------------
+stopping SbcEngine...
+
+tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_admitted_udp_invite_retransmission[two-invite-tokens] 
+-------------------------------- live log setup --------------------------------
+starting SbcEngine...
+SbcEngine ready
+FAILED                                                                   [ 79%]
+------------------------------ live log teardown -------------------------------
+stopping SbcEngine...
+
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_confirmed_dialog_terminates_old_call_with_bye 
+-------------------------------- live log setup --------------------------------
+starting SbcEngine...
+SbcEngine ready
+PASSED                                                                   [ 81%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_destination_acceptance_ends_old_call_before_replacement_ack PASSED [ 82%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_early_uac_dialog_forwards_replaces_and_cancels_old_invite PASSED [ 83%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_early_uas_dialog_is_rejected_and_original_completes PASSED [ 84%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rejected_invite_replaces_preserves_confirmed_old_call[busy] PASSED [ 86%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rejected_invite_replaces_preserves_confirmed_old_call[dialog-does-not-exist] PASSED [ 87%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_early_only_rejects_confirmed_dialog PASSED [ 88%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_invite_replaces_cancel_200_race_acks_then_byes_old_dialog PASSED [ 89%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_transfer_chain_logged_and_reported_to_stub PASSED [ 91%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_callee_rejection_logged PASSED [ 92%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[source-validation] PASSED [ 93%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[inactive-resume] PASSED [ 94%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[reinvite-ip] PASSED [ 96%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[update-ip] PASSED [ 97%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[reinvite-codec] PASSED [ 98%]
+tests/integration/b2bua/test_b2bua.py::test_b2bua_rtp_source_latching[update-codec] PASSED [100%]
+------------------------------ live log teardown -------------------------------
+stopping SbcEngine...
+
+
+=================================== FAILURES ===================================
+__________ test_b2bua_ingress_normal_call_during_burst[source-limits] __________
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...76] [info] [call] [raw-1c18995f36394011bf360ab033d03916@127.0.0.3] ended: bye from caller, duration 0s'], log_start=44)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+render_scenario = <function render_scenario.<locals>._render at 0xffffa1194eb0>
+run_sipp_callee = <function run_sipp_callee.<locals>._run at 0xffffa1195590>
+
+    @pytest.mark.parametrize("sbc_engine", [_ISOLATION_SETTINGS], indirect=True, scope="function", ids=["source-limits"])
+    def test_b2bua_ingress_normal_call_during_burst(sbc_engine, ports, render_scenario, run_sipp_callee):
+        callee = render_scenario("callee_delayed_200.xml.j2", scenario_name="source_isolation", answer_delay_ms=1500)
+        with (
+            closing(_RawSipPeer(ports.sbc_port, local_ip="127.0.0.2")) as burst,
+            closing(_RawSipPeer(ports.sbc_port, local_ip="127.0.0.3")) as normal,
+>           run_sipp_callee(callee, calls=2),
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        ):
+
+tests/integration/b2bua/test_b2bua.py:1223: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.14/contextlib.py:148: in __exit__
+    next(self.gen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+scenario = PosixPath('/tmp/pytest-of-oric/pytest-7/test_b2bua_ingress_normal_call0/callee_delayed_200.xml')
+
+    @contextmanager
+    def _run(scenario: Path, *, calls: int):
+        sbc_engine.log_start = len(sbc_engine.log_lines)
+        callee = start_sipp(
+            sipp_binary,
+            scenario,
+            None,
+            ports.local_ip,
+            ports.callee_port,
+            ports.callee_media_port,
+            calls=calls,
+            trace=True,
+        )
+        try:
+            time.sleep(1)
+            assert callee.poll() is None, f"callee SIPp exited early:\n{callee.communicate()[0]}"
+            yield
+            output = _communicate_sipp(callee, scenario, "callee", sbc_engine, trace=True)
+            assert callee.returncode == 0, f"{output}{_sipp_trace(scenario, 'callee')}\n{sbc_engine.log_tail()}"
+        finally:
+>           _stop(callee)
+            ^^^^^
+E           NameError: name '_stop' is not defined
+
+tests/integration/b2bua/conftest.py:347: NameError
+------------------------------ Captured log setup ------------------------------
+INFO     integration:conftest.py:481 stopping SbcEngine...
+INFO     integration:conftest.py:446 starting SbcEngine...
+INFO     integration:conftest.py:477 SbcEngine ready
+---------------------------- Captured log teardown -----------------------------
+INFO     integration:conftest.py:481 stopping SbcEngine...
+____ test_b2bua_ingress_established_call_survives_throttling[source-limits] ____
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...36] [info] [call] [raw-c351b68e4cd04a15af47c5264db778d8@127.0.0.1] ended: bye from caller, duration 0s'], log_start=44)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+render_scenario = <function render_scenario.<locals>._render at 0xffffa1152c40>
+run_sipp_callee = <function run_sipp_callee.<locals>._run at 0xffffa1152f00>
+
+    @pytest.mark.parametrize("sbc_engine", [_ISOLATION_SETTINGS], indirect=True, scope="function", ids=["source-limits"])
+    def test_b2bua_ingress_established_call_survives_throttling(sbc_engine, ports, render_scenario, run_sipp_callee):
+        callee = render_scenario("callee.xml.j2", scenario_name="dialog_isolation", timed_probes=[])
+>       with closing(_RawSipPeer(ports.sbc_port)) as caller, run_sipp_callee(callee, calls=1):
+                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1247: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.14/contextlib.py:148: in __exit__
+    next(self.gen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+scenario = PosixPath('/tmp/pytest-of-oric/pytest-7/test_b2bua_ingress_established0/callee.xml')
+
+    @contextmanager
+    def _run(scenario: Path, *, calls: int):
+        sbc_engine.log_start = len(sbc_engine.log_lines)
+        callee = start_sipp(
+            sipp_binary,
+            scenario,
+            None,
+            ports.local_ip,
+            ports.callee_port,
+            ports.callee_media_port,
+            calls=calls,
+            trace=True,
+        )
+        try:
+            time.sleep(1)
+            assert callee.poll() is None, f"callee SIPp exited early:\n{callee.communicate()[0]}"
+            yield
+            output = _communicate_sipp(callee, scenario, "callee", sbc_engine, trace=True)
+            assert callee.returncode == 0, f"{output}{_sipp_trace(scenario, 'callee')}\n{sbc_engine.log_tail()}"
+        finally:
+>           _stop(callee)
+            ^^^^^
+E           NameError: name '_stop' is not defined
+
+tests/integration/b2bua/conftest.py:347: NameError
+------------------------------ Captured log setup ------------------------------
+INFO     integration:conftest.py:446 starting SbcEngine...
+INFO     integration:conftest.py:477 SbcEngine ready
+---------------------------- Captured log teardown -----------------------------
+INFO     integration:conftest.py:481 stopping SbcEngine...
+___ test_b2bua_ingress_admitted_udp_invite_retransmission[two-invite-tokens] ___
+
+sbc_engine = EngineHandle(process=<Popen: returncode: None args: ['/tmp/claude-501/s/734123773389/scratchpad/w...>, log_lines=['[20...38] [info] [call] [raw-44434d354e62493a9362f7653f881d01@127.0.0.1] ended: bye from caller, duration 0s'], log_start=44)
+ports = Ports(local_ip='127.0.0.1', sbc_port=5060, callee_port=5061, caller_port=5062, register_port=5063, callee_media_port=6006, caller_media_port=6002)
+render_scenario = <function render_scenario.<locals>._render at 0xffffa1153530>
+run_sipp_callee = <function run_sipp_callee.<locals>._run at 0xffffa1153cc0>
+
+    @pytest.mark.parametrize(
+        "sbc_engine", [_RETRANSMISSION_SETTINGS], indirect=True, scope="function", ids=["two-invite-tokens"]
+    )
+    def test_b2bua_ingress_admitted_udp_invite_retransmission(sbc_engine, ports, render_scenario, run_sipp_callee):
+        callee = render_scenario("callee_delayed_200.xml.j2", scenario_name="udp_retransmission", answer_delay_ms=1500)
+>       with closing(_RawSipPeer(ports.sbc_port)) as caller, run_sipp_callee(callee, calls=2):
+                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/integration/b2bua/test_b2bua.py:1298: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.14/contextlib.py:148: in __exit__
+    next(self.gen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+scenario = PosixPath('/tmp/pytest-of-oric/pytest-7/test_b2bua_ingress_admitted_ud0/callee_delayed_200.xml')
+
+    @contextmanager
+    def _run(scenario: Path, *, calls: int):
+        sbc_engine.log_start = len(sbc_engine.log_lines)
+        callee = start_sipp(
+            sipp_binary,
+            scenario,
+            None,
+            ports.local_ip,
+            ports.callee_port,
+            ports.callee_media_port,
+            calls=calls,
+            trace=True,
+        )
+        try:
+            time.sleep(1)
+            assert callee.poll() is None, f"callee SIPp exited early:\n{callee.communicate()[0]}"
+            yield
+            output = _communicate_sipp(callee, scenario, "callee", sbc_engine, trace=True)
+            assert callee.returncode == 0, f"{output}{_sipp_trace(scenario, 'callee')}\n{sbc_engine.log_tail()}"
+        finally:
+>           _stop(callee)
+            ^^^^^
+E           NameError: name '_stop' is not defined
+
+tests/integration/b2bua/conftest.py:347: NameError
+------------------------------ Captured log setup ------------------------------
+INFO     integration:conftest.py:446 starting SbcEngine...
+INFO     integration:conftest.py:477 SbcEngine ready
+---------------------------- Captured log teardown -----------------------------
+INFO     integration:conftest.py:481 stopping SbcEngine...
+=========================== short test summary info ============================
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_normal_call_during_burst[source-limits]
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_established_call_survives_throttling[source-limits]
+FAILED tests/integration/b2bua/test_b2bua.py::test_b2bua_ingress_admitted_udp_invite_retransmission[two-invite-tokens]
+============ 3 failed, 76 passed, 1 deselected in 303.49s (0:05:03) ============
+error: Recipe `test-b2bua` failed with exit code 1
