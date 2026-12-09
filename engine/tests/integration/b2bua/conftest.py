@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -19,7 +20,7 @@ from ..conftest import RouteRule, RouteTarget, SipUserFixture
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
 _BACKEND_TIMEOUT_S = 5
 _CONTROL_PLANE_CALLS_PAGE_SIZE = 100
-_PCAP_PATHS = {
+PCAP_PATHS = {
     "g711a": Path(__file__).parent / "g711a.pcap",
     # g711a.pcap re-encoded to real G.722 (same SSRC/seq/timestamps/packet
     # sizes) - see README.md for the regeneration command. Used by the
@@ -206,7 +207,14 @@ def sipp_binary() -> Path:
         pytest.skip("sipp is not installed or not on PATH")
 
     sipp_path = Path(resolved).resolve()
-    caps = subprocess.run(["getcap", str(sipp_path)], capture_output=True, text=True, check=False).stdout
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_UDP):
+            return sipp_path
+    except PermissionError:
+        pass
+
+    getcap = shutil.which("getcap")
+    caps = subprocess.run([getcap, str(sipp_path)], capture_output=True, text=True, check=False).stdout if getcap else ""
     if "cap_net_raw" not in caps:
         pytest.skip(
             "sipp needs CAP_NET_RAW to replay pcap audio; run once: "
@@ -223,7 +231,7 @@ def _jinja_env() -> Environment:
 @pytest.fixture
 def render_scenario(_jinja_env: Environment, tmp_path: Path) -> Callable[..., Path]:
     def _render(template_name: str, *, pcap: str = "g711a", **params: object) -> Path:
-        rendered = _jinja_env.get_template(template_name).render(pcap_path=_PCAP_PATHS[pcap], **params)
+        rendered = _jinja_env.get_template(template_name).render(pcap_path=PCAP_PATHS[pcap], **params)
         out_path = tmp_path / template_name.removesuffix(".j2")
         out_path.write_text(rendered)
         return out_path
@@ -231,7 +239,7 @@ def render_scenario(_jinja_env: Environment, tmp_path: Path) -> Callable[..., Pa
     return _render
 
 
-def _run_sipp(
+def start_sipp(
     sipp_binary: Path,
     scenario: Path,
     target: str | None,
@@ -258,7 +266,7 @@ def _run_sipp(
     return subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
-def _stop(process: subprocess.Popen[str]) -> None:
+def stop_sipp(process: subprocess.Popen[str]) -> None:
     if process.poll() is not None:
         return
     process.terminate()
@@ -282,7 +290,7 @@ def _communicate_sipp(
         output, _ = process.communicate(timeout=60)
         return output
     except subprocess.TimeoutExpired:
-        _stop(process)
+        stop_sipp(process)
         output, _ = process.communicate()
         caller_diagnostic = f"\ncaller output:\n{caller_output}" if caller_output else ""
         role_trace = _sipp_trace(scenario, role) if trace else ""
@@ -307,7 +315,7 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
     ) -> str | None:
         sbc_engine.log_start = len(sbc_engine.log_lines)
         callee_message_file = callee_scenario.with_suffix(".messages.log") if trace_callee_messages else None
-        callee = _run_sipp(
+        callee = start_sipp(
             sipp_binary,
             callee_scenario,
             None,
@@ -324,7 +332,7 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
             output, _ = callee.communicate()
             pytest.fail(f"callee sipp exited early ({callee.returncode}):\n{output}")
 
-        caller = _run_sipp(
+        caller = start_sipp(
             sipp_binary,
             caller_scenario,
             f"{ports.local_ip}:{ports.sbc_port}",
@@ -348,8 +356,8 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
                 caller_output=caller_output,
             )
         finally:
-            _stop(caller)
-            _stop(callee)
+            stop_sipp(caller)
+            stop_sipp(callee)
 
         if caller.returncode != 0:
             caller_trace = _sipp_trace(caller_scenario, "caller") if trace else ""
@@ -450,7 +458,7 @@ def run_sipp_failover(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[.
 def run_sipp_client(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[[Path], None]:
     def _run(scenario: Path) -> None:
         sbc_engine.log_start = len(sbc_engine.log_lines)
-        process = _run_sipp(
+        process = start_sipp(
             sipp_binary,
             scenario,
             f"{ports.local_ip}:{ports.sbc_port}",
@@ -461,7 +469,7 @@ def run_sipp_client(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[[Pa
         try:
             output, _ = process.communicate(timeout=15)
         finally:
-            _stop(process)
+            stop_sipp(process)
         if process.returncode != 0:
             pytest.fail(f"client sipp failed ({process.returncode}):\n{output}\nSbcEngine log:\n{sbc_engine.log_tail()}")
 
@@ -569,7 +577,7 @@ def run_sipp_register(
     *is* the assertion, exactly like run_sipp_pair."""
 
     def _run(scenario: Path) -> None:
-        process = _run_sipp(
+        process = start_sipp(
             sipp_binary,
             scenario,
             f"{ports.local_ip}:{ports.sbc_port}",
@@ -580,7 +588,7 @@ def run_sipp_register(
         try:
             output, _ = process.communicate(timeout=15)
         finally:
-            _stop(process)
+            stop_sipp(process)
         if process.returncode != 0:
             pytest.fail(f"register sipp failed ({process.returncode}):\n{output}")
 

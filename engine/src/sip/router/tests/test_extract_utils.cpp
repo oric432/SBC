@@ -1113,17 +1113,17 @@ TEST_CASE("CallSession tracks consecutive hold periods and cancels expiry on ter
     auto& hold_started_at = CallSessionTestAccess::hold_started_at(*session);
     const auto expired_start = std::chrono::steady_clock::now() - 2min;
 
+    CallSessionTestAccess::negotiate(*session);
     REQUIRE_FALSE(session->setup_sm().is_established());
     session->apply_media_direction(Leg::kCaller, Sdp::MediaDirection::kSendOnly);
     CHECK_FALSE(hold_started_at.has_value());
     CHECK_FALSE(session->hold_timeout_expired());
 
-    CallSessionTestAccess::establish(*session);
+    const auto before_establishment = std::chrono::steady_clock::now();
+    REQUIRE(session->setup_sm().process_event(Setup::ExchangeFinished{ExchangeOutcome::kCommitted}));
     REQUIRE(session->setup_sm().is_established());
     CHECK(session->media_is_held());
-    CHECK_FALSE(session->hold_timeout_expired());
-    session->apply_media_direction(Leg::kCaller, Sdp::MediaDirection::kSendOnly);
-    REQUIRE(hold_started_at.has_value());
+    REQUIRE(hold_started_at.value_or(expired_start) >= before_establishment);
     CHECK_FALSE(session->hold_timeout_expired());
 
     SECTION("expiry persists until resume and a new hold gets a fresh deadline") {

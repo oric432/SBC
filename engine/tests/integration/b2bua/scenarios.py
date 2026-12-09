@@ -13,7 +13,7 @@ class B2buaScenario:
     holds_ms: list[int]
     caller_template: str = "caller.xml.j2"
     callee_template: str = "callee.xml.j2"
-    # Which fixture pcap each leg plays (see conftest.py's _PCAP_PATHS).
+    # Which fixture pcap each leg plays (see conftest.py's PCAP_PATHS).
     caller_pcap: str = "g711a"
     callee_pcap: str = "g711a"
 

@@ -1,6 +1,7 @@
 #define CATCH_CONFIG_MAIN
 #include <catch2/catch_test_macros.hpp>
 
+#include "core/utils/log.hpp"
 #include "net/rtp/codec_session.hpp"
 #include "net/rtp/media_bridge.hpp"
 #include "net/rtp/rtp_inactivity_timer.hpp"
@@ -10,6 +11,7 @@
 #include <boost/asio.hpp>
 #include <cstdint>
 #include <span>
+#include <spdlog/sinks/ringbuffer_sink.h>
 #include <vector>
 
 using namespace SbcEngine;
@@ -71,75 +73,366 @@ std::uint32_t packet_ssrc(std::span<const std::uint8_t> pkt) {
 }
 } // namespace
 
-TEST_CASE("MediaBridge loopback relay", "[MediaBridge]") {
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) Catch2 assertions expand to control flow.
+TEST_CASE("MediaBridge relays both packets from each announced source in passthrough", "[MediaBridge]") {
     io_context ioc;
-
-    auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());
-
-    auto leg_a_port = bridge->bind_leg_a();
+    const auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());
+    const auto leg_a_port = bridge->bind_leg_a();
+    const auto leg_b_port = bridge->bind_leg_b();
     REQUIRE(leg_a_port.has_value());
-
-    auto leg_b_port = bridge->bind_leg_b();
     REQUIRE(leg_b_port.has_value());
 
-    // Create dummy caller and callee sockets bound to localhost
-    udp::socket caller_sock(ioc, udp::endpoint(make_address("127.0.0.1"), 0));
-    udp::socket callee_sock(ioc, udp::endpoint(make_address("127.0.0.1"), 0));
+    const auto caller_ip = make_address("127.0.0.1");
+    const auto callee_ip = make_address("127.0.0.2");
+    udp::socket caller(ioc, udp::endpoint(caller_ip, 0));
+    udp::socket callee(ioc, udp::endpoint(callee_ip, 0));
+    caller.non_blocking(true);
+    callee.non_blocking(true);
 
-    auto caller_ep = caller_sock.local_endpoint();
-    auto callee_ep = callee_sock.local_endpoint();
-
-    // Point bridge legs to the dummy sockets
-    bridge->set_remote_leg_a("127.0.0.1", caller_ep.port());
-    bridge->set_remote_leg_b("127.0.0.1", callee_ep.port());
-
+    bridge->set_remote_leg_a(caller_ip.to_string(), caller.local_endpoint().port());
+    bridge->set_remote_leg_b(callee_ip.to_string(), callee.local_endpoint().port());
+    const auto* pcmu = Protocols::find_supported_codec_by_name("PCMU");
+    REQUIRE(pcmu != nullptr);
+    const LegCodec codec{.audio_ = *pcmu, .dtmf_pt_ = std::nullopt};
+    REQUIRE(bridge->configure_legs(shared_test_pjmedia_endpoint(), codec, codec).has_value());
     bridge->start_bridge_loop();
 
-    // Send dummy RTP packet from caller to bridge's Leg A
-    const std::vector<uint8_t> dummy_packet = {
-        kRtpVersion2FirstByte,
-        0x00,
-        0x00,
-        0x01,
-        0x00,
-        0x00,
-        0x00,
-        0x00,
-        0x00,
-        0x00,
-        0x00,
-        0x00,
-        'H',
-        'e',
-        'l',
-        'l',
-        'o'};
-    const udp::endpoint bridge_leg_a_ep(make_address("127.0.0.1"), leg_a_port.value());
-    caller_sock.send_to(buffer(dummy_packet), bridge_leg_a_ep);
+    const udp::endpoint leg_a(caller_ip, *leg_a_port);
+    const udp::endpoint leg_b(caller_ip, *leg_b_port);
+    for (std::uint16_t sequence = 1; sequence <= 2; ++sequence) {
+        const auto from_caller =
+            build_rtp_packet(0, sequence, sequence * 160U, 1, false, std::array<std::uint8_t, 2>{'a', 'b'});
+        const auto from_callee =
+            build_rtp_packet(0, sequence, sequence * 160U, 2, false, std::array<std::uint8_t, 2>{'c', 'd'});
+        caller.send_to(buffer(from_caller), leg_a);
+        callee.send_to(buffer(from_callee), leg_b);
+        ioc.run_for(kRelayRunWindow);
+        ioc.restart();
 
-    // Async receive on callee socket
-    bool received = false;
-    boost::system::error_code recv_errc;
-    std::size_t recv_bytes = 0;
-    std::vector<uint8_t> recv_buf(kReceiveBufferSize);
-    udp::endpoint recv_ep;
-    callee_sock.async_receive_from(
-        buffer(recv_buf),
-        recv_ep,
-        [&](const boost::system::error_code& errc, std::size_t bytes_recvd) {
-            recv_errc = errc;
-            recv_bytes = bytes_recvd;
-            received = true;
-        });
+        const auto check_relay = [](udp::socket& receiver, const auto& expected, const udp::endpoint& relay) {
+            std::array<std::uint8_t, kReceiveBufferSize> received{};
+            udp::endpoint source;
+            boost::system::error_code error;
+            const auto size = receiver.receive_from(buffer(received), source, 0, error);
+            REQUIRE_FALSE(error);
+            CHECK(source == relay);
+            CHECK(std::ranges::equal(expected, std::span(received).first(size)));
+        };
+        check_relay(callee, from_caller, leg_b);
+        check_relay(caller, from_callee, leg_a);
+    }
 
-    // Run io_context for a short duration to process the async relay
+    for (const auto leg : {RelayLeg::kLegA, RelayLeg::kLegB}) {
+        const auto counters = bridge->source_validation_counters(leg);
+        CHECK(counters.ip_mismatches_ == 0);
+        CHECK(counters.port_mismatches_ == 0);
+    }
+
+    bridge->close();
+    ioc.run();
+}
+
+TEST_CASE("MediaBridge relays only the sending leg's announced IP", "[MediaBridge]") {
+    io_context ioc;
+    auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());
+    const auto leg_a_port = bridge->bind_leg_a();
+    REQUIRE(leg_a_port.has_value());
+    REQUIRE(bridge->bind_leg_b().has_value());
+
+    const auto loopback = make_address("127.0.0.1");
+    const auto other_loopback = make_address("127.0.0.2");
+    udp::socket caller(ioc, udp::endpoint(loopback, 0));
+    udp::socket new_caller(ioc, udp::endpoint(other_loopback, 0));
+    udp::socket callee(ioc, udp::endpoint(loopback, 0));
+    callee.non_blocking(true);
+
+    bridge->set_remote_leg_b("127.0.0.1", callee.local_endpoint().port());
+    bridge->start_bridge_loop();
+
+    const udp::endpoint bridge_ep(loopback, *leg_a_port);
+    const auto packet = build_rtp_packet(0, 1, 0, 1, false, std::array<std::uint8_t, 1>{'a'});
+    std::uint64_t expected_ip_mismatches = 0;
+    const auto check_relay = [&](udp::socket& sender, bool should_relay) {
+        const auto activity_before = bridge->last_packet_time();
+        sender.send_to(buffer(packet), bridge_ep);
+        ioc.run_for(kRelayRunWindow);
+        ioc.restart();
+
+        std::array<std::uint8_t, kReceiveBufferSize> received{};
+        udp::endpoint source;
+        boost::system::error_code error;
+        const auto size = callee.receive_from(buffer(received), source, 0, error);
+        if (should_relay) {
+            REQUIRE_FALSE(error);
+            CHECK(std::ranges::equal(packet, std::span(received).first(size)));
+        }
+        else {
+            CHECK(error == boost::asio::error::would_block);
+            CHECK(bridge->last_packet_time() == activity_before);
+            ++expected_ip_mismatches;
+        }
+        const auto leg_a_counts = bridge->source_validation_counters(RelayLeg::kLegA);
+        const auto leg_b_counts = bridge->source_validation_counters(RelayLeg::kLegB);
+        CHECK(leg_a_counts.ip_mismatches_ == expected_ip_mismatches);
+        CHECK(leg_a_counts.port_mismatches_ == 0);
+        CHECK(leg_b_counts.ip_mismatches_ == 0);
+        CHECK(leg_b_counts.port_mismatches_ == 0);
+    };
+
+    check_relay(caller, false);
+    bridge->set_remote_leg_a("0.0.0.0", caller.local_endpoint().port());
+    check_relay(caller, false);
+    bridge->set_remote_leg_a("127.0.0.1", caller.local_endpoint().port());
+    check_relay(new_caller, false);
+    check_relay(caller, true);
+    check_relay(new_caller, false);
+
+    bridge->retarget_remote_leg_a("127.0.0.2", new_caller.local_endpoint().port());
+    check_relay(caller, false);
+    check_relay(new_caller, true);
+}
+
+TEST_CASE("MediaBridge latches each leg's first accepted source port", "[MediaBridge]") {
+    io_context ioc;
+    auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());
+    const auto leg_a_port = bridge->bind_leg_a();
+    const auto leg_b_port = bridge->bind_leg_b();
+    REQUIRE(leg_a_port.has_value());
+    REQUIRE(leg_b_port.has_value());
+
+    const auto loopback = make_address("127.0.0.1");
+    const udp::endpoint leg_a(loopback, *leg_a_port);
+    const udp::endpoint leg_b(loopback, *leg_b_port);
+    udp::socket caller(ioc, udp::endpoint(loopback, 0));
+    udp::socket callee(ioc, udp::endpoint(loopback, 0));
+    udp::socket alternate(ioc, udp::endpoint(loopback, 0));
+    const auto caller_port = caller.local_endpoint().port();
+    caller.non_blocking(true);
+    callee.non_blocking(true);
+    alternate.non_blocking(true);
+
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", caller_port, LegFlow{});
+    bridge->set_remote_leg_b("127.0.0.1", callee.local_endpoint().port());
+    int receive_errors = 0;
+    bridge->set_error_handler([&receive_errors](RelayLeg leg, RelayOp operation, std::error_code error) {
+        CHECK(leg == RelayLeg::kLegA);
+        CHECK(operation == RelayOp::kReceive);
+        CHECK(error);
+        ++receive_errors;
+    });
+    bridge->start_bridge_loop();
+
+    const auto packet = build_rtp_packet(0, 1, 0, 1, false, std::array<std::uint8_t, 1>{'a'});
+    const auto check_relay = [&](udp::socket& sender,
+                                 const udp::endpoint& ingress,
+                                 udp::socket& destination,
+                                 bool should_relay,
+                                 bool port_mismatch,
+                                 bool ip_mismatch = false) {
+        const auto activity_before = bridge->last_packet_time();
+        const auto leg_a_before = bridge->source_validation_counters(RelayLeg::kLegA);
+        const auto leg_b_before = bridge->source_validation_counters(RelayLeg::kLegB);
+        sender.send_to(buffer(packet), ingress);
+        ioc.restart();
+        ioc.run_for(kRelayRunWindow);
+
+        std::array<std::uint8_t, kReceiveBufferSize> received{};
+        udp::endpoint source;
+        boost::system::error_code error;
+        const auto size = destination.receive_from(buffer(received), source, 0, error);
+        const auto expected_error = should_relay ? boost::system::error_code{}
+                                                 : boost::asio::error::make_error_code(boost::asio::error::would_block);
+        CHECK(error == expected_error);
+        const bool expected_packet_or_no_activity = should_relay
+                                                        ? std::ranges::equal(packet, std::span(received).first(size))
+                                                        : bridge->last_packet_time() == activity_before;
+        CHECK(expected_packet_or_no_activity);
+
+        const auto leg_a_counts = bridge->source_validation_counters(RelayLeg::kLegA);
+        const auto leg_b_counts = bridge->source_validation_counters(RelayLeg::kLegB);
+        CHECK(leg_a_counts.ip_mismatches_ == leg_a_before.ip_mismatches_ + (ip_mismatch && ingress == leg_a));
+        CHECK(leg_b_counts.ip_mismatches_ == leg_b_before.ip_mismatches_ + (ip_mismatch && ingress == leg_b));
+        CHECK(leg_a_counts.port_mismatches_ == leg_a_before.port_mismatches_ + (port_mismatch && ingress == leg_a));
+        CHECK(leg_b_counts.port_mismatches_ == leg_b_before.port_mismatches_ + (port_mismatch && ingress == leg_b));
+    };
+
+    alternate.send_to(buffer(std::array<std::uint8_t, 1>{0}), leg_a);
     ioc.run_for(kRelayRunWindow);
+    CHECK(receive_errors == 1);
+    CHECK(bridge->source_validation_counters(RelayLeg::kLegA).port_mismatches_ == 0);
+    CHECK(bridge->source_validation_counters(RelayLeg::kLegB).port_mismatches_ == 0);
+    check_relay(callee, leg_a, callee, true, false);
+    check_relay(alternate, leg_b, caller, true, false);
+    check_relay(caller, leg_a, callee, false, true);
+    check_relay(callee, leg_b, caller, false, true);
 
-    REQUIRE(received == true);
-    REQUIRE(!recv_errc);
-    REQUIRE(recv_bytes == dummy_packet.size());
-    // The bridge sends from Leg B to Callee.
-    REQUIRE(recv_ep.port() == leg_b_port.value());
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", caller_port, LegFlow{});
+    check_relay(alternate, leg_a, callee, false, true);
+    check_relay(callee, leg_a, callee, true, false);
+
+    const auto updated_port = alternate.local_endpoint().port();
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{});
+    check_relay(caller, leg_a, callee, true, false);
+    check_relay(callee, leg_a, callee, false, true);
+    check_relay(callee, leg_b, alternate, false, true);
+    check_relay(alternate, leg_b, alternate, true, false);
+
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{}, /*codec_changed=*/true);
+    check_relay(alternate, leg_a, callee, true, false);
+    check_relay(caller, leg_a, callee, false, true);
+
+    const LegFlow inactive{.can_send_ = false, .can_receive_ = false};
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, inactive);
+    check_relay(alternate, leg_a, callee, false, false);
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{});
+    check_relay(callee, leg_a, callee, true, false);
+    check_relay(alternate, leg_a, callee, false, true);
+
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "0.0.0.0", updated_port, inactive);
+    check_relay(callee, leg_a, callee, false, false, true);
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{});
+    check_relay(alternate, leg_a, callee, true, false);
+    check_relay(callee, leg_a, callee, false, true);
+
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "media.example.test", updated_port, LegFlow{});
+    CHECK_FALSE(bridge->remote_leg_a().has_value());
+    check_relay(alternate, leg_a, callee, false, false, true);
+    check_relay(alternate, leg_b, alternate, false, false);
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{});
+    check_relay(callee, leg_a, callee, true, false);
+    check_relay(alternate, leg_b, alternate, true, false);
+
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "", 0, inactive);
+    check_relay(callee, leg_a, callee, false, false, true);
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.1", updated_port, LegFlow{});
+    check_relay(callee, leg_a, callee, true, false);
+    check_relay(alternate, leg_a, callee, false, true);
+
+    bridge->close();
+    ioc.run_for(kRelayRunWindow);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) Catch2 assertions expand to control flow.
+TEST_CASE("MediaBridge rate-limits cumulative source rejection logs per leg", "[MediaBridge]") {
+    io_context ioc;
+    const auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());
+    const auto leg_a_port = bridge->bind_leg_a();
+    const auto leg_b_port = bridge->bind_leg_b();
+    REQUIRE(leg_a_port.has_value());
+    REQUIRE(leg_b_port.has_value());
+
+    const auto loopback = make_address("127.0.0.1");
+    const udp::endpoint leg_a(loopback, *leg_a_port);
+    const udp::endpoint leg_b(loopback, *leg_b_port);
+    udp::socket accepted(ioc, udp::endpoint(loopback, 0));
+    udp::socket wrong_port(ioc, udp::endpoint(loopback, 0));
+    udp::socket wrong_ip(ioc, udp::endpoint(make_address("127.0.0.2"), 0));
+    bridge->set_remote_leg_a("127.0.0.1", accepted.local_endpoint().port());
+    bridge->set_remote_leg_b("127.0.0.1", accepted.local_endpoint().port());
+    int relay_errors = 0;
+    bridge->set_error_handler([&relay_errors](RelayLeg, RelayOp, std::error_code) { ++relay_errors; });
+    bridge->start_bridge_loop();
+
+    auto logger = Log::rtp();
+    constexpr std::size_t kLogCapacity = 16;
+    const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(kLogCapacity);
+    logger->sinks().push_back(sink);
+    const auto detach_sink = [&logger](spdlog::sinks::sink*) { logger->sinks().pop_back(); };
+    const std::unique_ptr<spdlog::sinks::sink, decltype(detach_sink)> sink_guard(sink.get(), detach_sink);
+
+    const auto packet = build_rtp_packet(0, 1, 0, 1, false, std::array<std::uint8_t, 1>{'a'});
+    const std::array<std::uint8_t, 1> malformed{0};
+    const auto send = [&](udp::socket& sender, const udp::endpoint& ingress, std::span<const std::uint8_t> bytes) {
+        sender.send_to(buffer(bytes.data(), bytes.size()), ingress);
+        ioc.poll();
+    };
+
+    send(accepted, leg_a, packet);
+    CHECK(sink->last_formatted().empty());
+
+    send(wrong_ip, leg_a, malformed);
+    send(wrong_ip, leg_a, packet);
+    send(wrong_port, leg_a, malformed);
+    send(wrong_port, leg_a, malformed);
+    send(wrong_ip, leg_b, malformed);
+    send(wrong_ip, leg_b, malformed);
+
+    const std::array<std::string_view, 2> expected_logs{
+        "leg_a (IP mismatches: 1, port mismatches: 0)",
+        "leg_b (IP mismatches: 1, port mismatches: 0)"};
+    CHECK(std::ranges::equal(sink->last_formatted(), expected_logs, [](const auto& log, auto expected) {
+        return log.contains(expected);
+    }));
+
+    const auto leg_a_counts = bridge->source_validation_counters(RelayLeg::kLegA);
+    CHECK(leg_a_counts.ip_mismatches_ == 2);
+    CHECK(leg_a_counts.port_mismatches_ == 2);
+    CHECK(bridge->source_validation_counters(RelayLeg::kLegB).ip_mismatches_ == 2);
+
+    ioc.run_for(1s);
+    CHECK(sink->last_formatted().size() == expected_logs.size());
+
+    send(wrong_port, leg_a, malformed);
+    send(wrong_ip, leg_b, malformed);
+
+    const auto logs = sink->last_formatted();
+    REQUIRE(logs.size() == 4);
+    CHECK(logs.at(2).contains("leg_a (IP mismatches: 2, port mismatches: 3)"));
+    CHECK(logs.at(3).contains("leg_b (IP mismatches: 3, port mismatches: 0)"));
+    CHECK(relay_errors == 0);
+
+    bridge->close();
+    ioc.run();
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) Catch2 assertions expand to control flow.
+TEST_CASE("MediaBridge latches a retargeted source during sendonly hold", "[MediaBridge][hold]") {
+    io_context ioc;
+    const auto bridge = std::make_shared<MediaBridge>(ioc.get_executor());
+    REQUIRE(bridge->bind_leg_a().has_value());
+    const auto leg_b_port = bridge->bind_leg_b();
+    REQUIRE(leg_b_port.has_value());
+
+    const auto loopback = make_address("127.0.0.1");
+    const udp::endpoint leg_b(loopback, *leg_b_port);
+    udp::socket caller(ioc, udp::endpoint(loopback, 0));
+    udp::socket callee(ioc, udp::endpoint(loopback, 0));
+    udp::socket retargeted_callee(ioc, udp::endpoint(loopback, 0));
+    caller.non_blocking(true);
+
+    bridge->set_remote_leg_a("127.0.0.1", caller.local_endpoint().port());
+    bridge->set_remote_leg_b("127.0.0.1", callee.local_endpoint().port());
+    bridge->start_bridge_loop();
+
+    const auto packet = build_rtp_packet(0, 1, 0, 1, false, std::array<std::uint8_t, 1>{'a'});
+    const auto probe = [&](udp::socket& sender, bool should_relay) {
+        sender.send_to(buffer(packet), leg_b);
+        ioc.run_for(kRelayRunWindow);
+
+        std::array<std::uint8_t, kReceiveBufferSize> received{};
+        udp::endpoint source;
+        boost::system::error_code error;
+        const auto size = caller.receive_from(buffer(received), source, 0, error);
+        if (should_relay) {
+            REQUIRE_FALSE(error);
+            CHECK(std::ranges::equal(packet, std::span(received).first(size)));
+        }
+        else {
+            CHECK(error == boost::asio::error::would_block);
+        }
+    };
+
+    probe(callee, true);
+    bridge->set_leg_media_flow(RelayLeg::kLegA, LegFlow{.can_send_ = true, .can_receive_ = false});
+    bridge->retarget_remote_leg_b("127.0.0.1", retargeted_callee.local_endpoint().port());
+    probe(retargeted_callee, false);
+
+    bridge->set_leg_media_flow(RelayLeg::kLegA, LegFlow{});
+    probe(callee, false);
+    probe(retargeted_callee, true);
+
+    bridge->close();
+    ioc.run();
 }
 
 TEST_CASE("MediaBridge applies sendonly hold and resumes sendrecv media", "[MediaBridge][hold]") {
@@ -158,9 +451,12 @@ TEST_CASE("MediaBridge applies sendonly hold and resumes sendrecv media", "[Medi
     const auto caller_ep = caller_sock.local_endpoint();
     const auto callee_ep = callee_sock.local_endpoint();
 
-    bridge->set_remote_leg_a("127.0.0.1", caller_ep.port());
-    bridge->set_remote_leg_b("127.0.0.1", callee_ep.port());
-    bridge->set_leg_media_flow(RelayLeg::kLegA, LegFlow{.can_send_ = true, .can_receive_ = false});
+    bridge->set_negotiated_leg_media(
+        RelayLeg::kLegA,
+        "127.0.0.1",
+        caller_ep.port(),
+        LegFlow{.can_send_ = true, .can_receive_ = false});
+    bridge->set_negotiated_leg_media(RelayLeg::kLegB, "127.0.0.1", callee_ep.port(), LegFlow{});
     bridge->start_bridge_loop();
 
     const std::vector<std::uint8_t>
@@ -215,12 +511,15 @@ TEST_CASE("MediaBridge applies sendonly hold and resumes sendrecv media", "[Medi
     ioc.run_for(kRelayRunWindow);
     CHECK(bridge->last_packet_time() == last_relayed_packet_time);
 
-    bridge->set_leg_media_flow(RelayLeg::kLegA, LegFlow{});
+    udp::socket resumed_sock(ioc, udp::endpoint(make_address("127.0.0.2"), 0));
+    const auto resumed_ep = resumed_sock.local_endpoint();
+    bridge->set_negotiated_leg_media(RelayLeg::kLegA, "127.0.0.2", resumed_ep.port(), LegFlow{});
+    CHECK(bridge->remote_leg_a() == resumed_ep);
     ioc.restart();
 
     bool resumed_packet_received = false;
 
-    caller_sock.async_receive_from(
+    resumed_sock.async_receive_from(
         buffer(caller_rx),
         caller_source,
         [&](const boost::system::error_code& err, std::size_t size) {
