@@ -9,6 +9,7 @@ target_include_directories(sbc_mock_tests PRIVATE
 )
 
 target_link_libraries(sbc_mock_tests PRIVATE
+    protocols
     third_party::catch2
 )
 

@@ -66,6 +66,30 @@ TEST_CASE("parse_envelope parses a snapshot envelope") {
     CHECK(result->routes_snapshot->routes.front().match.dest_pattern == "sip:alice@example.com");
 }
 
+TEST_CASE("parse_envelope defaults an omitted route target timeout to four seconds") {
+    const auto result = parse_envelope(R"({
+        "type": "snapshot",
+        "routes_snapshot": {
+            "schema_version": 2,
+            "table_id": "main-routes",
+            "version": 3,
+            "routes": [{
+                "id": "alice-route",
+                "match": {"dest_pattern": "sip:alice@example.com", "source_cidr": []},
+                "action": "route",
+                "priority": 10,
+                "targets": [{"kind": "sip", "address": "192.168.1.10", "port": 5060}],
+                "rewrite": {}
+            }]
+        }
+    })");
+
+    REQUIRE(result.has_value());
+    REQUIRE(result->routes_snapshot.has_value());
+    REQUIRE(result->routes_snapshot->routes.size() == 1);
+    CHECK(result->routes_snapshot->routes.front().targets.front().timeout_ms == 4000);
+}
+
 TEST_CASE("parse_envelope parses a seq field when present") {
     const auto result = parse_envelope(R"({"type": "snapshot", "seq": 7})");
 

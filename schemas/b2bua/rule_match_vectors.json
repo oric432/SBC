@@ -13,7 +13,7 @@
       "match": { "dest_pattern": "_.", "source_cidr": [] },
       "action": "route",
       "priority": 100,
-      "targets": [{ "kind": "sip", "address": "198.51.100.1", "port": 5060, "timeout_ms": 1000 }],
+      "targets": [{ "kind": "sip", "address": "198.51.100.1", "port": 5060 }],
       "rewrite": {}
     },
     {

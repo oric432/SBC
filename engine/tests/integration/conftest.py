@@ -44,6 +44,7 @@ class RouteTarget:
     address: str
     port: int = 0
     codec: str | None = None
+    timeout_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -118,6 +119,7 @@ class RoutesStubServer:
         self._users: list[SipUserFixture] = []
         self._events: list[dict[str, object]] = []
         self._lock = threading.Lock()
+        self._events_received = threading.Condition(self._lock)
         stub = self
 
         class Handler(socketserver.BaseRequestHandler):
@@ -204,7 +206,7 @@ class RoutesStubServer:
                                         "address": target.address,
                                         "port": target.port,
                                         "codec": target.codec,
-                                        "timeout_ms": 1000,
+                                        **({"timeout_ms": target.timeout_ms} if target.timeout_ms is not None else {}),
                                     }
                                     for target in rule.targets
                                 ],
@@ -254,8 +256,10 @@ class RoutesStubServer:
                         } or not envelope.get(message_type):
                             continue
 
-                        with stub._lock:
+                        with stub._events_received:
                             stub._events.append(envelope)
+                            if message_type == "call_terminated":
+                                stub._events_received.notify_all()
 
                         ack = json.dumps(
                             {"type": "ack", "success": True}, separators=(",", ":")
@@ -297,6 +301,20 @@ class RoutesStubServer:
     def set_users(self, users: list[SipUserFixture]) -> None:
         with self._lock:
             self._users = list(users)
+
+    def wait_for_call_terminated(self, call_id: str, timeout_s: float = 5.0) -> dict:
+        def matching_event() -> dict | None:
+            for envelope in self._events:
+                if envelope.get("type") == "call_terminated":
+                    event = envelope.get("call_terminated")
+                    if isinstance(event, dict) and event.get("sip_call_id") == call_id:
+                        return event
+            return None
+
+        with self._events_received:
+            event = self._events_received.wait_for(matching_event, timeout=timeout_s)
+        assert event is not None, f"timed out waiting for call_terminated for {call_id}"
+        return event
 
     def event_count(self) -> int:
         with self._lock:
@@ -404,11 +422,18 @@ def sip_users() -> list[SipUserFixture]:
 
 
 @pytest.fixture(scope="session")
-def sbc_engine(request, tmp_path_factory, routes_stub_server, sip_port, initial_routes, sip_users):
+def engine_command_prefix() -> list[str]:
+    return []
+
+
+@pytest.fixture(scope="session")
+def sbc_engine(
+    request, tmp_path_factory, routes_stub_server, sip_port, initial_routes, sip_users, engine_command_prefix
+):
     settings_overrides = getattr(request, "param", {})
     if request.config.getoption("--live-engine"):
-        if settings_overrides:
-            pytest.skip("settings overrides require an owned engine with controlled settings and captured logs")
+        if settings_overrides or engine_command_prefix:
+            pytest.skip("engine overrides require an owned engine with controlled settings and captured logs")
         _log.info(
             "--live-engine set: assuming SbcEngine + Backend are already running "
             "on port %d; skipping engine startup and route/user seeding "
@@ -423,15 +448,13 @@ def sbc_engine(request, tmp_path_factory, routes_stub_server, sip_port, initial_
     routes_stub_server.set_users(sip_users)
 
     work_dir = tmp_path_factory.mktemp("sbc_engine")
-    backend_demo = request.config.getoption("--demo")
-    live_backend_url = request.config.getoption("--live-backend-url").rstrip("/")
+    ws_url = routes_stub_server.url
+    if request.config.getoption("--demo"):
+        live_backend_url = request.config.getoption("--live-backend-url").rstrip("/")
+        ws_url = f"{live_backend_url.replace('http://', 'ws://', 1)}/ws/engine"
     settings = {
         "sip": {"address": "127.0.0.1", "port": sip_port},
-        "control_plane": {
-            "ws_url": f"{live_backend_url.replace('http://', 'ws://', 1)}/ws/engine"
-            if backend_demo
-            else routes_stub_server.url
-        },
+        "control_plane": {"ws_url": ws_url},
         "registrar": {"min_expires_s": 60, "max_expires_s": 120},
     }
     for section, overrides in settings_overrides.items():
@@ -445,7 +468,7 @@ def sbc_engine(request, tmp_path_factory, routes_stub_server, sip_port, initial_
 
     _log.info("starting SbcEngine...")
     process = subprocess.Popen(
-        [str(engine_binary)],
+        [*engine_command_prefix, str(engine_binary)],
         cwd=work_dir,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

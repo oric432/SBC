@@ -43,8 +43,9 @@ bool OfferAnswerActions::answer_usable(const std::string& sdp) const {
 void OfferAnswerActions::relay_offer(const std::string& sdp) {
     offer_ = sdp;
     const auto* caller = session_.inv_caller();
-    offer_sent_ = caller != nullptr && caller->state != PJSIP_INV_STATE_DISCONNECTED &&
-                  create_outbound_leg(destination_) && send_outbound_invite();
+    if (caller != nullptr && caller->state != PJSIP_INV_STATE_DISCONNECTED && create_outbound_leg(destination_)) {
+        offer_outcome_ = send_outbound_invite();
+    }
 }
 
 bool OfferAnswerActions::create_outbound_leg(const std::string& destination) {
@@ -168,30 +169,21 @@ bool OfferAnswerActions::create_outbound_leg(const std::string& destination) {
     return true;
 }
 
-bool OfferAnswerActions::send_outbound_invite() {
+ExchangeOutcome OfferAnswerActions::send_outbound_invite() {
     pjsip_inv_session* inv = session_.inv_callee();
     if (inv == nullptr) {
         Log::sip()->error("[{}] send_outbound_invite: no callee leg", session_.call_id());
-        return false;
+        return ExchangeOutcome::kFailed;
     }
     pjsip_tx_data* tdata = nullptr;
     pj_status_t status = pjsip_inv_invite(inv, &tdata);
     if (status != PJ_SUCCESS) {
         Log::sip()->error("[{}] pjsip_inv_invite failed ({})", session_.call_id(), status);
-        return false;
+        return ExchangeOutcome::kFailed;
     }
 
-    // pjsip_inv_invite() does not carry over or insert a Max-Forwards header on
-    // the new leg's request, so left alone every hop this B2BUA originates
-    // would reset to no limit — a self-routing loop would spin forever, never
-    // getting rejected, exhausting sockets/ports. Stamp inbound-1 (or the
-    // RFC 3261 default of 70-1 if the inbound request had no header of its
-    // own) so the hop count still bounds the loop.
-    pj_uint32_t inbound_max_fwd = PJSIP_MAX_FORWARDS_VALUE;
-    const pjsip_rx_data* rdata = session_.current_rdata();
-    if (rdata != nullptr && rdata->msg_info.max_fwd != nullptr) {
-        inbound_max_fwd = rdata->msg_info.max_fwd->ivalue;
-    }
+    // Every target attempt consumes the same hop from the original INVITE.
+    const pj_uint32_t inbound_max_fwd = session_.inbound_max_forwards();
     const pj_uint32_t outbound_max_fwd = inbound_max_fwd > 0 ? inbound_max_fwd - 1 : 0;
 
     auto* max_fwd_hdr = static_cast<pjsip_max_fwd_hdr*>(pjsip_msg_find_hdr(tdata->msg, PJSIP_H_MAX_FORWARDS, nullptr));
@@ -216,7 +208,7 @@ bool OfferAnswerActions::send_outbound_invite() {
         pjsip_msg_add_hdr(tdata->msg, reinterpret_cast<pjsip_hdr*>(replaces));
     }
 
-    return Inv::send(inv, tdata);
+    return Inv::send(inv, tdata) ? ExchangeOutcome::kPending : ExchangeOutcome::kRetryableTransportFailure;
 }
 
 

@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <glaze/glaze.hpp>
 #include "api.hpp"
@@ -11,6 +12,8 @@
 // NOLINTBEGIN(readability-identifier-naming)
 
 namespace SbcEngine::Protocols {
+inline constexpr int kDefaultTargetTimeoutMs = 4000;
+
 struct SipRouteMatch {
     std::string dest_pattern;
     std::vector<std::string> source_cidr;
@@ -30,7 +33,7 @@ struct SipRouteTarget {
     std::string address;
     int port{};
     std::optional<std::string> codec;
-    int timeout_ms{};
+    int timeout_ms{kDefaultTargetTimeoutMs};
 
     struct glaze_json_schema {
         glz::schema kind{.description = "Target kind: sip or registered"};
@@ -39,9 +42,16 @@ struct SipRouteTarget {
         glz::schema codec{
             .description = "Optional strict media codec requirement",
             .enumeration = supported_codec_names()};
-        glz::schema timeout_ms{.description = "Time to wait for this target before trying the next one"};
+        glz::schema timeout_ms{
+            .description = "Per-target failover timeout in milliseconds; zero uses the 4000 default",
+            .defaultValue = kDefaultTargetTimeoutMs,
+            .minimum = 0};
     };
 };
+
+[[nodiscard]] constexpr int effective_timeout(const SipRouteTarget& target) noexcept {
+    return target.timeout_ms > 0 ? target.timeout_ms : kDefaultTargetTimeoutMs;
+}
 
 struct SipRouteRewrite {
     std::optional<std::string> strip_prefix;
@@ -111,6 +121,13 @@ template <>
 struct glz::meta<SbcEngine::Protocols::SipRouteTargetKind> {
     using enum SbcEngine::Protocols::SipRouteTargetKind;
     static constexpr auto value = glz::enumerate("sip", kSip, "registered", kRegistered);
+};
+
+template <>
+struct glz::meta<SbcEngine::Protocols::SipRouteTarget> {
+    static constexpr bool requires_key(std::string_view key, bool is_nullable) {
+        return key != "timeout_ms" && !is_nullable;
+    }
 };
 
 template <>

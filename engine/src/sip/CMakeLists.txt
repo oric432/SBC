@@ -4,6 +4,7 @@ add_library(sip STATIC
     stack/inv_session.cpp
     call/call_manager.cpp
     call/call_session.cpp
+    call/outbound_attempt_timer.cpp
     call/offer_answer_exchange.cpp
     call/setup_actions.cpp
     call/dialog_actions.cpp
