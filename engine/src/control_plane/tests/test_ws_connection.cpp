@@ -1,16 +1,24 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <memory>
+#include <ranges>
+#include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <vector>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/read.hpp>
+#include <boost/asio/read_until.hpp>
+#include <boost/asio/write.hpp>
 #include <glaze/net/http_server.hpp>
 #include <glaze/net/websocket_connection.hpp>
 
@@ -58,7 +66,139 @@ struct Recorder {
                 }};
     }
 };
+
+auto fragment_header(glz::ws_opcode opcode, bool final, std::uint64_t length) {
+    glz::ws_frame_header frame;
+    frame.opcode(opcode);
+    frame.fin(final);
+    constexpr std::uint8_t kExtendedLengthMarker = 127;
+    constexpr unsigned kBitsPerByte = 8;
+    frame.payload_len(kExtendedLengthMarker);
+
+    std::array<std::uint8_t, sizeof(frame.data) + sizeof(length)> header{};
+    header.at(0) = frame.data[0];
+    header.at(1) = frame.data[1];
+    for (auto& byte : std::span{header}.subspan(sizeof(frame.data)) | std::views::reverse) {
+        byte = static_cast<std::uint8_t>(length);
+        length >>= kBitsPerByte;
+    }
+    return header;
+}
+
+void check_snapshot_limit(
+    const std::vector<std::string>& messages,
+    const std::string& snapshot,
+    std::span<const std::uint8_t> close_frame) {
+    REQUIRE(messages.size() == 1);
+    const bool snapshot_matches = messages.front() == snapshot;
+    CHECK(snapshot_matches);
+    REQUIRE(parse_incoming_message(messages.front()).has_value());
+    glz::ws_frame_header close_header;
+    close_header.data[0] = close_frame.at(0);
+    close_header.data[1] = close_frame.at(1);
+    CHECK(close_header.opcode() == glz::ws_opcode::close);
+    REQUIRE(close_header.mask());
+    constexpr unsigned kBitsPerByte = 8;
+    const auto close_code_high = static_cast<unsigned>(close_frame.at(6)) ^ static_cast<unsigned>(close_frame.at(2));
+    const auto close_code_low = static_cast<unsigned>(close_frame.at(7)) ^ static_cast<unsigned>(close_frame.at(3));
+    CHECK(
+        ((close_code_high << kBitsPerByte) | close_code_low) ==
+        static_cast<unsigned>(glz::ws_close_code::message_too_big));
+}
 } // namespace
+
+TEST_CASE("WsConnection limits the whole fragmented snapshot", "[ws_connection]") {
+    constexpr std::size_t kMessageLimit = 8UZ * 1024 * 1024;
+    constexpr std::string_view kSnapshotPrefix =
+        R"({"type":"snapshot","routes_snapshot":{"schema_version":2,"table_id":"test","version":1,"routes":[]},"users_snapshot":{"users":[{"username":")";
+    constexpr std::string_view kSnapshotSuffix =
+        R"(","realm":"example.com","ha1":"0123456789abcdef0123456789abcdef","enabled":true}]}})";
+    std::string snapshot{kSnapshotPrefix};
+    snapshot.append(kMessageLimit - kSnapshotPrefix.size() - kSnapshotSuffix.size(), 'a');
+    snapshot.append(kSnapshotSuffix);
+
+    const auto first = std::string_view{snapshot}.substr(0, kMessageLimit / 2);
+    const auto last = std::string_view{snapshot}.substr(first.size());
+    const auto first_header = fragment_header(glz::ws_opcode::text, false, first.size());
+    const auto last_header = fragment_header(glz::ws_opcode::continuation, true, last.size());
+    constexpr std::string_view kExtraByte = " ";
+    const auto oversized_header = fragment_header(glz::ws_opcode::continuation, true, last.size() + kExtraByte.size());
+    std::string request;
+    std::string response;
+    constexpr std::size_t kMaskedClosePrefixBytes = 8;
+    std::array<std::uint8_t, kMaskedClosePrefixBytes> close_frame{};
+
+    Asio::io_context ioc;
+    Asio::ip::tcp::acceptor acceptor{ioc, {Asio::ip::make_address("127.0.0.1"), 0}};
+    Recorder recorder;
+    const auto connection = std::make_shared<WsConnection>(
+        ioc.get_executor(),
+        WsUrlParts{.host_ = "127.0.0.1", .port_ = std::to_string(acceptor.local_endpoint().port()), .target_ = "/"},
+        kConnectTimeout,
+        recorder.handlers());
+
+    Asio::ip::tcp::socket socket{ioc};
+    boost::system::error_code server_error;
+    const auto record_error = [&](boost::system::error_code error) {
+        if (error) {
+            server_error = error;
+            ioc.stop();
+        }
+        return static_cast<bool>(error);
+    };
+    const auto on_close_read = [&](boost::system::error_code error, std::size_t) {
+        server_error = error;
+        ioc.stop();
+    };
+    const auto on_fragments_written = [&](boost::system::error_code error, std::size_t) {
+        if (record_error(error)) {
+            return;
+        }
+        Asio::async_read(socket, Asio::buffer(close_frame), on_close_read);
+    };
+    const auto on_upgrade_read = [&](boost::system::error_code error, std::size_t) {
+        if (record_error(error)) {
+            return;
+        }
+        constexpr std::string_view kKeyHeader = "Sec-WebSocket-Key: ";
+        const auto key_header_start = request.find(kKeyHeader);
+        if (key_header_start == std::string::npos) {
+            record_error(Asio::error::invalid_argument);
+            return;
+        }
+        const auto key_start = key_header_start + kKeyHeader.size();
+        const auto key = std::string_view{request}.substr(key_start, request.find("\r\n", key_start) - key_start);
+        response = std::format(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Accept: {}\r\n\r\n",
+            glz::ws_util::generate_accept_key(key));
+        const std::array buffers{
+            Asio::const_buffer{Asio::buffer(response)},
+            Asio::const_buffer{Asio::buffer(first_header)},
+            Asio::buffer(first),
+            Asio::const_buffer{Asio::buffer(last_header)},
+            Asio::buffer(last),
+            Asio::const_buffer{Asio::buffer(first_header)},
+            Asio::buffer(first),
+            Asio::const_buffer{Asio::buffer(oversized_header)},
+            Asio::buffer(kExtraByte),
+            Asio::buffer(last),
+        };
+        Asio::async_write(socket, buffers, on_fragments_written);
+    };
+    acceptor.async_accept(socket, [&](boost::system::error_code error) {
+        if (record_error(error)) {
+            return;
+        }
+        Asio::async_read_until(socket, Asio::dynamic_buffer(request), "\r\n\r\n", on_upgrade_read);
+    });
+    connection->start();
+    constexpr std::chrono::seconds kTestTimeout{5};
+    ioc.run_for(kTestTimeout);
+    REQUIRE_FALSE(server_error);
+
+    check_snapshot_limit(recorder.messages_, snapshot, close_frame);
+}
 
 TEST_CASE("WsConnection opens, exchanges messages, and reports server close", "[ws_connection]") {
     const auto port = std::stoi(unused_port());
