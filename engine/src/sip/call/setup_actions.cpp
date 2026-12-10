@@ -160,15 +160,16 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
         return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
     }
     const auto& target = route.targets.at(candidate_index);
+    const bool has_successor = candidate_index + 1 < route.targets.size();
 
     const auto endpoint = resolve_target_endpoint(session_, stores_.bindings_, target);
     if (!endpoint) {
-        return {.kind_ = endpoint.error(), .attempt_ = {}};
+        return {.kind_ = endpoint.error(), .attempt_ = {}, .try_next_candidate_ = has_successor};
     }
 
     const auto* required_codec = target.codec ? validate_required_codec(session_, *target.codec) : nullptr;
     if (target.codec && required_codec == nullptr) {
-        return {.kind_ = RouteResolution::Kind::kCodecMismatch, .attempt_ = {}};
+        return {.kind_ = RouteResolution::Kind::kCodecMismatch, .attempt_ = {}, .try_next_candidate_ = has_successor};
     }
 
     auto destination = build_route_destination(request_uri, route.rewrite, *endpoint);
@@ -187,7 +188,7 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
                 .required_codec_ = required_codec != nullptr ? std::optional{*required_codec} : std::nullopt,
                 // An attempt to a registered endpoint is terminal even when another target is listed.
                 .failoverable_ = target.kind != Protocols::SipRouteTargetKind::kRegistered,
-                .has_successor_ = candidate_index + 1 < route.targets.size(),
+                .has_successor_ = has_successor,
             },
     };
 }
@@ -242,10 +243,18 @@ void SetupActions::route_rejected() {
     Inv::answer(session_.inv_caller(), PJSIP_SC_FORBIDDEN);
 }
 void SetupActions::routing_loop_detected() {
+    if (last_attempt_failure_) {
+        route_failed();
+        return;
+    }
     note_failure(Protocols::CallStatus::kFailed, "routing loop detected");
     Inv::answer(session_.inv_caller(), PJSIP_SC_LOOP_DETECTED);
 }
 void SetupActions::codec_mismatch_detected() {
+    if (last_attempt_failure_) {
+        route_failed();
+        return;
+    }
     note_failure(Protocols::CallStatus::kFailed, "no codec in common with the route");
     Inv::answer(session_.inv_caller(), PJSIP_SC_NOT_ACCEPTABLE_HERE);
 }
@@ -259,7 +268,12 @@ ExchangeOutcome SetupActions::start_exchange(const RouteAttempt& attempt) {
     if (!session_.create_exchange(attempt.destination_, attempt.required_codec_)) {
         return ExchangeOutcome::kFailed;
     }
-    static_cast<void>(session_.outbound_attempt_timer().arm(std::chrono::milliseconds(attempt.timeout_ms_)));
+    if (!session_.outbound_attempt_timer().arm(std::chrono::milliseconds(attempt.timeout_ms_))) {
+        caller_failure_status_code_ = PJSIP_SC_INTERNAL_SERVER_ERROR;
+        note_failure(Protocols::CallStatus::kFailed, "outbound attempt timer scheduling failed");
+        session_.release_exchange();
+        return ExchangeOutcome::kFailed;
+    }
     const auto outcome = session_.exchange()->start(session_.caller_offer_sdp());
     if (outcome == ExchangeOutcome::kRetryableTransportFailure) {
         last_attempt_failure_ =
@@ -326,6 +340,7 @@ bool SetupActions::report_progress(int status_code, bool has_early_answer) {
     if (early_sdp != nullptr) {
         session_.exchange()->mark_early_media_relayed();
     }
+    session_.outbound_attempt_timer().cancel();
     last_relayed_status_code_ = code;
     return true;
 }
@@ -368,6 +383,9 @@ void SetupActions::establish_call() {
         callee_relay_port.value_or(0));
     session_.report_call_answered();
     if (const auto& replacement = session_.replacement_target()) {
+        if (auto* replaced = session_.call_manager()->find_by_call_id(replacement->replaced_session_id_)) {
+            session_.call_manager()->link_media_peers(session_, *replaced);
+        }
         session_.call_manager()->queue_replaced_session(
             replacement->replaced_session_id_,
             replacement->matched_dialog_is_uac_);
@@ -386,7 +404,7 @@ void SetupActions::terminate_call() {
         session_.release_exchange();
     }
     session_.outbound_attempt_timer().cancel();
-    Inv::end_session(session_.inv_caller(), PJSIP_SC_REQUEST_TIMEOUT);
+    Inv::end_session(session_.inv_caller(), caller_failure_status_code_);
     Inv::end_session(session_.inv_callee(), PJSIP_SC_REQUEST_TIMEOUT);
 }
 

@@ -18,6 +18,7 @@ struct RouteResolution {
 
     Kind kind_ = Kind::kFailed;
     RouteAttempt attempt_; // only meaningful when kind_ == kFound
+    bool try_next_candidate_ = false;
 };
 
 // Actions driven by SetupSm: routing, the initial offer/answer exchange and

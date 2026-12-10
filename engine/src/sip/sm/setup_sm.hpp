@@ -42,6 +42,10 @@ struct SetupSm {
         const auto resolve_candidate = [candidate_index,
                                         current_attempt_is_failoverable](Context& actions, SetupSelfFireQueue result) {
             const RouteResolution route = actions.resolve_route(*candidate_index);
+            if (route.try_next_candidate_) {
+                result(Setup::RetryRoute{});
+                return;
+            }
             switch (route.kind_) {
             case RouteResolution::Kind::kFound:
                 *current_attempt_is_failoverable = route.attempt_.failoverable_;
@@ -191,8 +195,6 @@ struct SetupSm {
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[transport_failure] / route_failed) = Sml::state<Setup::Failed>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[rolled_back] / failed)      = Sml::state<Setup::Failed>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::ExchangeFinished>[fatal]       / failed)      = Sml::state<Setup::Failed>,
-             Sml::state<Setup::Ringing>     + (Sml::event<Setup::AttemptTimedOut>[current_attempt_timeout] / attempt_timed_out) = Sml::state<Setup::Ringing>,
-             Sml::state<Setup::Ringing>     + Sml::event<Setup::AttemptTimedOut>[!current_attempt_timeout] = Sml::state<Setup::Ringing>,
              Sml::state<Setup::Ringing>     + (Sml::event<Setup::CancelRequested>               / cancel)      = Sml::state<Setup::Cancelling>,
 
              // Cancelling state

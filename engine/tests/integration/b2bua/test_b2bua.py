@@ -1,24 +1,37 @@
 from __future__ import annotations
 
+import json
 import logging
 import re
+import select
 import socket
 import struct
 import threading
 import time
 import urllib.parse
 import uuid
+from collections import Counter
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from .conftest import _PCAP_PATHS
+from .conftest import PCAP_PATHS, fetch_control_plane_calls, start_sipp, stop_sipp
 from .scenarios import SCENARIOS
 
 _log = logging.getLogger("integration.b2bua")
 
 _HOLD_TIMEOUT_SETTINGS = {"sip": {"max_hold_duration_s": 5}, "logging": {"level": "trace"}}
+_ISOLATION_SETTINGS = {
+    "sip.source_rate_limit": {"retry_after_s": 7, "exempt_cidrs": []},
+    "sip.source_rate_limit.invite": {"burst_capacity": 1, "hard_burst_capacity": 2, "requests_per_second": 0.0},
+    "sip.source_rate_limit.registration": {"burst_capacity": 2, "hard_burst_capacity": 3, "requests_per_second": 0.0},
+}
+_RETRANSMISSION_SETTINGS = {
+    **_ISOLATION_SETTINGS,
+    "sip.source_rate_limit.invite": {"burst_capacity": 2, "hard_burst_capacity": 2, "requests_per_second": 0.0},
+}
 # The termination event precedes removal; trace logs also prove cleanup and destruction.
 _HOLD_TIMEOUT_LOG_MESSAGES = {
     "timeout": "ending call because the hold timeout expired",
@@ -114,6 +127,7 @@ def test_b2bua_v2_policy_allows_call(sbc_engine, render_scenario, run_sipp_pair)
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
+@pytest.mark.requires_stub
 def test_b2bua_v2_policy_rejects_source_cidr(sbc_engine, render_scenario, run_sipp_client):
     caller_xml = render_scenario(
         "caller.xml.j2", scenario_name="v2_policy_source_cidr_rejected", destination="blocked", expected_status=403
@@ -124,6 +138,7 @@ def test_b2bua_v2_policy_rejects_source_cidr(sbc_engine, render_scenario, run_si
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
+@pytest.mark.requires_stub
 def test_b2bua_v2_policy_selects_pattern_route(sbc_engine, render_scenario, run_sipp_pair):
     caller_xml = render_scenario(
         "caller.xml.j2", scenario_name="v2_policy_pattern_route", destination="123", holds_ms=[100]
@@ -135,6 +150,7 @@ def test_b2bua_v2_policy_selects_pattern_route(sbc_engine, render_scenario, run_
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
+@pytest.mark.requires_stub
 def test_b2bua_v2_policy_rewrites_uas_request_uri(sbc_engine, ports, render_scenario, run_sipp_pair):
     caller_xml = render_scenario(
         "caller.xml.j2", scenario_name="v2_policy_rewrite_request_uri", destination="rewrite-123", holds_ms=[100]
@@ -150,6 +166,7 @@ def test_b2bua_v2_policy_rewrites_uas_request_uri(sbc_engine, ports, render_scen
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
+@pytest.mark.requires_stub
 def test_b2bua_v2_policy_routes_to_registered_user(
     sbc_engine, render_scenario, run_sipp_pair, run_sipp_register, registered_user, ports
 ):
@@ -171,6 +188,51 @@ def test_b2bua_v2_policy_routes_to_registered_user(
     run_sipp_pair(caller_xml, callee_xml, callee_port=ports.register_port)
 
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+@pytest.mark.parametrize(
+    "sbc_engine",
+    [
+        {
+            "sip.source_rate_limit": {"exempt_cidrs": ["127.0.0.3/32"], "retry_after_s": 7},
+            "sip.source_rate_limit.invite": {
+                "burst_capacity": 2,
+                "hard_burst_capacity": 5,
+                # Keep the outcome counts independent of SIPp scheduling.
+                "requests_per_second": 0.0,
+            },
+        }
+    ],
+    indirect=True,
+    ids=["two-soft-five-hard"],
+)
+def test_b2bua_invite_ingress_throttling(sbc_engine, render_scenario, run_sipp_pair, tmp_path):
+    caller = render_scenario("caller.xml.j2", scenario_name="ingress_burst", holds_ms=[], retry_after_s=7)
+    callee = render_scenario("callee.xml.j2", scenario_name="ingress_burst", timed_probes=[])
+
+    for source, expected in (
+        ("127.0.0.2", {"completed": 2, "503 Retry-After 7": 3, "timeout": 3}),
+        ("127.0.0.3", {"completed": 8}),
+    ):
+        action_log = tmp_path / f"ingress-{source}.log"
+        run_sipp_pair(
+            caller,
+            callee,
+            caller_ip=source,
+            caller_calls=8,
+            callee_calls=expected["completed"],
+            caller_rate=20,
+            caller_log=action_log,
+            trace=True,
+        )
+        results = _ingress_outcomes(action_log)
+        assert results == expected, f"unexpected SIP outcomes for {source}: {results}"
+        assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+def _ingress_outcomes(action_log: Path) -> Counter[str]:
+    outcomes = re.findall(r"^ingress result: (.+)$", action_log.read_text(), re.MULTILINE)
+    return Counter(" ".join(outcome.split()) for outcome in outcomes)
 
 
 def test_b2bua_reinvite_same_sdp(sbc_engine, render_scenario, run_sipp_pair):
@@ -197,11 +259,11 @@ def test_b2bua_reinvite_offerless(
     scenario_name = "reinvite_offerless"
     probe_ssrc = 0xA0000010
     probe_path = tmp_path / "ack_direction.pcap"
-    _make_rtp_probe_pcap(_PCAP_PATHS["g711a"], probe_path, probe_ssrc)
+    _make_rtp_probe_pcap(PCAP_PATHS["g711a"], probe_path, probe_ssrc)
     hold_ssrc, resume_ssrc = 0xB0000010, 0xB0000011
     hold_probe, resume_probe = tmp_path / "hold.pcap", tmp_path / "resume.pcap"
-    _make_rtp_probe_pcap(_PCAP_PATHS["g711a"], hold_probe, hold_ssrc)
-    _make_rtp_probe_pcap(_PCAP_PATHS["g711a"], resume_probe, resume_ssrc)
+    _make_rtp_probe_pcap(PCAP_PATHS["g711a"], hold_probe, hold_ssrc)
+    _make_rtp_probe_pcap(PCAP_PATHS["g711a"], resume_probe, resume_ssrc)
     with (
         socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sink,
         socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as caller_sink,
@@ -275,7 +337,7 @@ def test_b2bua_reinvite_new_codec(sbc_engine, render_scenario, run_sipp_pair):
     transcoding for the rest of the call."""
     scenario_name = "reinvite_new_codec"
     caller_xml = render_scenario(
-        "reinvite_new_codec_caller.xml.j2", scenario_name=scenario_name, g722_pcap_path=_PCAP_PATHS["g722"]
+        "reinvite_new_codec_caller.xml.j2", scenario_name=scenario_name, g722_pcap_path=PCAP_PATHS["g722"]
     )
     callee_xml = render_scenario("callee.xml.j2", scenario_name=scenario_name)
 
@@ -312,7 +374,7 @@ def test_b2bua_reinvite_hold_directions(
     probe_pcaps = {}
     for name, ssrc in probe_ssrcs.items():
         probe_path = tmp_path / f"{name}.pcap"
-        _make_rtp_probe_pcap(_PCAP_PATHS["g711a"], probe_path, ssrc)
+        _make_rtp_probe_pcap(PCAP_PATHS["g711a"], probe_path, ssrc)
         probe_pcaps[name] = probe_path
 
     with (
@@ -431,6 +493,26 @@ def test_b2bua_hold_timeout_resets_after_resume(sbc_engine, render_scenario, run
     _assert_hold_timeout_removed(sbc_engine, caller_xml)
 
 
+@pytest.mark.parametrize("sbc_engine", [_HOLD_TIMEOUT_SETTINGS], indirect=True, ids=["5s-hold-limit"])
+@pytest.mark.parametrize("resume", [False, True], ids=["expires", "resumes"])
+def test_b2bua_initial_hold(sbc_engine, render_scenario, run_sipp_pair, resume):
+    caller_xml = render_scenario(
+        "hold_timeout_caller.xml.j2",
+        scenario_name="initial_hold",
+        initial_direction="sendonly",
+        initial_pause_ms=1000,
+        media_steps=[{"direction": "sendrecv", "pause_ms": 6000}] if resume else [],
+        caller_hangs_up=resume,
+    )
+    callee_xml = render_scenario("callee.xml.j2", scenario_name="initial_hold", answer_direction="recvonly")
+
+    run_sipp_pair(caller_xml, callee_xml, trace=True)
+    if not resume:
+        _assert_hold_timeout_removed(sbc_engine, caller_xml)
+    else:
+        assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
 def test_b2bua_caller_prack(sbc_engine, render_scenario, run_sipp_pair):
     """Issue #123: an INVITE that requires 100rel gets reliable provisional
     responses on the caller-facing leg -- the SBC's 180 carries RSeq and
@@ -529,7 +611,7 @@ def test_b2bua_update_early_media(sbc_engine, render_scenario, run_sipp_pair):
     now-stale answer (see Inv::answer_with_active_local())."""
     scenario_name = "update_early_media"
     caller_xml = render_scenario(
-        "update_early_media_caller.xml.j2", scenario_name=scenario_name, g722_pcap_path=_PCAP_PATHS["g722"]
+        "update_early_media_caller.xml.j2", scenario_name=scenario_name, g722_pcap_path=PCAP_PATHS["g722"]
     )
     callee_xml = render_scenario("callee_early_media.xml.j2", scenario_name=scenario_name)
 
@@ -549,7 +631,7 @@ def test_b2bua_update_early_media_prack(sbc_engine, render_scenario, run_sipp_pa
     change in between."""
     scenario_name = "update_early_media_prack"
     caller_xml = render_scenario(
-        "update_early_media_prack_caller.xml.j2", scenario_name=scenario_name, g722_pcap_path=_PCAP_PATHS["g722"]
+        "update_early_media_prack_caller.xml.j2", scenario_name=scenario_name, g722_pcap_path=PCAP_PATHS["g722"]
     )
     callee_xml = render_scenario("callee_prack_183.xml.j2", scenario_name=scenario_name)
 
@@ -570,7 +652,7 @@ def test_b2bua_update_early_media_callee(sbc_engine, render_scenario, run_sipp_p
     scenario_name = "update_early_media_callee"
     caller_xml = render_scenario("caller.xml.j2", scenario_name=scenario_name)
     callee_xml = render_scenario(
-        "callee_update_early_media.xml.j2", scenario_name=scenario_name, g722_pcap_path=_PCAP_PATHS["g722"]
+        "callee_update_early_media.xml.j2", scenario_name=scenario_name, g722_pcap_path=PCAP_PATHS["g722"]
     )
 
     run_sipp_pair(caller_xml, callee_xml)
@@ -587,7 +669,7 @@ def test_b2bua_update_new_codec(sbc_engine, render_scenario, run_sipp_pair):
     reinvite_new_codec, but via UPDATE (RFC 3311) instead of re-INVITE."""
     scenario_name = "update_new_codec"
     caller_xml = render_scenario(
-        "update_new_codec_caller.xml.j2", scenario_name=scenario_name, g722_pcap_path=_PCAP_PATHS["g722"]
+        "update_new_codec_caller.xml.j2", scenario_name=scenario_name, g722_pcap_path=PCAP_PATHS["g722"]
     )
     callee_xml = render_scenario("callee.xml.j2", scenario_name=scenario_name)
 
@@ -821,7 +903,8 @@ def test_b2bua_bye_during_refer(sbc_engine, render_scenario, run_sipp_pair):
 
     run_sipp_pair(caller_xml, callee_xml)
 
-    assert "REFER failed" in sbc_engine.log_tail()
+    if sbc_engine.process is not None:
+        assert "REFER failed" in sbc_engine.log_tail()
     assert not sbc_engine.has_error_logs(), f"engine logged an error during the call:\n{sbc_engine.log_tail()}"
 
 
@@ -833,10 +916,10 @@ def test_b2bua_refer_out_of_dialog(sbc_engine, render_scenario, run_sipp_client)
     assert not sbc_engine.has_error_logs(), f"engine logged an error during REFER:\n{sbc_engine.log_tail()}"
 
 
-def _raw_sdp(port: int) -> str:
+def _raw_sdp(port: int, *, ip: str = "127.0.0.1", version: int = 1, direction: str = "sendrecv") -> str:
     return (
-        "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
-        f"m=audio {port} RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\n"
+        f"v=0\r\no=- 1 {version} IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 {ip}\r\nt=0 0\r\n"
+        f"m=audio {port} RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na={direction}\r\n"
     )
 
 
@@ -895,15 +978,18 @@ class _InboundDialog:
 class _RawSipPeer:
     """Small message-driven SIP endpoint used when one test needs several concurrent dialogs."""
 
-    def __init__(self, sbc_port: int, local_port: int = 0) -> None:
+    def __init__(self, sbc_port: int, local_port: int = 0, *, local_ip: str = "127.0.0.1") -> None:
         self._sbc = ("127.0.0.1", sbc_port)
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._sock.bind(("127.0.0.1", local_port))
-        self._port = self._sock.getsockname()[1]
+        self._sock.bind((local_ip, local_port))
+        self._ip, self._port = self._sock.getsockname()
         self._pending: list[_SipDatagram] = []
 
     def close(self) -> None:
         self._sock.close()
+
+    def send(self, message: str) -> None:
+        self._sock.sendto(message.encode(), self._sbc)
 
     def _receive(self, predicate, timeout_s: float = 5.0) -> _SipDatagram:
         for index, datagram in enumerate(self._pending):
@@ -938,34 +1024,43 @@ class _RawSipPeer:
         call_id: str,
         status: int | None = None,
         timeout_s: float = 5.0,
+        *,
+        cseq: int | None = None,
     ) -> _SipDatagram:
         return self._receive(
             lambda message: _sip_status(message) is not None
             and _sip_cseq(message)[1] == cseq_method
             and _header_value(message, "Call-ID") == call_id
-            and (status is None or _sip_status(message) == status),
+            and (status is None or _sip_status(message) == status)
+            and (cseq is None or _sip_cseq(message)[0] == cseq),
             timeout_s,
         )
 
     def assert_no_request(self, method: str, call_id: str | None = None, timeout_s: float = 0.25) -> None:
-        for datagram in self._pending:
-            if _sip_method(datagram.text) == method and (
-                call_id is None or _header_value(datagram.text, "Call-ID") == call_id
-            ):
-                pytest.fail(f"unexpected {method}:\n{datagram.text}")
+        self._assert_no_message(
+            lambda message: _sip_method(message) == method
+            and (call_id is None or _header_value(message, "Call-ID") == call_id),
+            timeout_s,
+        )
 
+    def assert_no_response(self, call_id: str, timeout_s: float = 0.25) -> None:
+        self._assert_no_message(
+            lambda message: _sip_status(message) is not None and _header_value(message, "Call-ID") == call_id,
+            timeout_s,
+        )
+
+    def _assert_no_message(self, predicate, timeout_s: float) -> None:
+        for datagram in self._pending:
+            assert not predicate(datagram.text), f"unexpected SIP message:\n{datagram.text}"
         deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            self._sock.settimeout(deadline - time.monotonic())
+        while (remaining := deadline - time.monotonic()) > 0:
+            self._sock.settimeout(remaining)
             try:
                 data, source = self._sock.recvfrom(65535)
             except TimeoutError:
                 return
             datagram = _SipDatagram(data.decode(errors="replace"), source)
-            if _sip_method(datagram.text) == method and (
-                call_id is None or _header_value(datagram.text, "Call-ID") == call_id
-            ):
-                pytest.fail(f"unexpected {method}:\n{datagram.text}")
+            assert not predicate(datagram.text), f"unexpected SIP message:\n{datagram.text}"
             self._pending.append(datagram)
 
     def invite(
@@ -975,8 +1070,9 @@ class _RawSipPeer:
         replaces: str | None = None,
         early_only: bool = False,
         max_forwards: int = 70,
+        body: str | None = None,
     ) -> _InboundDialog:
-        call_id = f"raw-{uuid.uuid4().hex}@127.0.0.1"
+        call_id = f"raw-{uuid.uuid4().hex}@{self._ip}"
         from_tag = f"peer-{uuid.uuid4().hex[:12]}"
         branch = f"z9hG4bK-{uuid.uuid4().hex[:12]}"
         extra_headers = []
@@ -991,12 +1087,27 @@ class _RawSipPeer:
             1,
             branch,
             extra_headers,
-            _raw_sdp(41000),
+            _raw_sdp(41000) if body is None else body,
             destination,
             max_forwards=max_forwards,
         )
-        self._sock.sendto(invite.encode(), self._sbc)
+        self.send(invite)
         return _InboundDialog(call_id, from_tag, invite)
+
+    def reinvite(self, dialog: _InboundDialog, cseq: int) -> _InboundDialog:
+        offer = dialog.invite.split("\r\n\r\n", 1)[1]
+        invite = self._build_request(
+            "INVITE",
+            dialog.call_id,
+            dialog.from_tag,
+            dialog.to_tag,
+            cseq,
+            f"z9hG4bK-{uuid.uuid4().hex[:12]}",
+            [],
+            offer,
+        )
+        self.send(invite)
+        return _InboundDialog(dialog.call_id, dialog.from_tag, invite)
 
     def cancel(self, dialog: _InboundDialog) -> None:
         cancel = re.sub(r"^INVITE ", "CANCEL ", dialog.invite, count=1)
@@ -1005,7 +1116,7 @@ class _RawSipPeer:
         cancel = re.sub(r"Content-Length: \d+\r\n\r\n.*", "Content-Length: 0\r\n\r\n", cancel, flags=re.DOTALL)
         self._sock.sendto(cancel.encode(), self._sbc)
 
-    def ack(self, dialog: _InboundDialog) -> None:
+    def ack(self, dialog: _InboundDialog, cseq: int | None = None) -> None:
         assert dialog.final is not None
         status = _sip_status(dialog.final)
         branch = (
@@ -1018,12 +1129,24 @@ class _RawSipPeer:
             dialog.call_id,
             dialog.from_tag,
             dialog.to_tag,
-            1,
+            _sip_cseq(dialog.invite)[0] if cseq is None else cseq,
             branch,
             [],
             "",
         )
         self._sock.sendto(ack.encode(), self._sbc)
+
+    def renegotiate(self, dialog: _InboundDialog, method: str, cseq: int, body: str) -> str:
+        request = self._build_request(
+            method, dialog.call_id, dialog.from_tag, dialog.to_tag, cseq,
+            f"z9hG4bK-{uuid.uuid4().hex[:12]}", [], body,
+        )
+        self._sock.sendto(request.encode(), self._sbc)
+        answer = self.response(method, dialog.call_id, 200).text
+        assert _sip_cseq(answer) == (cseq, method)
+        if method == "INVITE":
+            self.ack(dialog, cseq)
+        return answer
 
     def bye(self, dialog: _InboundDialog, cseq: int = 2) -> None:
         bye = self._build_request(
@@ -1058,7 +1181,7 @@ class _RawSipPeer:
             to_line,
             _header_line(request.text, "Call-ID"),
             _header_line(request.text, "CSeq"),
-            f"Contact: <sip:peer@127.0.0.1:{self._port}>",
+            f"Contact: <sip:peer@{self._ip}:{self._port}>",
         ]
         if body:
             lines.append("Content-Type: application/sdp")
@@ -1083,18 +1206,143 @@ class _RawSipPeer:
         tagged_to = f";tag={to_tag}" if to_tag else ""
         lines = [
             f"{method} sip:{destination}@127.0.0.1:{self._sbc[1]} SIP/2.0",
-            f"Via: SIP/2.0/UDP 127.0.0.1:{self._port};branch={branch}",
+            f"Via: SIP/2.0/UDP {self._ip}:{self._port};branch={branch}",
             f"Max-Forwards: {max_forwards}",
-            f"From: <sip:peer@127.0.0.1:{self._port}>;tag={from_tag}",
+            f"From: <sip:peer@{self._ip}:{self._port}>;tag={from_tag}",
             f"To: <sip:{destination}@127.0.0.1:{self._sbc[1]}>{tagged_to}",
             f"Call-ID: {call_id}",
             f"CSeq: {cseq} {method}",
-            f"Contact: <sip:peer@127.0.0.1:{self._port}>",
+            f"Contact: <sip:peer@{self._ip}:{self._port}>",
             *extra_headers,
         ]
         if body:
             lines.append("Content-Type: application/sdp")
         return "\r\n".join([*lines, f"Content-Length: {len(body)}"]) + "\r\n\r\n" + body
+
+
+def _confirm_ingress_call(caller: _RawSipPeer, dialog: _InboundDialog) -> None:
+    cseq, _ = _sip_cseq(dialog.invite)
+    dialog.final = caller.response("INVITE", dialog.call_id, 200, cseq=cseq).text
+    caller.ack(dialog)
+
+
+def _finish_ingress_call(caller: _RawSipPeer, dialog: _InboundDialog, *, cseq: int = 2) -> None:
+    caller.bye(dialog, cseq=cseq)
+    caller.response("BYE", dialog.call_id, 200, cseq=cseq)
+
+
+def _send_throttled_invite(caller: _RawSipPeer) -> None:
+    dialog = caller.invite()
+    response = caller.response("INVITE", dialog.call_id).text
+    assert _sip_status(response) == 503, response
+    assert _header_value(response, "Retry-After") == "7", response
+    dialog.final = response
+    caller.ack(dialog)
+
+
+@pytest.mark.parametrize("sbc_engine", [_ISOLATION_SETTINGS], indirect=True, scope="function", ids=["source-limits"])
+def test_b2bua_ingress_normal_call_during_burst(sbc_engine, ports, render_scenario, run_sipp_callee):
+    callee = render_scenario("callee_delayed_200.xml.j2", scenario_name="source_isolation", answer_delay_ms=1500)
+    with (
+        closing(_RawSipPeer(ports.sbc_port, local_ip="127.0.0.2")) as burst,
+        closing(_RawSipPeer(ports.sbc_port, local_ip="127.0.0.3")) as normal,
+        run_sipp_callee(callee, calls=2),
+    ):
+        first = burst.invite()
+        _confirm_ingress_call(burst, first)
+        _finish_ingress_call(burst, first)
+        _send_throttled_invite(burst)
+
+        before = burst.invite()
+        normal_call = normal.invite()
+        normal.response("INVITE", normal_call.call_id, 180)
+        during = burst.invite()
+        burst.assert_no_response(before.call_id)
+        burst.assert_no_response(during.call_id)
+        _confirm_ingress_call(normal, normal_call)
+        during_teardown = burst.invite()
+        _finish_ingress_call(normal, normal_call)
+        burst.assert_no_response(during_teardown.call_id)
+
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+@pytest.mark.parametrize("sbc_engine", [_ISOLATION_SETTINGS], indirect=True, scope="function", ids=["source-limits"])
+def test_b2bua_ingress_established_call_survives_throttling(sbc_engine, ports, render_scenario, run_sipp_callee):
+    callee = render_scenario("callee.xml.j2", scenario_name="dialog_isolation", timed_probes=[])
+    with closing(_RawSipPeer(ports.sbc_port)) as caller, run_sipp_callee(callee, calls=1):
+        original = caller.invite()
+        _confirm_ingress_call(caller, original)
+        _send_throttled_invite(caller)
+        dropped = caller.invite()
+        caller.assert_no_response(dropped.call_id)
+
+        reinvite = caller.reinvite(original, cseq=2)
+        _confirm_ingress_call(caller, reinvite)
+        _finish_ingress_call(caller, original, cseq=3)
+
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+@pytest.mark.parametrize("sbc_engine", [_ISOLATION_SETTINGS], indirect=True, scope="function", ids=["source-limits"])
+def test_b2bua_ingress_register_throttling_isolated_from_invite(
+    sbc_engine, registered_user, render_scenario, run_sipp_register, run_sipp_pair, tmp_path
+):
+    registration = {
+        "username": registered_user.username,
+        "realm": registered_user.realm,
+        "expires": 60,
+    }
+    register = render_scenario(
+        "register.xml.j2",
+        scenario_name="register_admitted",
+        password=registered_user.password,
+        expected_status=200,
+        **registration,
+    )
+    run_sipp_register(register)
+
+    burst = render_scenario(
+        "register.xml.j2", scenario_name="register_burst", retry_after_s=7, **registration,
+    )
+    action_log = tmp_path / "register-burst.log"
+    run_sipp_register(burst, calls=3, rate=20, action_log=action_log)
+    assert _ingress_outcomes(action_log) == {"503 Retry-After 7": 1, "timeout": 2}
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+    caller = render_scenario("caller.xml.j2", scenario_name="method_isolation", holds_ms=[])
+    callee = render_scenario("callee.xml.j2", scenario_name="method_isolation", timed_probes=[])
+    run_sipp_pair(caller, callee, trace=True)
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+@pytest.mark.parametrize(
+    "sbc_engine", [_RETRANSMISSION_SETTINGS], indirect=True, scope="function", ids=["two-invite-tokens"]
+)
+def test_b2bua_ingress_admitted_udp_invite_retransmission(sbc_engine, ports, render_scenario, run_sipp_callee):
+    callee = render_scenario("callee_delayed_200.xml.j2", scenario_name="udp_retransmission", answer_delay_ms=1500)
+    with closing(_RawSipPeer(ports.sbc_port)) as caller, run_sipp_callee(callee, calls=2):
+        original = caller.invite()
+        ringing = caller.response("INVITE", original.call_id, 180).text
+        caller.send(original.invite)
+        repeated = caller.response("INVITE", original.call_id, 180).text
+        assert repeated == ringing
+        _confirm_ingress_call(caller, original)
+        _finish_ingress_call(caller, original)
+
+        fresh = caller.invite()
+        _confirm_ingress_call(caller, fresh)
+        _finish_ingress_call(caller, fresh)
+
+    trace = callee.with_suffix(".messages.log").read_text()
+    invites = re.findall(r"^INVITE sip:[^\n]+ SIP/2\.0\n(.*?)(?=\n\n)", trace, re.MULTILINE | re.DOTALL)
+    transactions = set()
+    for invite in invites:
+        branch = re.search(r"branch=([^;\s]+)", _header_value(invite, "Via"), re.IGNORECASE)
+        assert branch is not None, f"missing Via branch in outbound INVITE:\n{invite}"
+        transactions.add((_header_value(invite, "Call-ID"), branch.group(1), _sip_cseq(invite)))
+    assert len(transactions) == 2, f"expected two outbound INVITE transactions, got {transactions}\n{trace}"
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
 @dataclass
@@ -1462,11 +1710,23 @@ def test_b2bua_progress_before_target_deadline_prevents_failover(sbc_engine, por
     try:
         incoming = caller.invite(destination="failover-progress")
         first_outbound = first_target.request("INVITE")
-        first_target.reply(first_outbound, 180, to_tag=f"ringing-{uuid.uuid4().hex[:10]}")
+        callee_tag = f"ringing-{uuid.uuid4().hex[:10]}"
+        outgoing_call_id = _header_value(first_outbound.text, "Call-ID")
+        first_target.reply(first_outbound, 180, to_tag=callee_tag)
         incoming.provisional = caller.response("INVITE", incoming.call_id, 180).text
-        incoming.final = caller.response("INVITE", incoming.call_id, 408, timeout_s=2).text
-        caller.ack(incoming)
+        # Keep ringing beyond the first target's 300 ms deadline.
         second_target.assert_no_request("INVITE", timeout_s=0.5)
+        first_target.assert_no_request("CANCEL", outgoing_call_id)
+        first_target.reply(first_outbound, 200, to_tag=callee_tag, body=_raw_sdp(42000))
+        incoming.final = caller._receive(
+            lambda message: (_sip_status(message) or 0) >= 200
+            and _sip_cseq(message)[1] == "INVITE"
+            and _header_value(message, "Call-ID") == incoming.call_id
+        ).text
+        assert _sip_status(incoming.final) == 200, incoming.final
+        first_target.request("ACK", outgoing_call_id)
+        caller.ack(incoming)
+        _end_call_from_caller(caller, first_target, incoming, outgoing_call_id)
     finally:
         caller.close()
         first_target.close()
@@ -1895,12 +2155,16 @@ def _wait_for_log(engine, needle: str, start: int, timeout_s: float = 5.0) -> st
     return None
 
 
-def test_b2bua_transfer_chain_logged(sbc_engine, ports):
-    """CUCM transfers by re-pointing each call at the other call's media, which the SBC anchors. Each call's
-    offerless re-INVITE ACK then names the other session's relay port, and the engine must log it as a transfer."""
-    if sbc_engine.process is None:
-        pytest.skip("asserts on the log of the engine this suite spawned")
-    start = len(sbc_engine.log_lines)
+@dataclass(frozen=True)
+class _TransferChain:
+    log_start: int
+    first_call_id: str
+    second_call_id: str
+
+
+def _run_transfer_chain(sbc_engine, ports) -> _TransferChain:
+    """Drive CUCM's two-call media handoff through the SBC."""
+    log_start = len(sbc_engine.log_lines)
     uas = _RawUas(ports.callee_port)
     first, second = _RawCaller(ports.sbc_port), _RawCaller(ports.sbc_port)
     try:
@@ -1908,12 +2172,7 @@ def test_b2bua_transfer_chain_logged(sbc_engine, ports):
         assert second.invite(41002).startswith("SIP/2.0 200")
         first.reinvite_offerless_answering(second.relay_port)
         second.reinvite_offerless_answering(first.relay_port)
-        first_line = _wait_for_log(
-            sbc_engine, f"[{first.call_id}] transfer: caller leg now relayed through call [{second.call_id}]", start
-        )
-        second_line = _wait_for_log(
-            sbc_engine, f"[{second.call_id}] transfer: caller leg now relayed through call [{first.call_id}]", start
-        )
+        return _TransferChain(log_start, first.call_id, second.call_id)
     finally:
         first.bye()
         second.bye()
@@ -1921,8 +2180,69 @@ def test_b2bua_transfer_chain_logged(sbc_engine, ports):
         second.close()
         uas.stop()
 
-    assert first_line is not None, f"no transfer log for the first call:\n{sbc_engine.log_tail()}"
-    assert second_line is not None, f"no transfer log for the second call:\n{sbc_engine.log_tail()}"
+
+def _has_peer_update(events, call_id: str, peer_call_id: str) -> bool:
+    return any(
+        event.get("type") == "call_updated"
+        and event.get("call_updated", {}).get("sip_call_id") == call_id
+        and event.get("call_updated", {}).get("media_peer_call_id") == peer_call_id
+        for event in events
+    )
+
+
+def _has_persisted_peer(rows, call_id: str, peer_call_id: str) -> bool:
+    return any(row["sipCallId"] == call_id and row.get("mediaPeerCallId") == peer_call_id for row in rows)
+
+
+@pytest.mark.requires_stub
+def test_b2bua_transfer_chain_logged_and_reported_to_stub(sbc_engine, ports, routes_stub_server):
+    event_start = routes_stub_server.event_count()
+    transfer = _run_transfer_chain(sbc_engine, ports)
+    first_line = _wait_for_log(
+        sbc_engine,
+        f"[{transfer.first_call_id}] media chain: caller leg now relayed through call [{transfer.second_call_id}]",
+        transfer.log_start,
+    )
+    second_line = _wait_for_log(
+        sbc_engine,
+        f"[{transfer.second_call_id}] media chain: caller leg now relayed through call [{transfer.first_call_id}]",
+        transfer.log_start,
+    )
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        events = routes_stub_server.events_since(event_start)
+        if _has_peer_update(events, transfer.first_call_id, transfer.second_call_id) and _has_peer_update(
+            events, transfer.second_call_id, transfer.first_call_id
+        ):
+            break
+        time.sleep(0.05)
+
+    assert first_line is not None, f"no media-chain log for the first call:\n{sbc_engine.log_tail()}"
+    assert second_line is not None, f"no media-chain log for the second call:\n{sbc_engine.log_tail()}"
+    assert _has_peer_update(events, transfer.first_call_id, transfer.second_call_id), (
+        "engine did not report the first call's media peer"
+    )
+    assert _has_peer_update(events, transfer.second_call_id, transfer.first_call_id), (
+        "engine did not report the second call's media peer"
+    )
+    assert not sbc_engine.has_error_logs(), f"engine logged an error during the call:\n{sbc_engine.log_tail()}"
+
+
+@pytest.mark.requires_backend
+def test_b2bua_transfer_chain_persisted_by_backend(sbc_engine, ports, request):
+    transfer = _run_transfer_chain(sbc_engine, ports)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        status, raw = fetch_control_plane_calls(request.config.getoption("--live-backend-url"))
+        rows = json.loads(raw)["data"]["rows"] if status == 200 else []
+        if _has_persisted_peer(rows, transfer.first_call_id, transfer.second_call_id) and _has_persisted_peer(
+            rows, transfer.second_call_id, transfer.first_call_id
+        ):
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail("backend did not persist reciprocal media peers")
+
     assert not sbc_engine.has_error_logs(), f"engine logged an error during the call:\n{sbc_engine.log_tail()}"
 
 
@@ -1948,3 +2268,145 @@ def test_b2bua_callee_rejection_logged(sbc_engine, ports):
     assert response.startswith("SIP/2.0 404"), f"caller was not told about the rejection:\n{response}"
     assert line is not None, f"no setup-failure log:\n{sbc_engine.log_tail()}"
     assert not sbc_engine.has_error_logs(), f"engine logged an error during the call:\n{sbc_engine.log_tail()}"
+
+
+def _sdp_rtp_endpoint(message: str) -> tuple[str, int]:
+    address = re.search(r"^c=IN IP4 (\S+)", message, re.MULTILINE)
+    port = re.search(r"^m=audio (\d+) RTP/AVP\b", message, re.MULTILINE)
+    assert address and port, message
+    return address[1], int(port[1])
+
+
+@pytest.mark.parametrize(
+    "scenario", ["source-validation", "inactive-resume", "reinvite-ip", "update-ip", "reinvite-codec", "update-codec"]
+)
+def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenario, tmp_path, scenario):
+    with ExitStack() as stack:
+        caller = _RawSipPeer(ports.sbc_port)
+        stack.callback(caller.close)
+
+        rtp_sockets = []
+
+        def bind_rtp(ip=ports.local_ip, port=0):
+            sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+            sock.bind((ip, port))
+            sock.settimeout(2)
+            rtp_sockets.append(sock)
+            return sock
+
+        caller_rtp = bind_rtp()
+        callee_rtp = bind_rtp()
+        caller_port = caller_rtp.getsockname()[1]
+        callee_xml = render_scenario(
+            "callee.xml.j2", scenario_name=scenario, rtp_sink_port=callee_rtp.getsockname()[1], timed_probes=[]
+        )
+        sipp_trace = tmp_path / "callee-messages.log"
+        sipp = start_sipp(
+            sipp_binary, callee_xml, None, ports.local_ip, ports.callee_port, ports.callee_media_port, sipp_trace
+        )
+        stack.callback(stop_sipp, sipp)
+        time.sleep(1)  # Match the SIPp pair fixture's listener startup delay.
+        if sipp.poll() is not None:
+            output, _ = sipp.communicate()
+            pytest.fail(f"callee SIPp exited early ({sipp.returncode}):\n{output}")
+
+        dialog = caller.invite(body=_raw_sdp(caller_port, ip=ports.local_ip))
+        dialog.final = caller.response("INVITE", dialog.call_id, 200).text
+        caller.ack(dialog)
+        leg_a = _sdp_rtp_endpoint(dialog.final)
+        leg_b = _sdp_rtp_endpoint(sipp_trace.read_text())
+        assert leg_a != leg_b
+
+        sequence = 0
+        ssrc = uuid.uuid4().int & 0xFFFFFFFF
+
+        def probe(sender, ingress, *, payload_type=0):
+            nonlocal sequence
+            sequence += 1
+            packet = struct.pack("!BBHII", 0x80, payload_type, sequence, sequence * 160, ssrc)
+            packet += bytes([sequence]) * 160
+            assert sender.sendto(packet, ingress) == len(packet)
+            return packet
+
+        def assert_no_relay(label):
+            readable, _, _ = select.select(rtp_sockets, [], [], 0.25)
+            assert not readable, f"{label}: unexpected RTP at {[sock.getsockname() for sock in readable]}"
+
+        def reject(label, sender, ingress, *, payload_type=0):
+            probe(sender, ingress, payload_type=payload_type)
+            assert_no_relay(label)
+
+        def relay(label, sender, ingress, egress, receiver):
+            packet = probe(sender, ingress)
+            assert receiver.recvfrom(2048) == (packet, egress), label
+
+        def exchange(label, caller_source, caller_sink):
+            relay(f"{label} caller to callee", caller_source, leg_a, leg_b, callee_rtp)
+            relay(f"{label} callee to caller", callee_rtp, leg_b, leg_a, caller_sink)
+
+        def renegotiate(method, cseq, *, ip=ports.local_ip, direction="sendrecv"):
+            offer = _raw_sdp(caller_port, ip=ip, version=cseq, direction=direction)
+            answer = caller.renegotiate(dialog, method, cseq, offer)
+            assert _sdp_rtp_endpoint(answer) == leg_a
+            assert f"a={direction}\r\n" in answer
+
+        bye_cseq = 2
+        if scenario == "source-validation":
+            wrong_port = bind_rtp()
+            foreign = bind_rtp("127.0.0.2", wrong_port.getsockname()[1])
+            reject("foreign IP before latch", foreign, leg_a)
+        exchange("initial", caller_rtp, caller_rtp)
+
+        if scenario == "source-validation":
+            reject("wrong source port after latch", wrong_port, leg_a)
+            exchange("after wrong port", caller_rtp, caller_rtp)
+        elif scenario == "inactive-resume":
+            renegotiate("INVITE", 2, direction="inactive")
+            probe(caller_rtp, leg_a)
+            probe(callee_rtp, leg_b)
+            assert_no_relay("inactive media")
+            renegotiate("INVITE", 3)
+            resumed = bind_rtp()
+            exchange("resumed", resumed, caller_rtp)
+            reject("old caller port after resume", caller_rtp, leg_a)
+            exchange("resumed again", resumed, caller_rtp)
+            bye_cseq = 4
+        elif scenario.endswith("-codec"):
+            new_source = bind_rtp()
+            reject("new source port before codec change", new_source, leg_a)
+
+            method = "INVITE" if scenario == "reinvite-codec" else "UPDATE"
+            offer = _raw_sdp(caller_port, ip=ports.local_ip, version=2).replace(
+                "RTP/AVP 0\r\na=rtpmap:0 PCMU/8000", "RTP/AVP 9\r\na=rtpmap:9 G722/8000"
+            )
+            answer = caller.renegotiate(dialog, method, 2, offer)
+            assert _sdp_rtp_endpoint(answer) == leg_a
+            assert "a=sendrecv\r\n" in answer
+            assert re.search(r"^m=audio \d+ RTP/AVP 9\r?$", answer, re.MULTILINE), answer
+
+            def assert_transcoded_relay(label):
+                probe(new_source, leg_a, payload_type=9)
+                readable, _, _ = select.select([callee_rtp], [], [], 2)
+                assert readable, f"new source port did not relay {label}\n{sbc_engine.log_tail()}"
+                packet, source = callee_rtp.recvfrom(2048)
+                assert source == leg_b
+                assert len(packet) > 12 and packet[0] >> 6 == 2 and (packet[1] & 0x7F) == 0
+
+            assert_transcoded_relay("after codec change")
+            reject("old source port after codec change", caller_rtp, leg_a, payload_type=9)
+            assert_transcoded_relay("after old source port was rejected")
+            bye_cseq = 3
+        else:
+            new_sink = bind_rtp("127.0.0.2", caller_port)
+            old_ip_source = bind_rtp()
+            new_source = bind_rtp("127.0.0.2", old_ip_source.getsockname()[1])
+            renegotiate("INVITE" if scenario == "reinvite-ip" else "UPDATE", 2, ip="127.0.0.2")
+            exchange("new media IP", new_source, new_sink)
+            reject("old media IP", old_ip_source, leg_a)
+            exchange("after old IP", new_source, new_sink)
+            bye_cseq = 3
+
+        caller.bye(dialog, bye_cseq)
+        caller.response("BYE", dialog.call_id, 200)
+        output, _ = sipp.communicate(timeout=5)
+        assert sipp.returncode == 0, output
