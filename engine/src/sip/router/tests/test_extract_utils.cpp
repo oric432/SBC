@@ -628,6 +628,8 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
                      .codec = std::nullopt,
                      .timeout_ms = 0},
                 },
+            .rewrite =
+                {.strip_prefix = "b", .add_prefix = "9", .from_rewrite = std::nullopt, .to_rewrite = std::nullopt},
         });
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
@@ -648,15 +650,73 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
     REQUIRE(first.kind_ == RouteResolution::Kind::kFound);
     CHECK(first.attempt_.target_kind_ == Protocols::SipRouteTargetKind::kSip);
     CHECK(first.attempt_.timeout_ms_ == 2500);
-    CHECK(first.attempt_.destination_ == "sip:bob@203.0.113.10:5070");
+    CHECK(first.attempt_.destination_ == "sip:9ob@203.0.113.10:5070");
     CHECK(first.attempt_.failoverable_);
     REQUIRE(second.kind_ == RouteResolution::Kind::kFound);
     CHECK(second.attempt_.timeout_ms_ == 4000);
-    CHECK(second.attempt_.destination_ == "sip:bob@203.0.113.11:5080");
+    CHECK(second.attempt_.destination_ == "sip:9ob@203.0.113.11:5080");
     CHECK(second.attempt_.failoverable_);
     CHECK(session->setup_actions().resolve_route(2).kind_ == RouteResolution::Kind::kFailed);
     manager.schedule_remove("ordered-route");
     manager.purge_scheduled();
+}
+
+TEST_CASE("SetupActions applies route user rewrites only to outbound requests", "[setup_actions]") {
+    const auto resolve_destination = [](Protocols::SipRouteRewrite rewrite) {
+        boost::asio::io_context ioc;
+        const ScopedPool pool;
+        PjContext context;
+        context.endpt_ = pool.endpoint();
+        RoutesStore routes;
+        Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
+        snapshot.routes.emplace_back(
+            Protocols::SipRouteRule{
+                .id = "rewrite",
+                .match = {.dest_pattern = "bob", .source_cidr = {}, .source_user = std::nullopt},
+                .action = Protocols::SipRouteAction::kRoute,
+                .priority = 1,
+                .targets =
+                    {{.kind = Protocols::SipRouteTargetKind::kSip,
+                      .address = "203.0.113.10",
+                      .port = 5070,
+                      .codec = std::nullopt}},
+                .rewrite = std::move(rewrite),
+            });
+        REQUIRE(routes.set_snapshot(std::move(snapshot)));
+        UsersStore users;
+        BindingStore bindings;
+        CallManager manager;
+        auto request = parse_rdata(pool.get(), kInviteWithSdp);
+        auto* session = manager.create_session(
+            "rewrite-route",
+            &context,
+            EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+            ioc.get_executor(),
+            &request);
+
+        session->setup_actions().begin_setup();
+        const auto resolution = session->setup_actions().resolve_route();
+        REQUIRE(resolution.kind_ == RouteResolution::Kind::kFound);
+        manager.schedule_remove("rewrite-route");
+        manager.purge_scheduled();
+        return resolution.attempt_.destination_;
+    };
+
+    SECTION("a nonmatching strip prefix leaves the user intact before adding") {
+        CHECK(
+            resolve_destination(
+                {.strip_prefix = "x", .add_prefix = "9", .from_rewrite = std::nullopt, .to_rewrite = std::nullopt}) ==
+            "sip:9bob@203.0.113.10:5070");
+    }
+    SECTION("absent rewrites preserve the inbound user") {
+        CHECK(resolve_destination({}) == "sip:bob@203.0.113.10:5070");
+    }
+    SECTION("empty rewrite values preserve the inbound user") {
+        CHECK(
+            resolve_destination(
+                {.strip_prefix = "", .add_prefix = "", .from_rewrite = std::nullopt, .to_rewrite = std::nullopt}) ==
+            "sip:bob@203.0.113.10:5070");
+    }
 }
 
 TEST_CASE("SetupActions resolves a registered route target through its live binding", "[setup_actions]") {

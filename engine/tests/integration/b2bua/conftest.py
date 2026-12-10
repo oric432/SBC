@@ -143,6 +143,14 @@ def initial_routes(ports: Ports, registered_user: SipUserFixture) -> list[RouteR
     return [
         RouteRule(id="allowed-service", dest_pattern="service", priority=20, targets=(callee,)),
         RouteRule(
+            id="rewrite-request-uri",
+            dest_pattern="rewrite-123",
+            priority=20,
+            targets=(callee,),
+            strip_prefix="rewrite-",
+            add_prefix="normalized-",
+        ),
+        RouteRule(
             id="reject-local-source",
             dest_pattern="blocked",
             priority=10,

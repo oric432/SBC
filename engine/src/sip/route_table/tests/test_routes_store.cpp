@@ -214,6 +214,53 @@ TEST_CASE("RoutesStore rejects malformed CIDRs and invalid action-target combina
     REQUIRE_FALSE(routes.set_snapshot(std::move(reject_with_target)));
 }
 
+TEST_CASE("RoutesStore rejects reserved From and To rewrites", "[routes_store]") {
+    RoutesStore routes;
+
+    auto from_rewrite = make_snapshot("default", 1, "192.0.2.1");
+    from_rewrite.routes.front().rewrite.from_rewrite = "caller";
+    REQUIRE_FALSE(routes.set_snapshot(std::move(from_rewrite)));
+
+    auto to_rewrite = make_snapshot("default", 1, "192.0.2.1");
+    to_rewrite.routes.front().rewrite.to_rewrite = "recipient";
+    REQUIRE_FALSE(routes.set_snapshot(std::move(to_rewrite)));
+}
+
+TEST_CASE("RoutesStore rejects invalid SIP user rewrite prefixes", "[routes_store]") {
+    const auto* const prefix = GENERATE("12@", "12;", "12>", "12 3", "12\t", "12\n", "12:", "12%", "12%2", "12%GG");
+    CAPTURE(prefix);
+    RoutesStore routes;
+    REQUIRE(routes.set_snapshot(make_snapshot("default", 1, "192.0.2.1")));
+    auto snapshot = make_snapshot("default", 2, "192.0.2.2");
+    auto& rewrite = snapshot.routes.front().rewrite;
+
+    SECTION("strip prefix") {
+        rewrite.strip_prefix = prefix;
+    }
+    SECTION("add prefix") {
+        rewrite.add_prefix = prefix;
+    }
+
+    const auto result = routes.set_snapshot(std::move(snapshot));
+    if (!result) {
+        CHECK(result.error().code() == std::errc::invalid_argument);
+    }
+    REQUIRE_FALSE(result);
+    CHECK(routes.version() == 1);
+}
+
+TEST_CASE("RoutesStore accepts valid SIP user rewrite prefixes", "[routes_store]") {
+    const auto* const prefix = GENERATE("", "+120", "*9", "sales-team_", "a%2Bb");
+    CAPTURE(prefix);
+    RoutesStore routes;
+    auto snapshot = make_snapshot("default", 1, "192.0.2.1");
+    auto& rewrite = snapshot.routes.front().rewrite;
+    rewrite.strip_prefix = prefix;
+    rewrite.add_prefix = prefix;
+    const auto result = routes.set_snapshot(std::move(snapshot));
+    REQUIRE(result);
+}
+
 TEST_CASE("RoutesStore accepts target failover timeout defaults and rejects negative values", "[routes_store]") {
     RoutesStore routes;
     auto snapshot = make_snapshot("default", 1, "192.0.2.1");
@@ -258,25 +305,92 @@ TEST_CASE("RoutesStore rejects duplicate rule IDs", "[routes_store]") {
     REQUIRE_FALSE(routes.set_snapshot(duplicate_ids));
 }
 
-TEST_CASE("RoutesStore rejects oversized route snapshot inputs", "[routes_store]") {
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands each section into control flow.
+TEST_CASE("RoutesStore enforces each snapshot size limit independently", "[routes_store]") {
+    constexpr std::size_t kRuleCount = 512;
+    constexpr std::size_t kFieldBytes = 256;
+    constexpr std::size_t kCidrCount = 16;
+    constexpr std::size_t kTargetCount = 5;
+    const auto excess = GENERATE(std::size_t{0}, std::size_t{1});
+    CAPTURE(excess);
+
     RoutesStore routes;
-    auto oversized = make_snapshot("default", 1, "192.0.2.1");
-    oversized.routes.resize(513, oversized.routes.front());
-    REQUIRE_FALSE(routes.set_snapshot(std::move(oversized)));
+    REQUIRE(routes.set_snapshot(make_snapshot("default", 1, "192.0.2.1")));
+    auto snapshot = make_snapshot("default", 2, "192.0.2.2");
+    auto& rule = snapshot.routes.front();
 
-    auto oversized_pattern = make_snapshot("default", 1, "192.0.2.1");
-    oversized_pattern.routes.front().match.dest_pattern.assign(257, '1');
-    REQUIRE_FALSE(routes.set_snapshot(std::move(oversized_pattern)));
+    SECTION("rules per snapshot") {
+        const auto template_rule = rule;
+        for (std::size_t index = 1; index < kRuleCount + excess; ++index) {
+            auto extra_rule = template_rule;
+            extra_rule.id += std::to_string(index);
+            snapshot.routes.push_back(std::move(extra_rule));
+        }
+    }
+    SECTION("bytes per rule ID") {
+        rule.id.assign(kFieldBytes + excess, 'r');
+    }
+    SECTION("bytes per dial pattern") {
+        rule.match.dest_pattern.assign(kFieldBytes + excess, '1');
+    }
+    SECTION("bytes per source user") {
+        rule.match.source_user = std::string(kFieldBytes + excess, 'u');
+    }
+    SECTION("bytes per target address") {
+        rule.targets.front().address.assign(kFieldBytes + excess, 'a');
+    }
+    SECTION("source CIDRs per rule") {
+        rule.match.source_cidr.assign(kCidrCount + excess, "192.0.2.0/24");
+    }
+    SECTION("targets per rule") {
+        rule.targets.resize(kTargetCount + excess, rule.targets.front());
+    }
 
-    auto oversized_cidrs = make_snapshot("default", 1, "192.0.2.1");
-    oversized_cidrs.routes.front().match.source_cidr.assign(17, "192.0.2.0/24");
-    REQUIRE_FALSE(routes.set_snapshot(std::move(oversized_cidrs)));
+    const auto result = routes.set_snapshot(std::move(snapshot));
+    if (excess == 0) {
+        REQUIRE(result);
+        CHECK(routes.version() == 2);
+    }
+    else {
+        REQUIRE_FALSE(result);
+        // Catch2's REQUIRE_FALSE does not expose the check to clang-tidy.
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        CHECK(result.error().code() == std::errc::invalid_argument);
+        CHECK(routes.version() == 1);
+        const auto decision = routes.decide(
+            RouteQuery{.destination_ = "anything", .source_address_ = "192.0.2.1", .source_user_ = std::nullopt});
+        CHECK(decision.kind_ == RouteDecision::Kind::kRoute);
+        REQUIRE(decision.rule_.has_value());
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        CHECK(decision.rule_->targets.front().address == "192.0.2.1");
+    }
+}
 
-    auto oversized_targets = make_snapshot("default", 1, "192.0.2.1");
-    oversized_targets.routes.front().targets.resize(6, oversized_targets.routes.front().targets.front());
-    REQUIRE_FALSE(routes.set_snapshot(std::move(oversized_targets)));
+TEST_CASE("RoutesStore validates IPv4 CIDRs by address and prefix", "[routes_store]") {
+    RoutesStore routes;
+    auto snapshot = make_snapshot("default", 1, "192.0.2.1");
 
-    CHECK(routes.version() == 0);
+    SECTION("equivalent prefixes match the same host") {
+        const auto* const cidr = GENERATE("255.255.255.255/32", "255.255.255.255/032");
+        snapshot.routes.front().match.source_cidr = {cidr};
+        REQUIRE(routes.set_snapshot(snapshot));
+
+        const RouteQuery query{
+            .destination_ = "anything",
+            .source_address_ = "255.255.255.255",
+            .source_user_ = std::nullopt,
+        };
+        CHECK(routes.decide(query).kind_ == RouteDecision::Kind::kRoute);
+        auto other_host = query;
+        other_host.source_address_ = "255.255.255.254";
+        CHECK(routes.decide(other_host).kind_ == RouteDecision::Kind::kReject);
+    }
+    SECTION("invalid addresses and prefixes are rejected") {
+        const auto* const cidr = GENERATE("256.255.255.255/32", "255.255.255.255/", "255.255.255.255/033");
+        CAPTURE(cidr);
+        snapshot.routes.front().match.source_cidr = {cidr};
+        CHECK_FALSE(routes.set_snapshot(snapshot));
+    }
 }
 
 TEST_CASE("RoutesStore follows shared v2 route-ranking vectors", "[routes_store]") {

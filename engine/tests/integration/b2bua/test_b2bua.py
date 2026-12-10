@@ -151,6 +151,22 @@ def test_b2bua_v2_policy_selects_pattern_route(sbc_engine, render_scenario, run_
 
 
 @pytest.mark.requires_stub
+def test_b2bua_v2_policy_rewrites_uas_request_uri(sbc_engine, ports, render_scenario, run_sipp_pair):
+    caller_xml = render_scenario(
+        "caller.xml.j2", scenario_name="v2_policy_rewrite_request_uri", destination="rewrite-123", holds_ms=[100]
+    )
+    callee_xml = render_scenario("callee.xml.j2", scenario_name="v2_policy_rewrite_request_uri")
+
+    callee_messages = run_sipp_pair(caller_xml, callee_xml, trace_callee_messages=True)
+
+    assert callee_messages is not None
+    received_invite = re.search(r"^INVITE\s+(\S+)\s+SIP/2\.0$", callee_messages, re.MULTILINE)
+    assert received_invite is not None, callee_messages
+    assert received_invite.group(1) == f"sip:normalized-123@{ports.local_ip}:{ports.callee_port}"
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+@pytest.mark.requires_stub
 def test_b2bua_v2_policy_routes_to_registered_user(
     sbc_engine, render_scenario, run_sipp_pair, run_sipp_register, registered_user, ports
 ):

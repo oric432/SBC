@@ -1,5 +1,6 @@
 #include "routes_store.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -15,12 +16,10 @@ namespace SbcEngine {
 namespace {
 
 constexpr int kSupportedRouteSnapshotSchemaVersion = 2;
-constexpr std::size_t kMaxRouteRules = 512;
-constexpr std::size_t kMaxMatchInputLength = 256;
-constexpr std::size_t kMaxSourceCidrs = 16;
-constexpr std::size_t kMaxCidrLength = 64;
-constexpr std::size_t kMaxTargets = 5;
-constexpr std::size_t kMaxTargetAddressLength = 256;
+constexpr std::size_t kMaxRulesPerSnapshot = 512;
+constexpr std::size_t kMaxRouteFieldBytes = 256;
+constexpr std::size_t kMaxSourceCidrsPerRule = 16;
+constexpr std::size_t kMaxTargetsPerRule = 5;
 constexpr int kMaxSipPort = 65535;
 constexpr int kMinTargetTimeoutMs = 0;
 
@@ -153,13 +152,19 @@ struct SourceRank {
     const bool is_sip_target =
         target.kind == Protocols::SipRouteTargetKind::kSip && target.port > 0 && target.port <= kMaxSipPort;
     const bool is_registered_target = target.kind == Protocols::SipRouteTargetKind::kRegistered;
-    const bool is_supported_target = (is_sip_target || is_registered_target) && !target.address.empty() &&
-                                     target.address.size() <= kMaxTargetAddressLength;
+    const bool is_supported_target = (is_sip_target || is_registered_target) && !target.address.empty();
     if (!is_supported_target) {
         return std::unexpected(Error(
             std::make_error_code(std::errc::invalid_argument),
             "route rule '{}' has an unsupported target",
             rule_id));
+    }
+    if (target.address.size() > kMaxRouteFieldBytes) {
+        return std::unexpected(Error(
+            std::make_error_code(std::errc::invalid_argument),
+            "route rule '{}' has a target address longer than {} bytes",
+            rule_id,
+            kMaxRouteFieldBytes));
     }
     if (target.timeout_ms < kMinTargetTimeoutMs) {
         return std::unexpected(Error(
@@ -171,15 +176,49 @@ struct SourceRank {
     return {};
 }
 
+[[nodiscard]] bool is_valid_rewrite_prefix(std::string_view prefix) {
+    constexpr std::string_view kUserPunctuation = "-_.!~*'()&=+$,?/";
+    constexpr std::size_t kEscapeLength = 3;
+    constexpr auto kIsDigit = [](char character) { return character >= '0' && character <= '9'; };
+    constexpr auto kIsHexDigit = [kIsDigit](char character) {
+        return kIsDigit(character) || (character >= 'A' && character <= 'F') || (character >= 'a' && character <= 'f');
+    };
+
+    while (!prefix.empty()) {
+        const char character = prefix.front();
+        if (character == '%') {
+            // An incomplete escape can consume hex digits from the dialed user.
+            if (prefix.size() < kEscapeLength ||
+                !std::ranges::all_of(prefix.substr(1, kEscapeLength - 1), kIsHexDigit)) {
+                return false;
+            }
+            prefix.remove_prefix(kEscapeLength);
+        }
+        else if (
+            kIsDigit(character) || (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z') ||
+            kUserPunctuation.contains(character)) {
+            prefix.remove_prefix(1);
+        }
+        else {
+            return false;
+        }
+    }
+    return true;
+}
+
 [[nodiscard]] Result<PreparedRule> prepare_rule(const Protocols::SipRouteRule& rule) {
-    const bool has_oversized_input = rule.id.size() > kMaxMatchInputLength ||
-                                     rule.match.dest_pattern.size() > kMaxMatchInputLength ||
-                                     (rule.match.source_user && rule.match.source_user->size() > kMaxMatchInputLength);
-    if (has_oversized_input) {
+    if (rule.rewrite.from_rewrite || rule.rewrite.to_rewrite) {
         return std::unexpected(Error(
-            std::make_error_code(std::errc::value_too_large),
-            "route rule match input exceeds {} bytes",
-            kMaxMatchInputLength));
+            std::make_error_code(std::errc::invalid_argument),
+            "route rule '{}' has an unsupported From or To rewrite",
+            rule.id));
+    }
+    if ((rule.rewrite.strip_prefix && !is_valid_rewrite_prefix(*rule.rewrite.strip_prefix)) ||
+        (rule.rewrite.add_prefix && !is_valid_rewrite_prefix(*rule.rewrite.add_prefix))) {
+        return std::unexpected(Error(
+            std::make_error_code(std::errc::invalid_argument),
+            "route rule '{}' has an invalid strip_prefix or add_prefix",
+            rule.id));
     }
     auto destination_pattern = DialPattern::create(rule.match.dest_pattern);
     if (!destination_pattern) {
@@ -188,17 +227,10 @@ struct SourceRank {
             "route rule '{}' has an invalid dial pattern",
             rule.id));
     }
-    if (rule.match.source_cidr.size() > kMaxSourceCidrs) {
-        return std::unexpected(Error(
-            std::make_error_code(std::errc::value_too_large),
-            "route rule '{}' has more than {} source CIDRs",
-            rule.id,
-            kMaxSourceCidrs));
-    }
     std::vector<Cidr> source_cidrs;
     source_cidrs.reserve(rule.match.source_cidr.size());
     for (const std::string& cidr : rule.match.source_cidr) {
-        const auto parsed_cidr = cidr.size() <= kMaxCidrLength ? parse_cidr(cidr) : std::nullopt;
+        const auto parsed_cidr = parse_cidr(cidr);
         if (!parsed_cidr) {
             return std::unexpected(Error(
                 std::make_error_code(std::errc::invalid_argument),
@@ -216,12 +248,12 @@ struct SourceRank {
         }
     }
     else {
-        if (rule.targets.empty() || rule.targets.size() > kMaxTargets) {
+        if (rule.targets.empty()) {
             return std::unexpected(Error(
                 std::make_error_code(std::errc::invalid_argument),
                 "route rule '{}' must have one to {} targets",
                 rule.id,
-                kMaxTargets));
+                kMaxTargetsPerRule));
         }
         for (const auto& target : rule.targets) {
             const auto validation = validate_target(target, rule.id);
@@ -251,11 +283,41 @@ Result<std::shared_ptr<RoutesStore::PreparedSnapshot>> RoutesStore::prepare_snap
             "unsupported route snapshot schema version {}",
             snapshot.schema_version));
     }
-    if (snapshot.routes.size() > kMaxRouteRules) {
+    if (snapshot.routes.size() > kMaxRulesPerSnapshot) {
         return std::unexpected(Error(
-            std::make_error_code(std::errc::value_too_large),
-            "route snapshot has more than {} rules",
-            kMaxRouteRules));
+            std::make_error_code(std::errc::invalid_argument),
+            "route snapshot must have at most {} rules",
+            kMaxRulesPerSnapshot));
+    }
+    for (const auto& rule : snapshot.routes) {
+        if (rule.id.size() > kMaxRouteFieldBytes) {
+            return std::unexpected(Error(
+                std::make_error_code(std::errc::invalid_argument),
+                "route rule ID exceeds {} bytes",
+                kMaxRouteFieldBytes));
+        }
+        if (rule.match.dest_pattern.size() > kMaxRouteFieldBytes ||
+            (rule.match.source_user && rule.match.source_user->size() > kMaxRouteFieldBytes)) {
+            return std::unexpected(Error(
+                std::make_error_code(std::errc::invalid_argument),
+                "route rule '{}' has a dial pattern or source user longer than {} bytes",
+                rule.id,
+                kMaxRouteFieldBytes));
+        }
+        if (rule.match.source_cidr.size() > kMaxSourceCidrsPerRule) {
+            return std::unexpected(Error(
+                std::make_error_code(std::errc::invalid_argument),
+                "route rule '{}' must have at most {} source CIDRs",
+                rule.id,
+                kMaxSourceCidrsPerRule));
+        }
+        if (rule.targets.size() > kMaxTargetsPerRule) {
+            return std::unexpected(Error(
+                std::make_error_code(std::errc::invalid_argument),
+                "route rule '{}' must have at most {} targets",
+                rule.id,
+                kMaxTargetsPerRule));
+        }
     }
     auto prepared_snapshot = std::make_shared<PreparedSnapshot>();
     prepared_snapshot->rules_.reserve(snapshot.routes.size());
@@ -274,6 +336,10 @@ Result<std::shared_ptr<RoutesStore::PreparedSnapshot>> RoutesStore::prepare_snap
         }
         prepared_snapshot->rules_.push_back(std::move(*prepared_rule));
     }
+    std::ranges::sort(prepared_snapshot->rules_, [](const PreparedRule& lhs, const PreparedRule& rhs) {
+        const auto destination_order = DialPattern::compare(lhs.destination_pattern_, rhs.destination_pattern_);
+        return destination_order == 0 ? lhs.rule_.id < rhs.rule_.id : destination_order < 0;
+    });
     return prepared_snapshot;
 }
 
@@ -291,49 +357,56 @@ VoidResult RoutesStore::set_snapshot(Protocols::SipRouteSnapshot snapshot) {
 RouteDecision RoutesStore::decide(const RouteQuery& query) const {
     const std::shared_lock lock(mutex_);
     const Protocols::SipRouteRule* best_rule = nullptr;
-    DialPattern best_pattern;
+    const DialPattern* best_pattern = nullptr;
     SourceRank best_source_rank;
 
     boost::system::error_code error;
     const auto source_address = boost::asio::ip::make_address(query.source_address_, error);
+    // An invalid address only disqualifies rules that require a CIDR match.
     const std::optional<boost::asio::ip::address> parsed_source_address =
-        error || !source_address.is_v4() ? std::nullopt : std::optional{source_address};
+        error ? std::nullopt : std::optional{source_address};
 
     if (!prepared_snapshot_) {
         return {.kind_ = RouteDecision::Kind::kReject, .rule_ = std::nullopt};
     }
+
     for (const PreparedRule& rule : prepared_snapshot_->rules_) {
+        // Destination rank takes precedence over every tie-breaker, and rules are sorted by that rank.
+        if (best_pattern != nullptr && DialPattern::compare(rule.destination_pattern_, *best_pattern) > 0) {
+            break;
+        }
+
         if (!rule.destination_pattern_.matches(query.destination_)) {
             continue;
         }
+
+        // Rules with both a source user and CIDRs require both constraints to match.
         const auto candidate_source_rank = source_rank(rule, parsed_source_address, query.source_user_);
         if (!candidate_source_rank) {
             continue;
         }
+
         if (best_rule == nullptr) {
             best_rule = &rule.rule_;
-            best_pattern = rule.destination_pattern_;
+            best_pattern = &rule.destination_pattern_;
             best_source_rank = *candidate_source_rank;
             continue;
         }
-        const bool is_better_destination = DialPattern::compare(rule.destination_pattern_, best_pattern) < 0;
-        const bool has_same_destination = DialPattern::compare(rule.destination_pattern_, best_pattern) == 0;
-        const bool is_better_source =
-            has_same_destination &&
-            (candidate_source_rank->kind_ > best_source_rank.kind_ ||
-             (candidate_source_rank->kind_ == best_source_rank.kind_ &&
-              candidate_source_rank->cidr_prefix_length_ > best_source_rank.cidr_prefix_length_));
-        const bool has_same_source = has_same_destination && candidate_source_rank->kind_ == best_source_rank.kind_ &&
-                                     candidate_source_rank->cidr_prefix_length_ == best_source_rank.cidr_prefix_length_;
+
+        // A user match outranks a CIDR-only match, and longer prefixes win within a source kind.
+        const auto source_order =
+            std::pair{candidate_source_rank->kind_, candidate_source_rank->cidr_prefix_length_} <=>
+            std::pair{best_source_rank.kind_, best_source_rank.cidr_prefix_length_};
+
+        const bool has_same_source = source_order == 0;
         const bool is_better_priority = has_same_source && rule.rule_.priority < best_rule->priority;
+        // Deny wins when source rank and numeric priority tie.
         const bool is_reject_tie = has_same_source && rule.rule_.priority == best_rule->priority &&
                                    rule.rule_.action == Protocols::SipRouteAction::kReject &&
                                    best_rule->action != Protocols::SipRouteAction::kReject;
-        const bool has_same_action_tie = has_same_source && rule.rule_.priority == best_rule->priority &&
-                                         rule.rule_.action == best_rule->action && rule.rule_.id < best_rule->id;
-        if (is_better_destination || is_better_source || is_better_priority || is_reject_tie || has_same_action_tie) {
+        if (source_order > 0 || is_better_priority || is_reject_tie) {
             best_rule = &rule.rule_;
-            best_pattern = rule.destination_pattern_;
+            best_pattern = &rule.destination_pattern_;
             best_source_rank = *candidate_source_rank;
         }
     }
