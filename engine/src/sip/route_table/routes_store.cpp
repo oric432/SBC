@@ -176,11 +176,48 @@ struct SourceRank {
     return {};
 }
 
+[[nodiscard]] bool is_valid_rewrite_prefix(std::string_view prefix) {
+    constexpr std::string_view kUserPunctuation = "-_.!~*'()&=+$,?/";
+    constexpr std::size_t kEscapeLength = 3;
+    constexpr auto kIsDigit = [](char character) { return character >= '0' && character <= '9'; };
+    constexpr auto kIsHexDigit = [kIsDigit](char character) {
+        return kIsDigit(character) || (character >= 'A' && character <= 'F') || (character >= 'a' && character <= 'f');
+    };
+
+    while (!prefix.empty()) {
+        const char character = prefix.front();
+        if (character == '%') {
+            // An incomplete escape can consume hex digits from the dialed user.
+            if (prefix.size() < kEscapeLength ||
+                !std::ranges::all_of(prefix.substr(1, kEscapeLength - 1), kIsHexDigit)) {
+                return false;
+            }
+            prefix.remove_prefix(kEscapeLength);
+        }
+        else if (
+            kIsDigit(character) || (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z') ||
+            kUserPunctuation.contains(character)) {
+            prefix.remove_prefix(1);
+        }
+        else {
+            return false;
+        }
+    }
+    return true;
+}
+
 [[nodiscard]] Result<PreparedRule> prepare_rule(const Protocols::SipRouteRule& rule) {
     if (rule.rewrite.from_rewrite || rule.rewrite.to_rewrite) {
         return std::unexpected(Error(
             std::make_error_code(std::errc::invalid_argument),
             "route rule '{}' has an unsupported From or To rewrite",
+            rule.id));
+    }
+    if ((rule.rewrite.strip_prefix && !is_valid_rewrite_prefix(*rule.rewrite.strip_prefix)) ||
+        (rule.rewrite.add_prefix && !is_valid_rewrite_prefix(*rule.rewrite.add_prefix))) {
+        return std::unexpected(Error(
+            std::make_error_code(std::errc::invalid_argument),
+            "route rule '{}' has an invalid strip_prefix or add_prefix",
             rule.id));
     }
     auto destination_pattern = DialPattern::create(rule.match.dest_pattern);

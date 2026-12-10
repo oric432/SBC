@@ -226,6 +226,41 @@ TEST_CASE("RoutesStore rejects reserved From and To rewrites", "[routes_store]")
     REQUIRE_FALSE(routes.set_snapshot(std::move(to_rewrite)));
 }
 
+TEST_CASE("RoutesStore rejects invalid SIP user rewrite prefixes", "[routes_store]") {
+    const auto* const prefix = GENERATE("12@", "12;", "12>", "12 3", "12\t", "12\n", "12:", "12%", "12%2", "12%GG");
+    CAPTURE(prefix);
+    RoutesStore routes;
+    REQUIRE(routes.set_snapshot(make_snapshot("default", 1, "192.0.2.1")));
+    auto snapshot = make_snapshot("default", 2, "192.0.2.2");
+    auto& rewrite = snapshot.routes.front().rewrite;
+
+    SECTION("strip prefix") {
+        rewrite.strip_prefix = prefix;
+    }
+    SECTION("add prefix") {
+        rewrite.add_prefix = prefix;
+    }
+
+    const auto result = routes.set_snapshot(std::move(snapshot));
+    if (!result) {
+        CHECK(result.error().code() == std::errc::invalid_argument);
+    }
+    REQUIRE_FALSE(result);
+    CHECK(routes.version() == 1);
+}
+
+TEST_CASE("RoutesStore accepts valid SIP user rewrite prefixes", "[routes_store]") {
+    const auto* const prefix = GENERATE("", "+120", "*9", "sales-team_", "a%2Bb");
+    CAPTURE(prefix);
+    RoutesStore routes;
+    auto snapshot = make_snapshot("default", 1, "192.0.2.1");
+    auto& rewrite = snapshot.routes.front().rewrite;
+    rewrite.strip_prefix = prefix;
+    rewrite.add_prefix = prefix;
+    const auto result = routes.set_snapshot(std::move(snapshot));
+    REQUIRE(result);
+}
+
 TEST_CASE("RoutesStore accepts target failover timeout defaults and rejects negative values", "[routes_store]") {
     RoutesStore routes;
     auto snapshot = make_snapshot("default", 1, "192.0.2.1");
