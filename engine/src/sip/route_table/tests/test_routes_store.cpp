@@ -270,39 +270,65 @@ TEST_CASE("RoutesStore rejects duplicate rule IDs", "[routes_store]") {
     REQUIRE_FALSE(routes.set_snapshot(duplicate_ids));
 }
 
-TEST_CASE("RoutesStore accepts snapshots beyond the former size limits", "[routes_store]") {
-    constexpr std::size_t kRuleCount = 513;
-    constexpr std::size_t kFieldLength = 257;
-    constexpr std::size_t kCidrCount = 17;
-    RoutesStore routes;
-    auto snapshot = make_snapshot("default", 1, "192.0.2.1");
-    auto& rule = snapshot.routes.front();
-    rule.id.assign(kFieldLength, 'r');
-    rule.match.dest_pattern.assign(kFieldLength, '1');
-    rule.match.source_user = std::string(kFieldLength, 'u');
-    rule.match.source_cidr.assign(kCidrCount, "192.0.2.0/24");
-    rule.targets.front().address.assign(kFieldLength, 'a');
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands each section into control flow.
+TEST_CASE("RoutesStore enforces each snapshot size limit independently", "[routes_store]") {
+    constexpr std::size_t kRuleCount = 512;
+    constexpr std::size_t kFieldBytes = 256;
+    constexpr std::size_t kCidrCount = 16;
+    constexpr std::size_t kTargetCount = 5;
+    const auto excess = GENERATE(std::size_t{0}, std::size_t{1});
+    CAPTURE(excess);
 
-    const auto template_rule = rule;
-    for (std::size_t index = 1; index < kRuleCount; ++index) {
-        auto extra_rule = template_rule;
-        extra_rule.id += std::to_string(index);
-        snapshot.routes.push_back(std::move(extra_rule));
+    RoutesStore routes;
+    REQUIRE(routes.set_snapshot(make_snapshot("default", 1, "192.0.2.1")));
+    auto snapshot = make_snapshot("default", 2, "192.0.2.2");
+    auto& rule = snapshot.routes.front();
+
+    SECTION("rules per snapshot") {
+        const auto template_rule = rule;
+        for (std::size_t index = 1; index < kRuleCount + excess; ++index) {
+            auto extra_rule = template_rule;
+            extra_rule.id += std::to_string(index);
+            snapshot.routes.push_back(std::move(extra_rule));
+        }
+    }
+    SECTION("bytes per rule ID") {
+        rule.id.assign(kFieldBytes + excess, 'r');
+    }
+    SECTION("bytes per dial pattern") {
+        rule.match.dest_pattern.assign(kFieldBytes + excess, '1');
+    }
+    SECTION("bytes per source user") {
+        rule.match.source_user = std::string(kFieldBytes + excess, 'u');
+    }
+    SECTION("bytes per target address") {
+        rule.targets.front().address.assign(kFieldBytes + excess, 'a');
+    }
+    SECTION("source CIDRs per rule") {
+        rule.match.source_cidr.assign(kCidrCount + excess, "192.0.2.0/24");
+    }
+    SECTION("targets per rule") {
+        rule.targets.resize(kTargetCount + excess, rule.targets.front());
     }
 
-    REQUIRE(routes.set_snapshot(snapshot));
-}
-
-TEST_CASE("RoutesStore accepts five targets and rejects six", "[routes_store]") {
-    constexpr std::size_t kFiveTargets = 5;
-    RoutesStore routes;
-    auto snapshot = make_snapshot("default", 1, "192.0.2.1");
-    auto& targets = snapshot.routes.front().targets;
-    targets.resize(kFiveTargets, targets.front());
-    REQUIRE(routes.set_snapshot(snapshot));
-
-    targets.push_back(targets.front());
-    REQUIRE_FALSE(routes.set_snapshot(snapshot));
+    const auto result = routes.set_snapshot(std::move(snapshot));
+    if (excess == 0) {
+        REQUIRE(result);
+        CHECK(routes.version() == 2);
+    }
+    else {
+        REQUIRE_FALSE(result);
+        // Catch2's REQUIRE_FALSE does not expose the check to clang-tidy.
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        CHECK(result.error().code() == std::errc::invalid_argument);
+        CHECK(routes.version() == 1);
+        const auto decision = routes.decide(
+            RouteQuery{.destination_ = "anything", .source_address_ = "192.0.2.1", .source_user_ = std::nullopt});
+        CHECK(decision.kind_ == RouteDecision::Kind::kRoute);
+        REQUIRE(decision.rule_.has_value());
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        CHECK(decision.rule_->targets.front().address == "192.0.2.1");
+    }
 }
 
 TEST_CASE("RoutesStore limits IPv4 CIDRs to 18 bytes", "[routes_store]") {

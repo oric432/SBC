@@ -43,6 +43,14 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 | `[registrar]` | `max_expires_s` | `120` | Upper bound on a granted registration's expiry; also the default when a REGISTER specifies none. |
 | `[registrar]` | `binding_sweep_interval_s` | `60` | How often to drop registrations that expired without an explicit de-register. `0` disables sweeping. |
 
+## Route snapshot limits
+
+Each snapshot can contain up to 512 rules. Each rule ID, dial pattern, optional source user,
+and individual target address can be up to 256 bytes. A rule can include up to 16 source
+IPv4 CIDRs, each up to 18 bytes. A forwarding rule requires one to five targets, and a reject
+rule requires zero targets. If a snapshot exceeds a limit, the engine keeps the last accepted
+routing table.
+
 ## Build & test
 
 From the repo root:

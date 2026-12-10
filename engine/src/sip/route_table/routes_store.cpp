@@ -17,7 +17,10 @@ namespace {
 
 constexpr int kSupportedRouteSnapshotSchemaVersion = 2;
 constexpr std::size_t kMaxIpv4CidrLength = 18;
-constexpr std::size_t kMaxTargets = 5;
+constexpr std::size_t kMaxRulesPerSnapshot = 512;
+constexpr std::size_t kMaxRouteFieldBytes = 256;
+constexpr std::size_t kMaxSourceCidrsPerRule = 16;
+constexpr std::size_t kMaxTargetsPerRule = 5;
 constexpr int kMaxSipPort = 65535;
 constexpr int kMinTargetTimeoutMs = 0;
 
@@ -160,6 +163,13 @@ struct SourceRank {
             "route rule '{}' has an unsupported target",
             rule_id));
     }
+    if (target.address.size() > kMaxRouteFieldBytes) {
+        return std::unexpected(Error(
+            std::make_error_code(std::errc::invalid_argument),
+            "route rule '{}' has a target address longer than {} bytes",
+            rule_id,
+            kMaxRouteFieldBytes));
+    }
     if (target.timeout_ms < kMinTargetTimeoutMs) {
         return std::unexpected(Error(
             std::make_error_code(std::errc::invalid_argument),
@@ -205,12 +215,12 @@ struct SourceRank {
         }
     }
     else {
-        if (rule.targets.empty() || rule.targets.size() > kMaxTargets) {
+        if (rule.targets.empty()) {
             return std::unexpected(Error(
                 std::make_error_code(std::errc::invalid_argument),
                 "route rule '{}' must have one to {} targets",
                 rule.id,
-                kMaxTargets));
+                kMaxTargetsPerRule));
         }
         for (const auto& target : rule.targets) {
             const auto validation = validate_target(target, rule.id);
@@ -239,6 +249,42 @@ Result<std::shared_ptr<RoutesStore::PreparedSnapshot>> RoutesStore::prepare_snap
             std::make_error_code(std::errc::protocol_not_supported),
             "unsupported route snapshot schema version {}",
             snapshot.schema_version));
+    }
+    if (snapshot.routes.size() > kMaxRulesPerSnapshot) {
+        return std::unexpected(Error(
+            std::make_error_code(std::errc::invalid_argument),
+            "route snapshot must have at most {} rules",
+            kMaxRulesPerSnapshot));
+    }
+    for (const auto& rule : snapshot.routes) {
+        if (rule.id.size() > kMaxRouteFieldBytes) {
+            return std::unexpected(Error(
+                std::make_error_code(std::errc::invalid_argument),
+                "route rule ID exceeds {} bytes",
+                kMaxRouteFieldBytes));
+        }
+        if (rule.match.dest_pattern.size() > kMaxRouteFieldBytes ||
+            (rule.match.source_user && rule.match.source_user->size() > kMaxRouteFieldBytes)) {
+            return std::unexpected(Error(
+                std::make_error_code(std::errc::invalid_argument),
+                "route rule '{}' has a dial pattern or source user longer than {} bytes",
+                rule.id,
+                kMaxRouteFieldBytes));
+        }
+        if (rule.match.source_cidr.size() > kMaxSourceCidrsPerRule) {
+            return std::unexpected(Error(
+                std::make_error_code(std::errc::invalid_argument),
+                "route rule '{}' must have at most {} source CIDRs",
+                rule.id,
+                kMaxSourceCidrsPerRule));
+        }
+        if (rule.targets.size() > kMaxTargetsPerRule) {
+            return std::unexpected(Error(
+                std::make_error_code(std::errc::invalid_argument),
+                "route rule '{}' must have at most {} targets",
+                rule.id,
+                kMaxTargetsPerRule));
+        }
     }
     auto prepared_snapshot = std::make_shared<PreparedSnapshot>();
     prepared_snapshot->rules_.reserve(snapshot.routes.size());
