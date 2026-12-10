@@ -331,14 +331,31 @@ TEST_CASE("RoutesStore enforces each snapshot size limit independently", "[route
     }
 }
 
-TEST_CASE("RoutesStore limits IPv4 CIDRs to 18 bytes", "[routes_store]") {
+TEST_CASE("RoutesStore validates IPv4 CIDRs by address and prefix", "[routes_store]") {
     RoutesStore routes;
     auto snapshot = make_snapshot("default", 1, "192.0.2.1");
-    snapshot.routes.front().match.source_cidr = {"255.255.255.255/32"};
-    REQUIRE(routes.set_snapshot(snapshot));
 
-    snapshot.routes.front().match.source_cidr = {"255.255.255.255/032"};
-    REQUIRE_FALSE(routes.set_snapshot(snapshot));
+    SECTION("equivalent prefixes match the same host") {
+        const auto* const cidr = GENERATE("255.255.255.255/32", "255.255.255.255/032");
+        snapshot.routes.front().match.source_cidr = {cidr};
+        REQUIRE(routes.set_snapshot(snapshot));
+
+        const RouteQuery query{
+            .destination_ = "anything",
+            .source_address_ = "255.255.255.255",
+            .source_user_ = std::nullopt,
+        };
+        CHECK(routes.decide(query).kind_ == RouteDecision::Kind::kRoute);
+        auto other_host = query;
+        other_host.source_address_ = "255.255.255.254";
+        CHECK(routes.decide(other_host).kind_ == RouteDecision::Kind::kReject);
+    }
+    SECTION("invalid addresses and prefixes are rejected") {
+        const auto* const cidr = GENERATE("256.255.255.255/32", "255.255.255.255/", "255.255.255.255/033");
+        CAPTURE(cidr);
+        snapshot.routes.front().match.source_cidr = {cidr};
+        CHECK_FALSE(routes.set_snapshot(snapshot));
+    }
 }
 
 TEST_CASE("RoutesStore follows shared v2 route-ranking vectors", "[routes_store]") {

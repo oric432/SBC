@@ -47,9 +47,10 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 
 Each snapshot can contain up to 512 rules. Each rule ID, dial pattern, optional source user,
 and individual target address can be up to 256 bytes. A rule can include up to 16 source
-IPv4 CIDRs, each up to 18 bytes. A forwarding rule requires one to five targets, and a reject
-rule requires zero targets. If a snapshot exceeds a limit, the engine keeps the last accepted
-routing table.
+IPv4 CIDRs with numeric prefixes from 0 to 32. A forwarding rule requires one to five
+targets, and a reject rule requires zero targets. Pushed snapshots are subject to the 8 MiB
+incoming WebSocket message limit. If a snapshot exceeds a limit, the engine keeps the last
+accepted routing table.
 
 ## Build & test
 

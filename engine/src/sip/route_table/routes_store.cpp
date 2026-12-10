@@ -16,7 +16,6 @@ namespace SbcEngine {
 namespace {
 
 constexpr int kSupportedRouteSnapshotSchemaVersion = 2;
-constexpr std::size_t kMaxIpv4CidrLength = 18;
 constexpr std::size_t kMaxRulesPerSnapshot = 512;
 constexpr std::size_t kMaxRouteFieldBytes = 256;
 constexpr std::size_t kMaxSourceCidrsPerRule = 16;
@@ -48,9 +47,6 @@ struct Cidr {
 }
 
 [[nodiscard]] std::optional<Cidr> parse_cidr(std::string_view cidr) {
-    if (cidr.size() > kMaxIpv4CidrLength) {
-        return std::nullopt;
-    }
     const std::size_t separator = cidr.rfind('/');
     if (separator == std::string_view::npos || separator == 0 || separator + 1 == cidr.size()) {
         return std::nullopt;
