@@ -6,7 +6,9 @@
 #include <pjlib.h>
 #include <pjsip.h>
 
+#include "core/settings.hpp"
 #include "core/utils/error.hpp"
+#include "sip/router/sip_ingress_handler.hpp"
 
 namespace SbcEngine {
 
@@ -49,7 +51,7 @@ struct PjsipConfig {
 
 // RAII wrapper around the low-level PJSIP C stack.
 //
-// Owns the endpoint, caching pool, UDP transport and our application module.
+// Owns the endpoint, caching pool, UDP transport and our receive modules.
 // The stack runs single-threaded: run() drives pjsip_endpt_handle_events() on
 // the calling thread, and all SIP callbacks (and therefore all state-machine
 // access) happen on that thread.
@@ -64,7 +66,7 @@ public:
     PjsipStack& operator=(PjsipStack&&) = delete;
 
     // Bring up PJLib, the endpoint, the UDP transport and the SIP modules.
-    VoidResult init(const PjsipConfig& config);
+    VoidResult init(const PjsipConfig& config, const SipSourceRateLimitSettings& source_limits = {});
 
     // Drive the SIP event loop until stop() is called (blocking).
     void run();
@@ -77,6 +79,8 @@ public:
 
     // Tear the stack down. Called automatically by the destructor.
     void shutdown();
+
+    [[nodiscard]] SipIngressHandler& ingress_handler() { return ingress_handler_; }
 
     void set_router(MessageRouter* router) { router_ = router; }
 
@@ -95,6 +99,8 @@ private:
     pjsip_endpoint* endpt_ = nullptr;
     MessageRouter* router_ = nullptr;
     pjsip_module module_{};
+    pjsip_module source_limit_module_{};
+    SipIngressHandler ingress_handler_{SipSourceRateLimitSettings{}};
 };
 
 } // namespace SbcEngine
