@@ -34,7 +34,7 @@ public:
     // never replaces the last known-good routing state.
     [[nodiscard]] VoidResult set_snapshot(Protocols::SipRouteSnapshot snapshot);
 
-    // Fully tied rules use snapshot order.
+    // Fully tied rules use ascending lexical rule ID.
     [[nodiscard]] RouteDecision decide(const RouteQuery& query) const;
 
     [[nodiscard]] int version() const;

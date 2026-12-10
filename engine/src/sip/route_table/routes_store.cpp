@@ -299,9 +299,9 @@ Result<std::shared_ptr<RoutesStore::PreparedSnapshot>> RoutesStore::prepare_snap
         }
         prepared_snapshot->rules_.push_back(std::move(*prepared_rule));
     }
-    // Preserve snapshot order for rules that tie on every ranking criterion.
-    std::ranges::stable_sort(prepared_snapshot->rules_, [](const PreparedRule& lhs, const PreparedRule& rhs) {
-        return DialPattern::compare(lhs.destination_pattern_, rhs.destination_pattern_) < 0;
+    std::ranges::sort(prepared_snapshot->rules_, [](const PreparedRule& lhs, const PreparedRule& rhs) {
+        const auto destination_order = DialPattern::compare(lhs.destination_pattern_, rhs.destination_pattern_);
+        return destination_order == 0 ? lhs.rule_.id < rhs.rule_.id : destination_order < 0;
     });
     return prepared_snapshot;
 }
