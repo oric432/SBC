@@ -6,15 +6,39 @@
 export const SUPPORTED_CODECS = ['G722', 'PCMU', 'PCMA'] as const;
 export type SupportedCodec = (typeof SUPPORTED_CODECS)[number];
 
-export interface SipRouteRule {
-  uri: string;
-  sip_address: string;
+export interface SipRouteMatch {
+  dest_pattern: string;
+  source_cidr: string[];
+  source_user?: string | null;
+}
+
+export interface SipRouteTarget {
+  kind: 'sip' | 'registered';
+  address: string;
   port: number;
   codec?: SupportedCodec | null;
+  timeout_ms?: number;
+}
+
+export interface SipRouteRewrite {
+  strip_prefix?: string | null;
+  add_prefix?: string | null;
+  from_rewrite?: null;
+  to_rewrite?: null;
+}
+
+export interface SipRouteRule {
+  id: string;
+  priority: number;
+  match: SipRouteMatch;
+  action: 'route' | 'reject';
+  targets: SipRouteTarget[];
+  rewrite: SipRouteRewrite;
 }
 
 export interface SipRouteSnapshot {
+  schema_version: 2;
   table_id: string;
   version: number;
-  routes: Record<string, SipRouteRule>;
+  routes: SipRouteRule[];
 }
