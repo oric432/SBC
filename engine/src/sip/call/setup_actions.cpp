@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <expected>
 #include <format>
-#include <iterator>
 #include <utility>
 #include <pjsip/sip_transaction.h>
 #include <pjsip_ua.h>
@@ -28,12 +28,81 @@ bool is_retryable_status(int status_code) {
            status_code == PJSIP_SC_SERVER_TIMEOUT;
 }
 
-std::string extract_source_address(const pjsip_rx_data* rdata) {
-    if (rdata == nullptr) {
-        return {};
+struct RouteEndpoint {
+    std::string address_;
+    int port_;
+};
+
+std::expected<RouteEndpoint, RouteResolution::Kind> resolve_target_endpoint(
+    const CallSession& session,
+    const BindingStore* bindings,
+    const Protocols::SipRouteTarget& target) {
+    if (target.kind == Protocols::SipRouteTargetKind::kRegistered) {
+        const auto binding = bindings != nullptr
+                                 ? bindings->find_preferred(target.address, std::chrono::steady_clock::now())
+                                 : std::nullopt;
+        if (!binding) {
+            Log::sip()->warn(
+                "[{}] registered route target {} has no active binding",
+                session.call_id(),
+                target.address);
+            return std::unexpected(RouteResolution::Kind::kFailed);
+        }
+        // Use the observed registration endpoint so NATed clients remain reachable.
+        return RouteEndpoint{.address_ = binding->source_address_, .port_ = binding->source_port_};
     }
-    const char* const source_end = std::ranges::find(rdata->pkt_info.src_name, '\0');
-    return {std::cbegin(rdata->pkt_info.src_name), source_end};
+
+    const auto& config = session.ctx()->config_;
+    if (target.kind == Protocols::SipRouteTargetKind::kSip && target.address == config.local_ip_ &&
+        std::cmp_equal(target.port, config.sip_port_)) {
+        Log::sip()->warn(
+            "[{}] route for {} points back at this SBC ({}:{}), loop detected",
+            session.call_id(),
+            session.request_uri(),
+            target.address,
+            target.port);
+        return std::unexpected(RouteResolution::Kind::kLoop);
+    }
+    return RouteEndpoint{.address_ = target.address, .port_ = target.port};
+}
+
+const Protocols::SupportedCodec* validate_required_codec(const CallSession& session, std::string_view name) {
+    const auto* supported = Protocols::find_supported_codec_by_name(name);
+    if (supported == nullptr) {
+        Log::sip()->warn(
+            "[{}] route for {} requires unrecognized codec '{}'",
+            session.call_id(),
+            session.request_uri(),
+            name);
+        return nullptr;
+    }
+    const auto* caller_offer = Sdp::parse(session.pool(), session.caller_offer_sdp());
+    const auto offered = Sdp::extract_all_audio_codecs(caller_offer);
+    if (std::ranges::none_of(offered, [supported](const auto& codec) { return codec.name_ == supported->name_; })) {
+        Log::sip()->warn(
+            "[{}] caller's offer for {} doesn't include route-required codec '{}'",
+            session.call_id(),
+            session.request_uri(),
+            supported->name_);
+        return nullptr;
+    }
+    return supported;
+}
+
+std::string build_route_destination(
+    const std::string& request_uri,
+    const Protocols::SipRouteRewrite& rewrite,
+    const RouteEndpoint& endpoint) {
+    // The route target supplies the host and port, while rewrites apply to the dialed user.
+    std::string user = extract_uri_user(request_uri);
+    if (rewrite.strip_prefix && user.starts_with(*rewrite.strip_prefix)) {
+        user.erase(0, rewrite.strip_prefix->size());
+    }
+    if (rewrite.add_prefix) {
+        user.insert(0, *rewrite.add_prefix);
+    }
+    return user.empty() ? std::format("sip:{}:{}", endpoint.address_, endpoint.port_)
+                        : std::format("sip:{}@{}:{}", user, endpoint.address_, endpoint.port_);
 }
 
 void finish_exchange(CallSession& session, ExchangeOutcome outcome) {
@@ -48,6 +117,7 @@ void finish_exchange(CallSession& session, ExchangeOutcome outcome) {
 
 void SetupActions::begin_setup() {
     session_.report_call_started();
+    // Acknowledge the INVITE before routing to suppress retransmissions on unreliable transports.
     if (!Inv::answer_request(session_.inv_caller(), session_.current_rdata(), PJSIP_SC_TRYING)) {
         Log::sip()->warn("[{}] initial 100 Trying failed", session_.call_id());
     }
@@ -67,11 +137,11 @@ void SetupActions::begin_setup() {
                                                          .source_user_ = source_user,
                                                      })
                                                : RouteDecision{};
+    // Keep the same rule across target retries even if the routing snapshot is replaced.
     selected_route_ = decision.kind_ == RouteDecision::Kind::kRoute ? std::move(decision.rule_) : std::nullopt;
 }
 
 RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
-    const PjContext* ctx = session_.ctx();
     const std::string& request_uri = session_.request_uri();
 
     if (!selected_route_) {
@@ -90,92 +160,35 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
         return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
     }
     const auto& target = route.targets.at(candidate_index);
+    const bool has_successor = candidate_index + 1 < route.targets.size();
 
-    std::string target_address = target.address;
-    int target_port = target.port;
-    if (target.kind == Protocols::SipRouteTargetKind::kRegistered) {
-        const auto binding = stores_.bindings_ != nullptr
-                                 ? stores_.bindings_->find_preferred(target.address, std::chrono::steady_clock::now())
-                                 : std::nullopt;
-        if (!binding) {
-            Log::sip()->warn(
-                "[{}] registered route target {} has no active binding",
-                session_.call_id(),
-                target.address);
-            return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
-        }
-        target_address = binding->source_address_;
-        target_port = binding->source_port_;
+    const auto endpoint = resolve_target_endpoint(session_, stores_.bindings_, target);
+    if (!endpoint) {
+        return {.kind_ = endpoint.error(), .attempt_ = {}, .try_next_candidate_ = has_successor};
     }
 
-    if (target.kind == Protocols::SipRouteTargetKind::kSip && target_address == ctx->config_.local_ip_ &&
-        std::cmp_equal(target_port, ctx->config_.sip_port_)) {
-        // The routing table points this request straight back at this
-        // engine's own listening address. Max-Forwards decrementing alone is
-        // a fallback net (it still bounds a loop that hops through other
-        // elements first) — for the direct self-loop from the issue report,
-        // catch it here immediately rather than spending 70 round trips'
-        // worth of sessions and RTP ports first.
-        Log::sip()->warn(
-            "[{}] route for {} points back at this SBC ({}:{}), loop detected",
-            session_.call_id(),
-            request_uri,
-            target_address,
-            target_port);
-        return {.kind_ = RouteResolution::Kind::kLoop, .attempt_ = {}};
+    const auto* required_codec = target.codec ? validate_required_codec(session_, *target.codec) : nullptr;
+    if (target.codec && required_codec == nullptr) {
+        return {.kind_ = RouteResolution::Kind::kCodecMismatch, .attempt_ = {}, .try_next_candidate_ = has_successor};
     }
 
-    std::optional<Protocols::SupportedCodec> required_codec;
-    if (target.codec) {
-        const auto* supported = Protocols::find_supported_codec_by_name(*target.codec);
-        if (supported == nullptr) {
-            // Configured with a codec name this build doesn't have compiled
-            // in at all. Same strict semantics as "caller doesn't offer it"
-            // below: this route requires exactly this codec end-to-end, and
-            // that's unsatisfiable — reject rather than silently ignore the
-            // constraint.
-            Log::sip()->warn(
-                "[{}] route for {} requires unrecognized codec '{}'",
-                session_.call_id(),
-                request_uri,
-                *target.codec);
-            return {.kind_ = RouteResolution::Kind::kCodecMismatch, .attempt_ = {}};
-        }
-        const pjmedia_sdp_session* caller_offer = Sdp::parse(session_.pool(), session_.caller_offer_sdp());
-        const auto offered = Sdp::extract_all_audio_codecs(caller_offer);
-        const bool caller_offers_it =
-            std::ranges::any_of(offered, [supported](const auto& codec) { return codec.name_ == supported->name_; });
-        if (!caller_offers_it) {
-            Log::sip()->warn(
-                "[{}] caller's offer for {} doesn't include route-required codec '{}'",
-                session_.call_id(),
-                request_uri,
-                supported->name_);
-            return {.kind_ = RouteResolution::Kind::kCodecMismatch, .attempt_ = {}};
-        }
-        required_codec = *supported;
-    }
-
-    std::string user = extract_uri_user(request_uri);
-    if (route.rewrite.strip_prefix && user.starts_with(*route.rewrite.strip_prefix)) {
-        user.erase(0, route.rewrite.strip_prefix->size());
-    }
-    if (route.rewrite.add_prefix) {
-        user.insert(0, *route.rewrite.add_prefix);
-    }
-    const std::string dest = user.empty() ? std::format("sip:{}:{}", target_address, target_port)
-                                          : std::format("sip:{}@{}:{}", user, target_address, target_port);
-    Log::sip()->debug("Found route for request uri {}, route target: {}:{}", request_uri, target_address, target_port);
+    auto destination = build_route_destination(request_uri, route.rewrite, *endpoint);
+    Log::sip()->debug(
+        "Found route for request uri {}, route target: {}:{}",
+        request_uri,
+        endpoint->address_,
+        endpoint->port_);
     return {
         .kind_ = RouteResolution::Kind::kFound,
         .attempt_ =
             {
                 .target_kind_ = target.kind,
                 .timeout_ms_ = Protocols::effective_timeout(target),
-                .destination_ = dest,
-                .required_codec_ = required_codec,
+                .destination_ = std::move(destination),
+                .required_codec_ = required_codec != nullptr ? std::optional{*required_codec} : std::nullopt,
+                // An attempt to a registered endpoint is terminal even when another target is listed.
                 .failoverable_ = target.kind != Protocols::SipRouteTargetKind::kRegistered,
-                .has_successor_ = candidate_index + 1 < route.targets.size(),
+                .has_successor_ = has_successor,
             },
     };
 }
@@ -230,10 +243,18 @@ void SetupActions::route_rejected() {
     Inv::answer(session_.inv_caller(), PJSIP_SC_FORBIDDEN);
 }
 void SetupActions::routing_loop_detected() {
+    if (last_attempt_failure_) {
+        route_failed();
+        return;
+    }
     note_failure(Protocols::CallStatus::kFailed, "routing loop detected");
     Inv::answer(session_.inv_caller(), PJSIP_SC_LOOP_DETECTED);
 }
 void SetupActions::codec_mismatch_detected() {
+    if (last_attempt_failure_) {
+        route_failed();
+        return;
+    }
     note_failure(Protocols::CallStatus::kFailed, "no codec in common with the route");
     Inv::answer(session_.inv_caller(), PJSIP_SC_NOT_ACCEPTABLE_HERE);
 }
@@ -247,7 +268,12 @@ ExchangeOutcome SetupActions::start_exchange(const RouteAttempt& attempt) {
     if (!session_.create_exchange(attempt.destination_, attempt.required_codec_)) {
         return ExchangeOutcome::kFailed;
     }
-    static_cast<void>(session_.outbound_attempt_timer().arm(std::chrono::milliseconds(attempt.timeout_ms_)));
+    if (!session_.outbound_attempt_timer().arm(std::chrono::milliseconds(attempt.timeout_ms_))) {
+        caller_failure_status_code_ = PJSIP_SC_INTERNAL_SERVER_ERROR;
+        note_failure(Protocols::CallStatus::kFailed, "outbound attempt timer scheduling failed");
+        session_.release_exchange();
+        return ExchangeOutcome::kFailed;
+    }
     const auto outcome = session_.exchange()->start(session_.caller_offer_sdp());
     if (outcome == ExchangeOutcome::kRetryableTransportFailure) {
         last_attempt_failure_ =
@@ -314,6 +340,7 @@ bool SetupActions::report_progress(int status_code, bool has_early_answer) {
     if (early_sdp != nullptr) {
         session_.exchange()->mark_early_media_relayed();
     }
+    session_.outbound_attempt_timer().cancel();
     last_relayed_status_code_ = code;
     return true;
 }
@@ -356,6 +383,9 @@ void SetupActions::establish_call() {
         callee_relay_port.value_or(0));
     session_.report_call_answered();
     if (const auto& replacement = session_.replacement_target()) {
+        if (auto* replaced = session_.call_manager()->find_by_call_id(replacement->replaced_session_id_)) {
+            session_.call_manager()->link_media_peers(session_, *replaced);
+        }
         session_.call_manager()->queue_replaced_session(
             replacement->replaced_session_id_,
             replacement->matched_dialog_is_uac_);
@@ -374,7 +404,7 @@ void SetupActions::terminate_call() {
         session_.release_exchange();
     }
     session_.outbound_attempt_timer().cancel();
-    Inv::end_session(session_.inv_caller(), PJSIP_SC_REQUEST_TIMEOUT);
+    Inv::end_session(session_.inv_caller(), caller_failure_status_code_);
     Inv::end_session(session_.inv_callee(), PJSIP_SC_REQUEST_TIMEOUT);
 }
 

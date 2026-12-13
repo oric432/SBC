@@ -1,7 +1,9 @@
 #include "media_bridge.hpp"
 
-#include <cassert>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <system_error>
 #include <utility>
@@ -22,12 +24,21 @@ namespace SbcEngine {
 using namespace RtpCpp;
 
 namespace {
+constexpr auto kSourceRejectionLogInterval = std::chrono::seconds(1);
+
 constexpr RelayLeg opposite(RelayLeg leg) {
     return leg == RelayLeg::kLegA ? RelayLeg::kLegB : RelayLeg::kLegA;
 }
 
 bool is_operation_aborted(const std::error_code& err) {
     return err == boost::asio::error::make_error_code(boost::asio::error::operation_aborted);
+}
+
+bool is_unusable_remote_endpoint(
+    const boost::asio::ip::address& address,
+    unsigned short port,
+    const boost::system::error_code& error) {
+    return port == 0 || error || !address.is_v4() || address.is_unspecified();
 }
 } // namespace
 
@@ -54,22 +65,51 @@ struct MediaBridge::Impl {
         , session_b_(make_raw_rtp_session(executor))
         , last_packet_time_(std::chrono::steady_clock::now()) {}
 
-    // retarget_remote_leg_a/b() and configure_legs() post live updates here
-    // so they never race the relay loop's reads on this single-threaded executor.
+    // The single-threaded RTP executor serializes media updates and relay callbacks.
     boost::asio::any_io_executor executor_;
     RtpSession<BasicRawRtpSender> session_a_;
     RtpSession<BasicRawRtpSender> session_b_;
 
-    std::optional<boost::asio::ip::udp::endpoint> dest_a_;
-    std::optional<boost::asio::ip::udp::endpoint> dest_b_;
+    struct LegMedia {
+        std::optional<boost::asio::ip::udp::endpoint> endpoint_;
+        LegFlow flow_;
+        std::optional<boost::asio::ip::address> allowed_source_ip_;
+        std::optional<unsigned short> source_port_;
+        SourceValidationCounters source_validation_counters_;
+        std::optional<std::chrono::steady_clock::time_point> last_source_rejection_log_;
 
-    LegFlow leg_a_flow_;
-    LegFlow leg_b_flow_;
+        [[nodiscard]] bool validate_source(RelayLeg leg, const boost::asio::ip::udp::endpoint& source) {
+            if (allowed_source_ip_ != source.address()) {
+                ++source_validation_counters_.ip_mismatches_;
+            }
+            else if (source_port_ && *source_port_ != source.port()) {
+                ++source_validation_counters_.port_mismatches_;
+            }
+            else {
+                return true;
+            }
 
-    [[nodiscard]] bool relay_allowed(RelayLeg src_leg) const {
-        const LegFlow& src_flow = src_leg == RelayLeg::kLegA ? leg_a_flow_ : leg_b_flow_;
-        const LegFlow& dst_flow = src_leg == RelayLeg::kLegA ? leg_b_flow_ : leg_a_flow_;
-        return src_flow.can_send_ && dst_flow.can_receive_;
+            const auto now = std::chrono::steady_clock::now();
+            if (!last_source_rejection_log_ || now - *last_source_rejection_log_ >= kSourceRejectionLogInterval) {
+                last_source_rejection_log_ = now;
+                Log::rtp()->warn(
+                    "media bridge: rejected RTP source on {} (IP mismatches: {}, port mismatches: {})",
+                    to_string(leg),
+                    source_validation_counters_.ip_mismatches_,
+                    source_validation_counters_.port_mismatches_);
+            }
+            return false;
+        }
+    };
+
+    LegMedia leg_a_media_;
+    LegMedia leg_b_media_;
+
+    std::atomic<std::shared_ptr<boost::asio::ip::udp::endpoint>> requested_a_;
+    std::atomic<std::shared_ptr<boost::asio::ip::udp::endpoint>> requested_b_;
+
+    [[nodiscard]] const LegMedia& media(RelayLeg leg) const {
+        return leg == RelayLeg::kLegA ? leg_a_media_ : leg_b_media_;
     }
 
     MediaBridgeErrorHandler error_handler_;
@@ -97,12 +137,6 @@ struct MediaBridge::Impl {
     // matters (issue #208).
     bool closing_ = false;
 
-    // Set unconditionally and directly by start_bridge_loop() itself (not by
-    // its posted task) -- same reasoning as last_packet_time_ above: it must
-    // be readable from set_remote_leg_a/b's assert below without a
-    // cross-thread data race, so it can't wait for the executor to run.
-    std::atomic<bool> loop_start_requested_{false};
-
     // Set by start_bridge_loop()'s posted task the first time it actually
     // runs. Confined to this executor like closing_, so a second
     // start_bridge_loop() call (issue #214: arming early on a provisional,
@@ -110,11 +144,7 @@ struct MediaBridge::Impl {
     // second outstanding async_receive_pkt() tearing the shared rx buffer.
     bool loop_started_ = false;
 
-    // Set once each direction's receive loop is actually armed. A leg's
-    // destination may still be unknown when loop_started_ first flips (e.g.
-    // the caller's offer had no usable c= line) -- these let a later
-    // retarget_remote_leg_a/b arm that direction instead of leaving it
-    // permanently unarmed once its destination finally becomes known.
+    // Track each receive loop separately because its destination can arrive late.
     bool leg_a_rx_armed_ = false;
     bool leg_b_rx_armed_ = false;
 
@@ -126,31 +156,49 @@ struct MediaBridge::Impl {
         RelayLeg src_leg,
         RtpSession<BasicRawRtpSender>& src,
         RtpSession<BasicRawRtpSender>& dst,
-        boost::asio::ip::udp::endpoint& dst_ep,
         ProcessPacket process) {
-        src.receiver().async_receive_pkt([self = std::move(self), src_leg, &src, &dst, &dst_ep, process](
+        src.receiver().async_receive_pkt([self = std::move(self), src_leg, &src, &dst, process](
                                              const RtpPacketView& pkt,
-                                             [[maybe_unused]] const boost::asio::ip::udp::endpoint& src_ep,
+                                             const boost::asio::ip::udp::endpoint& src_ep,
                                              const std::error_code& err) mutable {
-            if (self->impl_->closing_) {
+            auto& impl = *self->impl_;
+            if (impl.closing_ || is_operation_aborted(err)) {
                 return;
             }
-            // TODO: Implement Symmetric RTP latching using src_ep here
+
+            auto& media = src_leg == RelayLeg::kLegA ? impl.leg_a_media_ : impl.leg_b_media_;
+            const bool received_datagram = !err || err.category() == get_rtp_packet_catagory();
+            if (received_datagram && !media.validate_source(src_leg, src_ep)) {
+                listen(std::move(self), src_leg, src, dst, process);
+                return;
+            }
+
             if (err) {
-                if (is_operation_aborted(err)) {
-                    return;
-                }
-                if (self->impl_->error_handler_) {
-                    self->impl_->error_handler_(src_leg, RelayOp::kReceive, err);
+                if (impl.error_handler_) {
+                    impl.error_handler_(src_leg, RelayOp::kReceive, err);
                 }
                 // Nothing to relay this iteration (the packet is not valid), but
                 // keep the loop alive so a transient error doesn't permanently
                 // kill the relay for the rest of the call.
-                listen(std::move(self), src_leg, src, dst, dst_ep, process);
+                listen(std::move(self), src_leg, src, dst, process);
                 return;
             }
 
-            process(std::move(self), src_leg, src, dst, dst_ep, pkt);
+            if (!media.flow_.can_send_) {
+                listen(std::move(self), src_leg, src, dst, process);
+                return;
+            }
+
+            if (!media.source_port_) {
+                media.source_port_ = src_ep.port();
+            }
+            const auto& destination = impl.media(opposite(src_leg));
+            if (!destination.flow_.can_receive_ || !destination.endpoint_) {
+                listen(std::move(self), src_leg, src, dst, process);
+                return;
+            }
+
+            process(std::move(self), src_leg, src, dst, *destination.endpoint_, pkt);
         });
     }
 
@@ -164,24 +212,22 @@ struct MediaBridge::Impl {
         RelayLeg src_leg,
         RtpSession<BasicRawRtpSender>& src,
         RtpSession<BasicRawRtpSender>& dst,
-        boost::asio::ip::udp::endpoint& dst_ep,
         ProcessPacket process) {
-        return [self, src_leg, &src, &dst, &dst_ep, process](
-                   std::size_t /*bytes_sent*/,
-                   const std::error_code& send_err) mutable {
-            if (self->impl_->closing_) {
-                return;
-            }
-            if (send_err) {
-                if (is_operation_aborted(send_err)) {
+        return
+            [self, src_leg, &src, &dst, process](std::size_t /*bytes_sent*/, const std::error_code& send_err) mutable {
+                if (self->impl_->closing_) {
                     return;
                 }
-                if (self->impl_->error_handler_) {
-                    self->impl_->error_handler_(opposite(src_leg), RelayOp::kSend, send_err);
+                if (send_err) {
+                    if (is_operation_aborted(send_err)) {
+                        return;
+                    }
+                    if (self->impl_->error_handler_) {
+                        self->impl_->error_handler_(opposite(src_leg), RelayOp::kSend, send_err);
+                    }
                 }
-            }
-            listen(std::move(self), src_leg, src, dst, dst_ep, process);
-        };
+                listen(std::move(self), src_leg, src, dst, process);
+            };
     }
 
     // Passthrough vs. transcoding is decided per packet, so configure_legs()
@@ -191,19 +237,12 @@ struct MediaBridge::Impl {
         RelayLeg src_leg,
         RtpSession<BasicRawRtpSender>& src,
         RtpSession<BasicRawRtpSender>& dst,
-        boost::asio::ip::udp::endpoint& dst_ep,
+        const boost::asio::ip::udp::endpoint& dst_ep,
         const RtpPacketView& pkt) {
         Impl& impl = *self->impl_;
         const bool from_leg_a = src_leg == RelayLeg::kLegA;
 
-        const auto rearm_receive_loop = [&]() {
-            listen(std::move(self), src_leg, src, dst, dst_ep, &Impl::process_packet);
-        };
-
-        if (!impl.relay_allowed(src_leg)) {
-            rearm_receive_loop();
-            return;
-        }
+        const auto rearm_receive_loop = [&] { listen(std::move(self), src_leg, src, dst, &Impl::process_packet); };
 
         impl.last_packet_time_.store(std::chrono::steady_clock::now(), std::memory_order_relaxed);
 
@@ -219,7 +258,7 @@ struct MediaBridge::Impl {
             return;
         }
 
-        auto on_sent = send_completion(self, src_leg, src, dst, dst_ep, &Impl::process_packet);
+        auto on_sent = send_completion(self, src_leg, src, dst, &Impl::process_packet);
 
         // Copied, not referenced: a configure_legs() swap posted from the SIP
         // thread can run on this executor between this send and its
@@ -264,33 +303,18 @@ struct MediaBridge::Impl {
             .send_audio(transcoded->encoded_, transcoded->timestamp_delta_, dst_ep, std::move(keep_session_alive));
     }
 
-    // Arms whichever direction(s) have a known destination and aren't armed
-    // yet. Called both from start_bridge_loop()'s posted task and from
-    // retarget_remote_leg_a/b()'s, since either one can be the first to learn
-    // a leg's destination.
+    // A destination can become known before or after the relay starts.
     static void arm_pending_legs(const std::shared_ptr<MediaBridge>& self) {
         if (!self->impl_->loop_started_ || self->impl_->closing_) {
             return;
         }
-        if (!self->impl_->leg_a_rx_armed_ && self->impl_->dest_b_) {
+        if (!self->impl_->leg_a_rx_armed_ && self->impl_->leg_b_media_.endpoint_) {
             self->impl_->leg_a_rx_armed_ = true;
-            listen(
-                self,
-                RelayLeg::kLegA,
-                self->impl_->session_a_,
-                self->impl_->session_b_,
-                *self->impl_->dest_b_,
-                &Impl::process_packet);
+            listen(self, RelayLeg::kLegA, self->impl_->session_a_, self->impl_->session_b_, &Impl::process_packet);
         }
-        if (!self->impl_->leg_b_rx_armed_ && self->impl_->dest_a_) {
+        if (!self->impl_->leg_b_rx_armed_ && self->impl_->leg_a_media_.endpoint_) {
             self->impl_->leg_b_rx_armed_ = true;
-            listen(
-                self,
-                RelayLeg::kLegB,
-                self->impl_->session_b_,
-                self->impl_->session_a_,
-                *self->impl_->dest_a_,
-                &Impl::process_packet);
+            listen(self, RelayLeg::kLegB, self->impl_->session_b_, self->impl_->session_a_, &Impl::process_packet);
         }
     }
 };
@@ -341,50 +365,111 @@ std::expected<unsigned short, std::error_code> MediaBridge::leg_b_port() const {
 }
 
 void MediaBridge::set_remote_leg_a(const std::string& addr, unsigned short port) {
-    assert(
-        !impl_->loop_start_requested_.load(std::memory_order_relaxed) &&
-        "set_remote_leg_a called after start_bridge_loop(); use retarget_remote_leg_a instead");
-    impl_->dest_a_ = boost::asio::ip::udp::endpoint(boost::asio::ip::make_address(addr), port);
+    set_remote_endpoint(RelayLeg::kLegA, addr, port);
 }
 
 void MediaBridge::set_remote_leg_b(const std::string& addr, unsigned short port) {
-    assert(
-        !impl_->loop_start_requested_.load(std::memory_order_relaxed) &&
-        "set_remote_leg_b called after start_bridge_loop(); use retarget_remote_leg_b instead");
-    impl_->dest_b_ = boost::asio::ip::udp::endpoint(boost::asio::ip::make_address(addr), port);
+    set_remote_endpoint(RelayLeg::kLegB, addr, port);
 }
 
-void MediaBridge::retarget_remote_leg_a(std::string addr, unsigned short port) {
-    boost::asio::post(impl_->executor_, [self = shared_from_this(), addr = std::move(addr), port] {
-        self->impl_->dest_a_ = boost::asio::ip::udp::endpoint(boost::asio::ip::make_address(addr), port);
-        Impl::arm_pending_legs(self);
-    });
+void MediaBridge::retarget_remote_leg_a(const std::string& addr, unsigned short port) {
+    set_remote_endpoint(RelayLeg::kLegA, addr, port);
 }
 
-void MediaBridge::retarget_remote_leg_b(std::string addr, unsigned short port) {
-    boost::asio::post(impl_->executor_, [self = shared_from_this(), addr = std::move(addr), port] {
-        self->impl_->dest_b_ = boost::asio::ip::udp::endpoint(boost::asio::ip::make_address(addr), port);
-        Impl::arm_pending_legs(self);
-    });
+void MediaBridge::retarget_remote_leg_b(const std::string& addr, unsigned short port) {
+    set_remote_endpoint(RelayLeg::kLegB, addr, port);
 }
 
-void MediaBridge::set_leg_media_flow(RelayLeg leg, LegFlow leg_flow) {
-    boost::asio::post(impl_->executor_, [self = shared_from_this(), leg, leg_flow] {
-        if (leg == RelayLeg::kLegA) {
-            self->impl_->leg_a_flow_ = leg_flow;
+void MediaBridge::set_negotiated_leg_media(
+    RelayLeg leg,
+    const std::string& addr,
+    unsigned short port,
+    LegFlow flow,
+    bool codec_changed) {
+    set_remote_endpoint(leg, addr, port, flow, codec_changed);
+}
+
+void MediaBridge::set_remote_endpoint(
+    RelayLeg leg,
+    const std::string& addr,
+    unsigned short port,
+    std::optional<LegFlow> negotiated_flow,
+    bool codec_changed) {
+    auto& requested = leg == RelayLeg::kLegA ? impl_->requested_a_ : impl_->requested_b_;
+    boost::system::error_code error;
+    const auto address = boost::asio::ip::make_address(addr, error);
+    if (negotiated_flow && is_unusable_remote_endpoint(address, port, error)) {
+        update_leg_media(leg, std::nullopt, LegFlow{.can_send_ = false, .can_receive_ = false}, codec_changed, true);
+        requested.store(nullptr, std::memory_order_release);
+        return;
+    }
+    if (error) {
+        Log::rtp()->warn("media bridge: invalid remote address for {}: {}", to_string(leg), error.message());
+        return;
+    }
+
+    auto endpoint = std::make_shared<boost::asio::ip::udp::endpoint>(address, port);
+    update_leg_media(leg, *endpoint, negotiated_flow, codec_changed);
+    requested.store(std::move(endpoint), std::memory_order_release);
+}
+
+void MediaBridge::set_leg_media_flow(RelayLeg leg, LegFlow flow, bool codec_changed) {
+    update_leg_media(leg, std::nullopt, flow, codec_changed);
+}
+
+void MediaBridge::update_leg_media(
+    RelayLeg leg,
+    const std::optional<boost::asio::ip::udp::endpoint>& endpoint,
+    std::optional<LegFlow> flow,
+    bool codec_changed,
+    bool clear_source) {
+    boost::asio::post(impl_->executor_, [self = shared_from_this(), leg, endpoint, flow, codec_changed, clear_source] {
+        auto& media = leg == RelayLeg::kLegA ? self->impl_->leg_a_media_ : self->impl_->leg_b_media_;
+        auto allowed_source_ip = media.allowed_source_ip_;
+        if (clear_source || (endpoint && endpoint->address().is_unspecified())) {
+            allowed_source_ip.reset();
         }
-        else {
-            self->impl_->leg_b_flow_ = leg_flow;
+        else if (endpoint) {
+            allowed_source_ip = endpoint->address();
+        }
+        // Codec or DTMF payload changes can require a new latch at the same endpoint and media direction.
+        if (codec_changed || clear_source || allowed_source_ip != media.allowed_source_ip_ ||
+            (endpoint && endpoint != media.endpoint_) ||
+            (flow && (flow->can_send_ != media.flow_.can_send_ || flow->can_receive_ != media.flow_.can_receive_))) {
+            media.source_port_.reset();
+        }
+        media.allowed_source_ip_ = std::move(allowed_source_ip);
+        if (flow) {
+            media.flow_ = *flow;
+        }
+        if (clear_source) {
+            media.endpoint_.reset();
+        }
+        if (endpoint) {
+            media.endpoint_ = *endpoint;
+            Impl::arm_pending_legs(self);
         }
     });
 }
 
 std::optional<boost::asio::ip::udp::endpoint> MediaBridge::remote_leg_a() const {
-    return impl_->dest_a_;
+    const auto endpoint = impl_->requested_a_.load(std::memory_order_acquire);
+    if (!endpoint) {
+        return std::nullopt;
+    }
+    return *endpoint;
 }
 
 std::optional<boost::asio::ip::udp::endpoint> MediaBridge::remote_leg_b() const {
-    return impl_->dest_b_;
+    const auto endpoint = impl_->requested_b_.load(std::memory_order_acquire);
+    if (!endpoint) {
+        return std::nullopt;
+    }
+    return *endpoint;
+}
+
+SourceValidationCounters MediaBridge::source_validation_counters(RelayLeg leg) const {
+    return impl_->media(leg).source_validation_counters_;
 }
 
 void MediaBridge::set_error_handler(MediaBridgeErrorHandler handler) {
@@ -436,7 +521,6 @@ void MediaBridge::start_bridge_loop() {
     // is even armed (see last_packet_time()'s doc comment), and a repeat
     // call re-marking "just armed" on an already-running relay is harmless.
     impl_->last_packet_time_.store(std::chrono::steady_clock::now(), std::memory_order_relaxed);
-    impl_->loop_start_requested_.store(true, std::memory_order_relaxed);
 
     boost::asio::post(impl_->executor_, [self = shared_from_this()] {
         if (self->impl_->loop_started_ || self->impl_->closing_) {

@@ -1,5 +1,6 @@
 #include "ws_connection.hpp"
 
+#include <cstddef>
 #include <utility>
 #include <boost/asio/error.hpp>
 #include <boost/asio/io_context.hpp>
@@ -9,6 +10,9 @@ namespace SbcEngine {
 
 namespace {
 namespace Asio = boost::asio;
+
+// Allow 7 MiB for 512 routes with escaped fields and JSON overhead, plus 1 MiB for SIP users and envelope data.
+constexpr std::size_t kMaxIncomingMessageBytes = 8UZ * 1024 * 1024;
 
 std::shared_ptr<Asio::io_context> shared_context(const Asio::any_io_executor& executor) {
     auto& context = static_cast<Asio::io_context&>(executor.context()); // NOLINT
@@ -51,6 +55,7 @@ WsConnection::WsConnection(
     , client_(shared_context(executor)) {}
 
 void WsConnection::start() {
+    client_.set_max_message_size(kMaxIncomingMessageBytes);
     const auto weak = weak_from_this();
     client_.on_open([weak] {
         if (const auto self = weak.lock()) {
