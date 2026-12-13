@@ -1,13 +1,30 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <format>
+#include <memory>
+#include <string_view>
+
 #include <boost/asio/io_context.hpp>
+#include <pjlib-util.h>
 
 #include "sip/registrar/register_auth_lockout_tracker.hpp"
 #include "sip/registrar/registrar_actions.hpp"
+#include "sip/registrar/users_store.hpp"
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,bugprone-unchecked-optional-access)
 
 namespace SbcEngine {
+
+struct RegistrarActionsTestAccess {
+    static const RegisterAuthLockoutTracker& tracker(const RegistrarActions& actions) {
+        return actions.authenticator_.auth_lockout_tracker_;
+    }
+
+    static std::size_t failure_count(const RegistrarActions& actions) {
+        return actions.authenticator_.failed_registers_.size();
+    }
+};
 
 namespace {
 
@@ -28,6 +45,101 @@ Binding make_binding(
         .refreshed_at_ = refreshed_at,
         .mirrored_at_ = mirrored_at};
 }
+
+constexpr std::string_view kSourceIp = "192.0.2.1";
+constexpr std::string_view kWrongDigest = "00000000000000000000000000000000";
+constexpr std::string_view kValidDigest = "b82f15ad271d0baf70bc639d3a26243b";
+
+std::string authorization(
+    std::string_view username,
+    std::string_view realm,
+    std::string_view digest,
+    std::string_view algorithm = "MD5") {
+    return std::format(
+        "Authorization: Digest username=\"{}\", realm=\"{}\", nonce=\"nonce\", uri=\"sip:example.com\", "
+        "response=\"{}\", algorithm={}\r\n",
+        username,
+        realm,
+        digest,
+        algorithm);
+}
+
+class RegistrarAuthFixture {
+public:
+    RegistrarAuthFixture() {
+        REQUIRE(pj_init() == PJ_SUCCESS);
+        REQUIRE(pjlib_util_init() == PJ_SUCCESS);
+        pj_caching_pool_init(&caching_pool_, &pj_pool_factory_default_policy, 0);
+        REQUIRE(pjsip_endpt_create(&caching_pool_.factory, "registrar_test", &endpoint_) == PJ_SUCCESS);
+        users_.set_snapshot(
+            {.users = {{.username = "Alice", .realm = "example.com", .ha1 = "d57d64789440163c3141fca252a7d1b7"}}});
+    }
+
+    ~RegistrarAuthFixture() {
+        pjsip_endpt_destroy(endpoint_);
+        pj_caching_pool_destroy(&caching_pool_);
+        pj_shutdown();
+    }
+
+    RegistrarAuthFixture(const RegistrarAuthFixture&) = delete;
+    RegistrarAuthFixture& operator=(const RegistrarAuthFixture&) = delete;
+    RegistrarAuthFixture(RegistrarAuthFixture&&) = delete;
+    RegistrarAuthFixture& operator=(RegistrarAuthFixture&&) = delete;
+
+    void handle(
+        std::string_view branch,
+        int cseq,
+        std::string_view headers,
+        std::string_view to_aor = "Alice@example.com",
+        int source_port = 5060) {
+        auto request = std::format(
+            "REGISTER sip:example.com SIP/2.0\r\n"
+            "Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK{}\r\n"
+            "To: <sip:{}>\r\n"
+            "From: <sip:Alice@example.com>;tag=from-tag\r\n"
+            "Call-ID: registrar-test\r\n"
+            "CSeq: {} REGISTER\r\n"
+            "{}Content-Length: 0\r\n\r\n",
+            branch,
+            to_aor,
+            cseq,
+            headers);
+        const auto release_pool = [this](pj_pool_t* pool) { pjsip_endpt_release_pool(endpoint_, pool); };
+        std::unique_ptr<pj_pool_t, decltype(release_pool)> pool(
+            pjsip_endpt_create_pool(endpoint_, "register", 4096, 4096),
+            release_pool);
+        REQUIRE(pool != nullptr);
+        pjsip_rx_data rdata{};
+        rdata.tp_info.pool = pool.get();
+        rdata.msg_info.msg_buf = request.data();
+        rdata.msg_info.len = static_cast<int>(request.size());
+        std::ranges::copy(kSourceIp, std::begin(rdata.pkt_info.src_name));
+        rdata.pkt_info.src_port = source_port;
+        REQUIRE(pjsip_parse_rdata(request.data(), request.size(), &rdata) != nullptr);
+        actions_.handle(&rdata);
+    }
+
+    [[nodiscard]] bool blocked(const std::string& username) const {
+        return RegistrarActionsTestAccess::tracker(actions_).is_blocked(
+            std::string(kSourceIp),
+            username,
+            std::chrono::steady_clock::now());
+    }
+
+    [[nodiscard]] std::size_t failure_count() const { return RegistrarActionsTestAccess::failure_count(actions_); }
+
+    [[nodiscard]] std::vector<Binding> live_bindings(const std::string& aor) const {
+        return bindings_.find_live(aor, std::chrono::steady_clock::now());
+    }
+
+private:
+    pj_caching_pool caching_pool_{};
+    pjsip_endpoint* endpoint_ = nullptr;
+    UsersStore users_;
+    BindingStore bindings_;
+    RegistrarConfig config_{.min_expires_s_ = 60, .max_expires_s_ = 120, .binding_sweep_interval_s_ = 0};
+    RegistrarActions actions_{nullptr, &users_, &bindings_, &config_};
+};
 
 } // namespace
 
@@ -128,6 +240,61 @@ TEST_CASE("RegistrarActions binding-sweep timer drops an expired binding once it
             .refreshed_at_ = later,
             .mirrored_at_ = {}}});
     CHECK(result == BindingStore::ApplyResult::kApplied);
+}
+
+TEST_CASE("RegistrarActions tracks only failed local Digest credentials", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    registrar.handle("challenge", 1, "");
+    registrar.handle("wrong-realm", 1, authorization("Alice", "remote.example", kWrongDigest));
+    registrar.handle("nonlocal", 1, authorization("Alice", "example.com", kWrongDigest), "Alice@remote.example");
+    registrar.handle("unsupported-algorithm", 1, authorization("Alice", "example.com", kWrongDigest, "unsupported"));
+    registrar.handle("aor-mismatch", 1, authorization("Alice", "example.com", kValidDigest), "Bob@example.com");
+    REQUIRE(registrar.failure_count() == 0);
+
+    const auto wrong_realm = authorization("Bob", "remote.example", kWrongDigest);
+    const auto invalid_digest = authorization("Alice", "example.com", kWrongDigest);
+    for (int cseq = 1; cseq <= 5; ++cseq) {
+        registrar.handle("invalid-digest", cseq, wrong_realm + invalid_digest);
+        registrar.handle("unknown-account", cseq, authorization("Carol", "example.com", kWrongDigest));
+    }
+    CHECK(registrar.failure_count() == 10);
+    CHECK(registrar.blocked("Alice"));
+    CHECK(registrar.blocked("Carol"));
+    CHECK_FALSE(registrar.blocked("alice"));
+    CHECK_FALSE(registrar.blocked("Bob"));
+}
+
+TEST_CASE("RegistrarActions updates bindings for the authenticated AOR", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    registrar.handle(
+        "register",
+        1,
+        authorization("Alice", "example.com", kValidDigest) + "Contact: <sip:Alice@192.0.2.1>\r\n");
+
+    const auto bindings = registrar.live_bindings("Alice@example.com");
+    REQUIRE(bindings.size() == 1);
+    CHECK(bindings.front().contact_uri_ == "<sip:Alice@192.0.2.1>");
+    CHECK(registrar.failure_count() == 0);
+}
+
+TEST_CASE("RegistrarActions deduplicates failed REGISTERs by UAS key and CSeq", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    const auto headers = authorization("Alice", "example.com", kWrongDigest);
+    for (int port = 5060; port < 5065; ++port) {
+        registrar.handle("original", 1, headers, "Alice@example.com", port);
+    }
+    registrar.handle("ORIGINAL", 1, headers);
+    REQUIRE(registrar.failure_count() == 1);
+    CHECK_FALSE(registrar.blocked("Alice"));
+
+    registrar.handle("original", 2, headers);
+    registrar.handle("other", 1, headers);
+    registrar.handle("other", 2, headers);
+    CHECK(registrar.failure_count() == 4);
+    CHECK_FALSE(registrar.blocked("Alice"));
+    registrar.handle("other", 3, headers);
+    CHECK(registrar.failure_count() == 5);
+    CHECK(registrar.blocked("Alice"));
 }
 
 TEST_CASE("REGISTER auth lockout starts on the fifth failure and lasts five minutes", "[register_auth_lockout]") {
