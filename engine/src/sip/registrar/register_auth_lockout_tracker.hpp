@@ -21,6 +21,7 @@ private:
     };
 
     std::unordered_map<std::string, FailureHistory> failures_;
+    std::chrono::steady_clock::time_point next_capacity_sweep_{std::chrono::steady_clock::time_point::min()};
 };
 
 } // namespace SbcEngine

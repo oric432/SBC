@@ -29,6 +29,10 @@ struct RegistrarActionsTestAccess {
     static std::size_t failure_count(const RegistrarActions& actions) {
         return actions.authenticator_.failed_registers_.size();
     }
+
+    static std::size_t failure_expiry_count(const RegistrarActions& actions) {
+        return actions.authenticator_.failed_register_expiry_order_.size();
+    }
 };
 
 namespace {
@@ -133,6 +137,10 @@ public:
     }
 
     [[nodiscard]] std::size_t failure_count() const { return RegistrarActionsTestAccess::failure_count(actions_); }
+
+    [[nodiscard]] std::size_t failure_expiry_count() const {
+        return RegistrarActionsTestAccess::failure_expiry_count(actions_);
+    }
 
     [[nodiscard]] std::chrono::steady_clock::time_point latest_failure_expiry() const {
         return RegistrarActionsTestAccess::latest_failure_expiry(actions_);
@@ -388,6 +396,60 @@ TEST_CASE("RegistrarActions expires failed REGISTERs with binding sweeping disab
     registrar.sweep_authentication(recent_expiry);
     CHECK(registrar.failure_count() == 0);
     CHECK(registrar.blocked());
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("RegistrarActions keeps the failed REGISTER cache and expiry queue bounded", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    constexpr int kCapacity = 16384;
+    const auto headers = authorization("Alice", "example.com", kWrongDigest);
+    for (int cseq = 1; cseq <= kCapacity; ++cseq) {
+        registrar.handle("failure", cseq, headers);
+    }
+    REQUIRE(registrar.failure_count() == kCapacity);
+    const auto last_expiry = registrar.latest_failure_expiry();
+    registrar.handle("failure", 1, headers);
+    CHECK(registrar.latest_failure_expiry() == last_expiry);
+
+    registrar.handle("failure", kCapacity + 1, headers);
+    const auto overflow_expiry = registrar.latest_failure_expiry();
+    REQUIRE(overflow_expiry > last_expiry);
+    CHECK(registrar.failure_count() == kCapacity);
+    CHECK(registrar.failure_expiry_count() == kCapacity);
+
+    registrar.handle("failure", 1, headers);
+    CHECK(registrar.latest_failure_expiry() > overflow_expiry);
+    registrar.sweep_authentication(overflow_expiry);
+    CHECK(registrar.failure_count() == 1);
+    CHECK(registrar.failure_expiry_count() == 1);
+    registrar.sweep_authentication(registrar.latest_failure_expiry());
+    CHECK(registrar.failure_count() == 0);
+    CHECK(registrar.failure_expiry_count() == 0);
+}
+
+TEST_CASE("REGISTER auth capacity preserves existing histories and reclaims expired slots", "[register_auth_lockout]") {
+    RegisterAuthLockoutTracker tracker;
+    for (int failure = 0; failure < 5; ++failure) {
+        tracker.record_failure("192.0.2.1", kEpoch);
+    }
+    for (int source = 0; source < 4095; ++source) {
+        tracker.record_failure(std::format("2001:db8::{:x}", source), kEpoch);
+    }
+    for (int failure = 0; failure < 5; ++failure) {
+        tracker.record_failure("192.0.2.2", kEpoch);
+    }
+    CHECK_FALSE(tracker.is_blocked("192.0.2.2", kEpoch));
+    for (int failure = 0; failure < 4; ++failure) {
+        tracker.record_failure("2001:db8::0", kEpoch);
+    }
+    CHECK(tracker.is_blocked("2001:db8::0", kEpoch));
+
+    const auto window_end = kEpoch + std::chrono::seconds{60};
+    for (int failure = 0; failure < 5; ++failure) {
+        tracker.record_failure("192.0.2.2", window_end);
+    }
+    CHECK(tracker.is_blocked("192.0.2.2", window_end));
+    CHECK(tracker.is_blocked("192.0.2.1", window_end));
 }
 
 TEST_CASE("REGISTER auth lockout starts on the fifth failure and lasts five minutes", "[register_auth_lockout]") {

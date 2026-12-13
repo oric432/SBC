@@ -1,5 +1,6 @@
 #include "register_auth_lockout_tracker.hpp"
 
+#include <algorithm>
 #include <cstddef>
 
 namespace SbcEngine {
@@ -9,13 +10,24 @@ namespace {
 constexpr auto kFailureWindow = std::chrono::seconds{60};
 constexpr auto kLockoutDuration = std::chrono::minutes{5};
 constexpr std::size_t kFailureLimit = 5;
+constexpr std::size_t kMaxTrackedSources = 4096;
 
 } // namespace
 
 void RegisterAuthLockoutTracker::record_failure(
     const std::string& source_ip,
     std::chrono::steady_clock::time_point now) {
-    auto& history = failures_[source_ip];
+    auto entry = failures_.find(source_ip);
+    if (entry == failures_.end()) {
+        if (failures_.size() >= kMaxTrackedSources && now >= next_capacity_sweep_) {
+            sweep(now);
+        }
+        if (failures_.size() >= kMaxTrackedSources) {
+            return;
+        }
+        entry = failures_.try_emplace(source_ip).first;
+    }
+    auto& history = entry->second;
     // Retries during a lockout leave its original deadline intact.
     if (now < history.blocked_until_) {
         return;
@@ -37,6 +49,7 @@ bool RegisterAuthLockoutTracker::is_blocked(const std::string& source_ip, std::c
 }
 
 void RegisterAuthLockoutTracker::sweep(std::chrono::steady_clock::time_point now) {
+    auto next_expiry = std::chrono::steady_clock::time_point::max();
     for (auto entry = failures_.begin(); entry != failures_.end();) {
         auto& history = entry->second;
         std::erase_if(history.timestamps_, [now](auto timestamp) { return now - timestamp >= kFailureWindow; });
@@ -44,9 +57,14 @@ void RegisterAuthLockoutTracker::sweep(std::chrono::steady_clock::time_point now
             entry = failures_.erase(entry);
         }
         else {
+            const auto expires_at =
+                history.timestamps_.empty() ? history.blocked_until_ : history.timestamps_.back() + kFailureWindow;
+            next_expiry = std::min(next_expiry, expires_at);
             ++entry;
         }
     }
+    // A full tracker cannot free a slot before its earliest history expires.
+    next_capacity_sweep_ = failures_.size() >= kMaxTrackedSources ? next_expiry : now;
 }
 
 } // namespace SbcEngine

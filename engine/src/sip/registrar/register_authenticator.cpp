@@ -1,6 +1,7 @@
 #include "register_authenticator.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <utility>
 
@@ -16,6 +17,7 @@ namespace SbcEngine {
 namespace {
 
 constexpr auto kFailedRegisterWindow = std::chrono::seconds{60};
+constexpr std::size_t kMaxFailedRegisters = 16384;
 
 std::string to_std_string(const pj_str_t& str) {
     return {str.ptr, static_cast<std::size_t>(str.slen)};
@@ -149,6 +151,9 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
         return;
     }
     failed_register_expiry_order_.push_back(entry->first);
+    if (failed_registers_.size() > kMaxFailedRegisters) {
+        evict_oldest_failed_register();
+    }
     auth_lockout_tracker_.record_failure(entry->first.source_ip_, now);
 }
 
@@ -222,6 +227,11 @@ void RegisterAuthenticator::respond(pjsip_rx_data* rdata, int status_code, const
     pjsip_endpt_send_response(ctx_->endpt_, &res_addr, tdata, nullptr, nullptr);
 }
 
+void RegisterAuthenticator::evict_oldest_failed_register() {
+    failed_registers_.erase(failed_register_expiry_order_.front());
+    failed_register_expiry_order_.pop_front();
+}
+
 void RegisterAuthenticator::sweep(std::chrono::steady_clock::time_point now) {
     // A fixed retention interval keeps insertion order identical to expiration order.
     while (!failed_register_expiry_order_.empty()) {
@@ -229,8 +239,7 @@ void RegisterAuthenticator::sweep(std::chrono::steady_clock::time_point now) {
         if (now < entry->second) {
             break;
         }
-        failed_registers_.erase(entry);
-        failed_register_expiry_order_.pop_front();
+        evict_oldest_failed_register();
     }
 
     // Throttle the full tracker scan because the SIP loop calls this on every poll.

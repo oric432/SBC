@@ -33,6 +33,7 @@ private:
     static pj_status_t verify(pjsip_rx_data* rdata, const std::string& realm, int* status_code);
     static std::optional<std::string> authenticated_username(pjsip_rx_data* rdata);
     void record_auth_failure(pjsip_rx_data* rdata, const std::string& realm);
+    void evict_oldest_failed_register();
     void respond(pjsip_rx_data* rdata, int status_code, const std::string* challenge_realm = nullptr) const;
 
     struct FailedRegisterKey {
