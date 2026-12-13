@@ -289,6 +289,41 @@ TEST_CASE("RegistrarActions updates bindings for the authenticated AOR", "[regis
     CHECK(registrar.failure_count() == 0);
 }
 
+TEST_CASE("RegistrarActions accepts valid credentials after four failed REGISTERs", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    const auto wrong_credentials = authorization("Alice", "example.com", kWrongDigest);
+    for (int cseq = 1; cseq <= 4; ++cseq) {
+        registrar.handle("wrong-credentials", cseq, wrong_credentials);
+    }
+    REQUIRE(registrar.failure_count() == 4);
+    REQUIRE_FALSE(registrar.blocked("Alice"));
+
+    registrar.handle(
+        "correct-credentials",
+        5,
+        authorization("Alice", "example.com", kValidDigest) + "Contact: <sip:Alice@192.0.2.1>\r\n");
+
+    CHECK(registrar.live_bindings("Alice@example.com").size() == 1);
+    CHECK(registrar.failure_count() == 4);
+    CHECK_FALSE(registrar.blocked("Alice"));
+}
+
+TEST_CASE("RegistrarActions excludes challenges and AOR mismatches from the failure threshold", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    const std::string contact = "Contact: <sip:Alice@192.0.2.1>\r\n";
+    const auto valid_credentials = authorization("Alice", "example.com", kValidDigest);
+    for (int cseq = 1; cseq <= 5; ++cseq) {
+        registrar.handle("challenge-only", cseq, contact);
+        registrar.handle("aor-mismatch", cseq, valid_credentials + contact, "Bob@example.com");
+    }
+
+    CHECK(registrar.failure_count() == 0);
+    CHECK_FALSE(registrar.blocked("Alice"));
+    CHECK_FALSE(registrar.blocked("Bob"));
+    CHECK(registrar.live_bindings("Alice@example.com").empty());
+    CHECK(registrar.live_bindings("Bob@example.com").empty());
+}
+
 TEST_CASE("RegistrarActions deduplicates failed REGISTERs by UAS key and CSeq", "[registrar_actions]") {
     RegistrarAuthFixture registrar;
     const auto headers = authorization("Alice", "example.com", kWrongDigest);
