@@ -22,6 +22,7 @@
       t=0 0
       m=audio [media_port] RTP/AVP 0
       a=rtpmap:0 PCMU/8000
+      {% if initial_direction is defined %}a={{ initial_direction }}{% endif %}
     ]]>
   </send>
 
@@ -51,7 +52,7 @@
     </action>
   </nop>
 
-  <pause milliseconds="100"/>
+  <pause milliseconds="{{ initial_pause_ms | default(100) }}"/>
 
   {% for step in media_steps %}
   <send retrans="500">
@@ -104,6 +105,21 @@
   {% if step.pause_ms %}<pause milliseconds="{{ step.pause_ms }}"/>{% endif %}
   {% endfor %}
 
+  {% if caller_hangs_up | default(false) %}
+  <send retrans="500">
+    <![CDATA[
+      BYE sip:[service]@[remote_ip]:[remote_port] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      From: sipp <sip:sipp@[local_ip]:[local_port]>;tag=[pid]SIPpTag00[call_number]
+      To: sut <sip:[service]@[remote_ip]:[remote_port]>[peer_tag_param]
+      Call-ID: [call_id]
+      CSeq: {{ media_steps | length + 2 }} BYE
+      Max-Forwards: 70
+      Content-Length: 0
+    ]]>
+  </send>
+  <recv response="200" timeout="3000"></recv>
+  {% else %}
   <recv request="BYE" timeout="10000" crlf="true"></recv>
   <send>
     <![CDATA[
@@ -116,4 +132,5 @@
       Content-Length: 0
     ]]>
   </send>
+  {% endif %}
 </scenario>

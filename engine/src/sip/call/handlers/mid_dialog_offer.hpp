@@ -23,6 +23,7 @@ struct NegotiatedOffer {
     pjmedia_sdp_session* answer_sdp_ = nullptr;
     std::optional<Sdp::AudioCodecInfo> codec_;
     std::optional<std::uint8_t> dtmf_pt_;
+    Sdp::RtpEndpoint remote_endpoint_;
     Sdp::MediaDirection offer_direction_ = Sdp::MediaDirection::kSendRecv;
 };
 
@@ -53,9 +54,7 @@ negotiate_mid_dialog_offer(CallSession& session, const std::string& offer, Leg l
 // call codec to the control plane.
 void commit_negotiated_media(CallSession& session, Leg leg, const NegotiatedOffer& negotiated);
 
-// Applies the answer an offerless re-INVITE's ACK carried: retargets the leg's
-// relay endpoint, reconfigures codec/DTMF if they changed, then commits the
-// direction. false means the answer can't be applied and the call must end.
+// Commits the media negotiated by an offerless re-INVITE's ACK answer.
 [[nodiscard]] bool apply_answered_media(CallSession& session, Leg leg, const pjmedia_sdp_session* answer);
 
 } // namespace SbcEngine
