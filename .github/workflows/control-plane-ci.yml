@@ -40,6 +40,18 @@ jobs:
     needs: changes
     if: needs.changes.outputs.control_plane == 'true'
     runs-on: ubuntu-26.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: control-plane/backend
@@ -62,6 +74,11 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Test
+        run: npm test
+        env:
+          SBC_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
 
   frontend:
     needs: changes

@@ -78,6 +78,15 @@ After making any code changes, you MUST complete the following checklist before 
 - Never call `process_event()` on a state machine from one of that same machine's actions; use `Sml::back::process<...>` so SML drains the follow-up event after the current transition returns.
 - An action may call `process_event()` on a different state machine only for an explicit, non-reentrant handoff. Confirm that the target machine cannot synchronously re-enter the source machine or invalidate the caller's state while its action is on the stack.
 
+## Route schema generation
+
+- Update [the C++ route protocol definitions](src/protocols/sip_routes.hpp) when changing the
+  route payload. From the repository root, run `(cd engine && just generate-schemas)` to build
+  the generator, then `./engine/build/tools/schema_generator` to write the checked-in schemas
+  under `schemas/`. The generator writes relative to its working directory, and the Just recipe
+  runs it from `engine/build`.
+- Run the engine `sip_tests` CTest target to verify matcher changes against the shared vectors.
+
 ## Error Handling Guidelines
 
 When writing or modifying C++ code in the engine, adhere to the following error handling practices:
