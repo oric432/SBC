@@ -141,8 +141,33 @@ TEST_CASE("REGISTER auth lockout starts on the fifth failure and lasts five minu
     tracker.record_failure("192.0.2.1", "Alice", fifth_failure);
     CHECK(tracker.is_blocked("192.0.2.1", "Alice", fifth_failure));
     const auto deadline = fifth_failure + std::chrono::minutes{5};
-    CHECK(tracker.is_blocked("192.0.2.1", "Alice", deadline - std::chrono::milliseconds{1}));
+    CHECK(tracker.is_blocked("192.0.2.1", "Alice", deadline - std::chrono::steady_clock::duration{1}));
     CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Alice", deadline));
+}
+
+TEST_CASE(
+    "REGISTER auth retries during lockout preserve the deadline and fresh failure count",
+    "[register_auth_lockout]") {
+    RegisterAuthLockoutTracker tracker;
+    for (int failure = 0; failure < 5; ++failure) {
+        tracker.record_failure("192.0.2.1", "Alice", kEpoch);
+    }
+
+    const auto deadline = kEpoch + std::chrono::minutes{5};
+    const auto before_deadline = deadline - std::chrono::steady_clock::duration{1};
+    for (int failure = 0; failure < 5; ++failure) {
+        tracker.record_failure("192.0.2.1", "Alice", before_deadline);
+    }
+
+    CHECK(tracker.is_blocked("192.0.2.1", "Alice", before_deadline));
+    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Alice", deadline));
+    for (int failure = 0; failure < 4; ++failure) {
+        tracker.record_failure("192.0.2.1", "Alice", deadline);
+    }
+
+    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Alice", deadline));
+    tracker.record_failure("192.0.2.1", "Alice", deadline);
+    CHECK(tracker.is_blocked("192.0.2.1", "Alice", deadline));
 }
 
 TEST_CASE("REGISTER auth failures age out at exactly 60 seconds", "[register_auth_lockout]") {

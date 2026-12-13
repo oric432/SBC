@@ -24,6 +24,10 @@ void RegisterAuthLockoutTracker::record_failure(
     const std::string& username,
     std::chrono::steady_clock::time_point now) {
     auto& history = failures_[FailureKey{.source_ip_ = source_ip, .username_ = username}];
+    if (now < history.blocked_until_) {
+        return;
+    }
+
     std::erase_if(history.timestamps_, [now](auto timestamp) { return now - timestamp >= kFailureWindow; });
     history.timestamps_.push_back(now);
     if (history.timestamps_.size() >= kFailureLimit) {
