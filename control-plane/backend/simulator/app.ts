@@ -22,15 +22,21 @@ const requestSchema = z.strictObject({
 export function createSimulatorApp(useDatabase: boolean, log = console.log) {
   const app = express();
   let getRouteSnapshot: () => Pick<SipRouteSnapshot, 'version' | 'routes'> | Promise<SipRouteSnapshot>;
-  let errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
+  let errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
     log(error.stack ?? String(error));
+    if (res.headersSent) {
+      return next(error);
+    }
     if (error.type === 'entity.parse.failed') {
       return sendError(res, 'Invalid JSON body', StatusCodes.BAD_REQUEST);
     }
     return sendError(res, 'Simulation request failed', StatusCodes.INTERNAL_SERVER_ERROR);
   };
   if (useDatabase) {
+    // Load the backend's database configuration only in database mode.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const routes = require('../src/controllers/routesController') as typeof import('../src/controllers/routesController');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const errors = require('../src/middlewares/errorHandlerMiddleware') as typeof import('../src/middlewares/errorHandlerMiddleware');
     getRouteSnapshot = routes.getRouteSnapshot;
     errorHandler = errors.default;

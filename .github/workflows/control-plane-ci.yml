@@ -63,6 +63,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Test simulator
+        run: npm run simulator:test
+
   frontend:
     needs: changes
     if: needs.changes.outputs.control_plane == 'true'
