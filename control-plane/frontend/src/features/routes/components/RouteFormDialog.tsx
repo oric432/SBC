@@ -47,11 +47,11 @@ const noSwap = "";
 const maxTargets = 5;
 const encoder = new TextEncoder();
 
-// Match the backend's unescaped SIP URI user character validation.
+// Restrict rewrite prefixes to unescaped SIP URI user characters accepted by the engine.
 const rewritePrefixField = z
   .string()
   .refine(
-    (value) => !/[^A-Za-z0-9_.!~*'()&=+$,;?/-]/.test(value),
+    (value) => !/[^A-Za-z0-9_.!~*'()&=+$,?/-]/.test(value),
     "Use only unescaped SIP URI user characters, such as digits, letters, +, or *",
   );
 
