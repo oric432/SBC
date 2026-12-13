@@ -34,8 +34,7 @@ failure, or a final SIP 408, 500, 502, 503, or 504. `RetryRoute` advances the ta
 returns the last attempt's failure status (408 for deadline expiry and 503 for local transport
 failure). Other final SIP errors and failures on registered targets end setup. A target
 resolution error, such as a direct routing loop, an unsatisfied codec constraint, or a missing
-registration binding, also ends setup. When the target list is exhausted, setup returns the
-last attempt's failure status to the caller.
+registration binding, also ends setup.
 
 Successful relay of provisional progress to the caller, typically 180 or 183, moves setup
 to `Ringing`, cancels the route target deadline, and closes the retry path.
