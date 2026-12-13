@@ -29,7 +29,7 @@ export function RoutesPage() {
 
   const routes = data?.routes ?? emptyRoutes;
   const warnings = useGetRouteWarningsQuery(data?.version ?? 0, {
-    skip: isError || routes.length === 0,
+    skip: !import.meta.env.DEV || isError || routes.length === 0,
     refetchOnMountOrArgChange: true,
   });
   const shadowedRuleIds = useMemo(() => {
@@ -67,7 +67,7 @@ export function RoutesPage() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <RouteTestDialog />
+          {import.meta.env.DEV && <RouteTestDialog />}
           <Button onClick={openCreateDialog}>
             <Plus className="mr-2 h-4 w-4" />
             Add route
@@ -84,7 +84,8 @@ export function RoutesPage() {
         </div>
       )}
 
-      {!isError &&
+      {import.meta.env.DEV &&
+        !isError &&
         routes.length > 0 &&
         !warnings.isFetching &&
         !shadowedRuleIds && (
