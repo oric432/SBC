@@ -2,7 +2,7 @@
 <!DOCTYPE scenario SYSTEM "sipp.dtd">
 <scenario name="{{ scenario_name }}">
   {% set aor_user = to_username | default(username) %}
-  <send retrans="500">
+  <send{% if retry_after_s is not defined %} retrans="500"{% endif %}>
     <![CDATA[
       REGISTER sip:{{ realm }} SIP/2.0
       Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
@@ -17,6 +17,17 @@
     ]]>
   </send>
 
+{% if retry_after_s is defined %}
+  <recv response="503" timeout="2000" ontimeout="dropped" next="done">
+    <action>
+      <ereg regexp="^[[:space:]]*{{ retry_after_s }}[[:space:]]*$" search_in="hdr" header="Retry-After:" check_it="true" assign_to="retry_after"/>
+      <log message="ingress result: 503 Retry-After [$retry_after]"/>
+    </action>
+  </recv>
+  <label id="dropped"/>
+  <nop><action><log message="ingress result: timeout"/></action></nop>
+  <label id="done"/>
+{% else %}
   <recv response="401" auth="true"></recv>
 
   <send retrans="500">
@@ -36,5 +47,6 @@
   </send>
 
   <recv response="{{ expected_status }}"></recv>
+{% endif %}
 
 </scenario>

@@ -19,7 +19,7 @@
   <!-- Delayed on purpose: gives the caller-facing leg's reliable 180 + PRACK
        round trip (issue #123) time to finish before this leg's 200 OK
        reaches the SBC, so the caller-side scenario doesn't race the two. -->
-  <pause milliseconds="500"/>
+  <pause milliseconds="{{ answer_delay_ms | default(500) }}"/>
 
   <send retrans="500">
     <![CDATA[
