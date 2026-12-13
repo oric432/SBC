@@ -97,7 +97,8 @@ public:
         int cseq,
         std::string_view headers,
         std::string_view to_aor = "Alice@example.com",
-        int source_port = 5060) {
+        int source_port = 5060,
+        std::string_view source_ip = kSourceIp) {
         auto request = std::format(
             "REGISTER sip:example.com SIP/2.0\r\n"
             "Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK{}\r\n"
@@ -119,15 +120,15 @@ public:
         rdata.tp_info.pool = pool.get();
         rdata.msg_info.msg_buf = request.data();
         rdata.msg_info.len = static_cast<int>(request.size());
-        std::ranges::copy(kSourceIp, std::begin(rdata.pkt_info.src_name));
+        std::ranges::copy(source_ip, std::begin(rdata.pkt_info.src_name));
         rdata.pkt_info.src_port = source_port;
         REQUIRE(pjsip_parse_rdata(request.data(), request.size(), &rdata) != nullptr);
         actions_.handle(&rdata);
     }
 
-    [[nodiscard]] bool blocked() const {
+    [[nodiscard]] bool blocked(std::string_view source_ip = kSourceIp) const {
         return RegistrarActionsTestAccess::tracker(actions_).is_blocked(
-            std::string(kSourceIp),
+            std::string(source_ip),
             std::chrono::steady_clock::now());
     }
 
@@ -339,6 +340,26 @@ TEST_CASE("RegistrarActions deduplicates failed REGISTERs by UAS key and CSeq", 
     registrar.handle("other", 3, headers);
     CHECK(registrar.failure_count() == 5);
     CHECK(registrar.blocked());
+}
+
+TEST_CASE("RegistrarActions counts matching failed REGISTERs separately per source IP", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    constexpr std::string_view kSecondIp = "192.0.2.2";
+    const auto headers = authorization("Alice", "example.com", kWrongDigest);
+    for (int cseq = 1; cseq <= 4; ++cseq) {
+        registrar.handle("shared", cseq, headers);
+        registrar.handle("shared", cseq, headers, "Alice@example.com", 5060, kSecondIp);
+    }
+
+    CHECK_FALSE(registrar.blocked());
+    CHECK_FALSE(registrar.blocked(kSecondIp));
+
+    registrar.handle("shared", 5, headers);
+    CHECK(registrar.blocked());
+    CHECK_FALSE(registrar.blocked(kSecondIp));
+
+    registrar.handle("shared", 5, headers, "Alice@example.com", 5060, kSecondIp);
+    CHECK(registrar.blocked(kSecondIp));
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches

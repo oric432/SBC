@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <utility>
 
 #include <pj/ctype.h>
 
@@ -136,13 +137,19 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
     const auto now = std::chrono::steady_clock::now();
     sweep(now);
     // Stateless replies require explicit deduplication of REGISTER retransmissions.
-    auto [entry, inserted] =
-        failed_registers_.try_emplace(std::pair{std::move(owned_key), cseq->cseq}, now + kFailedRegisterWindow);
+    auto [entry, inserted] = failed_registers_.try_emplace(
+        FailedRegisterKey{
+            // Matching PJSIP keys and CSeqs can come from different source IPs.
+            .source_ip_ = std::data(rdata->pkt_info.src_name),
+            .transaction_key_ = std::move(owned_key),
+            .cseq_ = cseq->cseq,
+        },
+        now + kFailedRegisterWindow);
     if (!inserted) {
         return;
     }
     failed_register_expiry_order_.push_back(entry->first);
-    auth_lockout_tracker_.record_failure(std::data(rdata->pkt_info.src_name), now);
+    auth_lockout_tracker_.record_failure(entry->first.source_ip_, now);
 }
 
 std::optional<std::string> RegisterAuthenticator::local_domain(const pjsip_rx_data* rdata) const {

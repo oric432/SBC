@@ -1,11 +1,11 @@
 #pragma once
 
 #include <chrono>
+#include <compare>
 #include <deque>
 #include <map>
 #include <optional>
 #include <string>
-#include <utility>
 
 #include <pjsip.h>
 
@@ -35,11 +35,19 @@ private:
     void record_auth_failure(pjsip_rx_data* rdata, const std::string& realm);
     void respond(pjsip_rx_data* rdata, int status_code, const std::string* challenge_realm = nullptr) const;
 
+    struct FailedRegisterKey {
+        std::string source_ip_;
+        std::string transaction_key_;
+        int cseq_;
+
+        auto operator<=>(const FailedRegisterKey&) const = default;
+    };
+
     PjContext* ctx_;
     UsersStore* users_store_;
     RegisterAuthLockoutTracker auth_lockout_tracker_;
-    std::map<std::pair<std::string, int>, std::chrono::steady_clock::time_point> failed_registers_;
-    std::deque<std::pair<std::string, int>> failed_register_expiry_order_;
+    std::map<FailedRegisterKey, std::chrono::steady_clock::time_point> failed_registers_;
+    std::deque<FailedRegisterKey> failed_register_expiry_order_;
     std::chrono::steady_clock::time_point next_lockout_sweep_{std::chrono::steady_clock::time_point::min()};
 };
 
