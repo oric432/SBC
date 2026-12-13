@@ -250,6 +250,7 @@ TEST_CASE("Ingress rejections do not create transactions or calls", "[sip][rate-
     transaction_dispatches = 0;
     transaction_observer.name = pj_str(observer_name.data());
     transaction_observer.id = -1;
+    // Equal priority puts this later-registered observer immediately after the ingress guard.
     transaction_observer.priority = PJSIP_MOD_PRIORITY_TSX_LAYER - 1;
     transaction_observer.on_rx_request = [](pjsip_rx_data*) -> pj_bool_t {
         ++transaction_dispatches;
@@ -372,6 +373,7 @@ TEST_CASE("Ingress rejections do not create transactions or calls", "[sip][rate-
         REQUIRE(receive_response(peer).starts_with("SIP/2.0 403 "));
     }
 
+    // A different To user isolates the lockout check against the Digest username.
     send_register(peer, "locked-digest", "alice", kBadDigest);
     CHECK(receive_response(peer).empty());
     send_register(peer, "unlocked-username", "alice", {});

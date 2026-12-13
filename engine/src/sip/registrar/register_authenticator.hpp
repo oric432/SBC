@@ -16,6 +16,7 @@ namespace SbcEngine {
 struct PjContext;
 class UsersStore;
 
+// Verifies local REGISTER credentials and owns failure tracking on the SIP thread.
 class RegisterAuthenticator {
 public:
     RegisterAuthenticator(PjContext* ctx, UsersStore* users_store);

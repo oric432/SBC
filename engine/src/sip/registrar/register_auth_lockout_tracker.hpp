@@ -8,6 +8,7 @@
 
 namespace SbcEngine {
 
+// Tracks rolling REGISTER failures and fixed lockouts per source IP and username.
 class RegisterAuthLockoutTracker {
 public:
     void record_failure(

@@ -119,9 +119,11 @@ bool RegisterAuthenticator::is_locked_out(const pjsip_rx_data* rdata) const {
     const std::string source_ip = std::data(rdata->pkt_info.src_name);
     const auto now = std::chrono::steady_clock::now();
     const auto* to_uri = static_cast<const pjsip_sip_uri*>(pjsip_uri_get_uri(rdata->msg_info.to->uri));
+    // Initial REGISTERs may carry the username only in the To URI.
     if (to_uri->user.slen > 0 && auth_lockout_tracker_.is_blocked(source_ip, to_std_string(to_uri->user), now)) {
         return true;
     }
+    // Also check the Digest identity when it differs from the To user.
     const auto* username = digest_username(rdata->msg_info.msg, *realm);
     return username != nullptr && username->slen > 0 &&
            auth_lockout_tracker_.is_blocked(source_ip, to_std_string(*username), now);
@@ -147,6 +149,7 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
 
     const auto now = std::chrono::steady_clock::now();
     sweep(now);
+    // Stateless replies require explicit deduplication of REGISTER retransmissions.
     auto [entry, inserted] =
         failed_registers_.try_emplace(std::pair{std::move(owned_key), cseq->cseq}, now + kFailedRegisterWindow);
     if (!inserted) {
@@ -227,6 +230,7 @@ void RegisterAuthenticator::respond(pjsip_rx_data* rdata, int status_code, const
 }
 
 void RegisterAuthenticator::sweep(std::chrono::steady_clock::time_point now) {
+    // A fixed retention interval keeps insertion order identical to expiration order.
     while (!failed_register_expiry_order_.empty()) {
         const auto entry = failed_registers_.find(failed_register_expiry_order_.front());
         if (now < entry->second) {
@@ -236,6 +240,7 @@ void RegisterAuthenticator::sweep(std::chrono::steady_clock::time_point now) {
         failed_register_expiry_order_.pop_front();
     }
 
+    // Throttle the full tracker scan because the SIP loop calls this on every poll.
     if (now >= next_lockout_sweep_) {
         auth_lockout_tracker_.sweep(now);
         next_lockout_sweep_ = now + kFailedRegisterWindow;

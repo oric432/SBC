@@ -69,6 +69,7 @@ std::string authorization(
         algorithm);
 }
 
+// Owns a PJSIP parser and registrar for exercising REGISTER handling without network I/O.
 class RegistrarAuthFixture {
 public:
     RegistrarAuthFixture() {

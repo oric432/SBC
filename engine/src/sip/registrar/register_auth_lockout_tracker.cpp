@@ -24,6 +24,7 @@ void RegisterAuthLockoutTracker::record_failure(
     const std::string& username,
     std::chrono::steady_clock::time_point now) {
     auto& history = failures_[FailureKey{.source_ip_ = source_ip, .username_ = username}];
+    // Retries during a lockout leave its original deadline intact.
     if (now < history.blocked_until_) {
         return;
     }
@@ -31,6 +32,7 @@ void RegisterAuthLockoutTracker::record_failure(
     std::erase_if(history.timestamps_, [now](auto timestamp) { return now - timestamp >= kFailureWindow; });
     history.timestamps_.push_back(now);
     if (history.timestamps_.size() >= kFailureLimit) {
+        // The next failure window starts fresh after the lockout expires.
         history.timestamps_.clear();
         history.blocked_until_ = now + kLockoutDuration;
     }

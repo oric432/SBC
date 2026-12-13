@@ -35,6 +35,7 @@ MessageRouter* active_router() {
 
 pj_bool_t on_rx_source_limit(pjsip_rx_data* request) {
     if (const auto* router = active_router(); router != nullptr && router->is_register_locked_out(request)) {
+        // Consume locked REGISTERs before rate-limit accounting or transaction dispatch.
         return PJ_TRUE;
     }
     return g_active_stack != nullptr ? g_active_stack->ingress_handler().on_rx_request(g_active_stack->endpt(), request)
