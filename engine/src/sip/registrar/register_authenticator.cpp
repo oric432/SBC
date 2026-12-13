@@ -55,6 +55,21 @@ pj_status_t init_auth_server(pj_pool_t* pool, pjsip_auth_srv& auth_srv, const st
     return pjsip_auth_srv_init2(pool, &auth_srv, &init_param);
 }
 
+const pj_str_t* digest_username(const pjsip_msg* msg, const std::string& realm) {
+    for (const auto* auth =
+             static_cast<const pjsip_authorization_hdr*>(pjsip_msg_find_hdr(msg, PJSIP_H_AUTHORIZATION, nullptr));
+         auth != nullptr;
+         auth =
+             static_cast<const pjsip_authorization_hdr*>(pjsip_msg_find_hdr(msg, PJSIP_H_AUTHORIZATION, auth->next))) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP C API
+        if (pj_stricmp2(&auth->credential.common.realm, realm.c_str()) == 0) {
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP C API
+            return pj_stricmp2(&auth->scheme, "Digest") == 0 ? &auth->credential.digest.username : nullptr;
+        }
+    }
+    return nullptr;
+}
+
 } // namespace
 
 RegisterAuthenticator::RegisterAuthenticator(PjContext* ctx, UsersStore* users_store)
@@ -95,26 +110,28 @@ std::optional<std::string> RegisterAuthenticator::authenticate(pjsip_rx_data* rd
     return std::nullopt;
 }
 
+bool RegisterAuthenticator::is_locked_out(const pjsip_rx_data* rdata) const {
+    const auto realm = local_domain(rdata);
+    if (!realm || rdata->pkt_info.src_name[0] == '\0') {
+        return false;
+    }
+
+    const std::string source_ip = std::data(rdata->pkt_info.src_name);
+    const auto now = std::chrono::steady_clock::now();
+    const auto* to_uri = static_cast<const pjsip_sip_uri*>(pjsip_uri_get_uri(rdata->msg_info.to->uri));
+    if (to_uri->user.slen > 0 && auth_lockout_tracker_.is_blocked(source_ip, to_std_string(to_uri->user), now)) {
+        return true;
+    }
+    const auto* username = digest_username(rdata->msg_info.msg, *realm);
+    return username != nullptr && username->slen > 0 &&
+           auth_lockout_tracker_.is_blocked(source_ip, to_std_string(*username), now);
+}
+
 void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std::string& realm) {
-    const auto* msg = rdata->msg_info.msg;
-    const auto* auth = static_cast<pjsip_authorization_hdr*>(pjsip_msg_find_hdr(msg, PJSIP_H_AUTHORIZATION, nullptr));
-    for (; auth != nullptr;
-         auth = static_cast<pjsip_authorization_hdr*>(pjsip_msg_find_hdr(msg, PJSIP_H_AUTHORIZATION, auth->next))) {
-        if (pj_stricmp2(&auth->scheme, "Digest") != 0) {
-            continue;
-        }
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP C API
-        if (pj_stricmp2(&auth->credential.digest.realm, realm.c_str()) == 0) {
-            break;
-        }
-    }
+    const auto* username = digest_username(rdata->msg_info.msg, realm);
     const auto* cseq = rdata->msg_info.cseq;
-    if (auth == nullptr || cseq == nullptr || rdata->msg_info.via == nullptr) {
-        return;
-    }
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP C API
-    const auto& username = auth->credential.digest.username;
-    if (username.slen == 0 || rdata->pkt_info.src_name[0] == '\0') {
+    if (username == nullptr || username->slen == 0 || cseq == nullptr || rdata->msg_info.via == nullptr ||
+        rdata->pkt_info.src_name[0] == '\0') {
         return;
     }
 
@@ -136,10 +153,13 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
         return;
     }
     failed_register_expiry_order_.push_back(entry->first);
-    auth_lockout_tracker_.record_failure(std::data(rdata->pkt_info.src_name), to_std_string(username), now);
+    auth_lockout_tracker_.record_failure(std::data(rdata->pkt_info.src_name), to_std_string(*username), now);
 }
 
-std::optional<std::string> RegisterAuthenticator::local_domain(pjsip_rx_data* rdata) const {
+std::optional<std::string> RegisterAuthenticator::local_domain(const pjsip_rx_data* rdata) const {
+    if (users_store_ == nullptr || rdata->msg_info.to == nullptr) {
+        return std::nullopt;
+    }
     const auto* to_uri = static_cast<pjsip_uri*>(pjsip_uri_get_uri(rdata->msg_info.to->uri));
     if (!PJSIP_URI_SCHEME_IS_SIP(to_uri)) {
         return std::nullopt;

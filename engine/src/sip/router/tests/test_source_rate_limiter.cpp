@@ -13,6 +13,7 @@
 
 #include "sip/call/call_manager.hpp"
 #include "sip/call/i_call_event_sink.hpp"
+#include "sip/registrar/users_store.hpp"
 #include "sip/router/message_router.hpp"
 
 namespace SbcEngine {
@@ -230,7 +231,7 @@ TEST_CASE("Source rate limiter applies limits outside valid IPv4 CIDRs", "[sip][
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
-TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][rate-limiter]") {
+TEST_CASE("Ingress rejections do not create transactions or calls", "[sip][rate-limiter]") {
     constexpr int kRetryAfter = 7;
     constexpr int kHardBurst = 3;
     const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
@@ -241,7 +242,8 @@ TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][
         config,
         {.retry_after_s = kRetryAfter,
          .exempt_cidrs = {},
-         .invite = {.burst_capacity = 1, .requests_per_second = 0.0, .hard_burst_capacity = kHardBurst}}));
+         .invite = {.burst_capacity = 1, .requests_per_second = 0.0, .hard_burst_capacity = kHardBurst},
+         .registration = {.burst_capacity = 6, .requests_per_second = 0.0, .hard_burst_capacity = 9}}));
 
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) — PJSIP callback has no user-data slot
     static unsigned transaction_dispatches = 0;
@@ -267,7 +269,11 @@ TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][
     CallManager manager;
     manager.set_module_id(context.module_id_);
     RegistrarConfig registrar{};
-    MessageRouter router(&context, &manager, EngineStores{}, &registrar, io_context.get_executor());
+    UsersStore users;
+    users.set_snapshot(
+        {.users = {{.username = "bob", .realm = "127.0.0.1", .ha1 = "d57d64789440163c3141fca252a7d1b7"}}});
+    const EngineStores stores{.routes_ = nullptr, .users_ = &users, .bindings_ = nullptr};
+    MessageRouter router(&context, &manager, stores, &registrar, io_context.get_executor());
     stack.set_router(&router);
 
     const auto loopback = boost::asio::ip::address_v4::loopback();
@@ -289,6 +295,14 @@ TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][
     REQUIRE(pjsip_transport_dec_ref(transport) == PJ_SUCCESS);
     context.config_.sip_port_ = sip_port;
 
+    const auto send_request = [&](boost::asio::ip::udp::socket& sender, const std::string& request) {
+        REQUIRE(sender.send_to(boost::asio::buffer(request), {loopback, sip_port}) == request.size());
+        const pj_time_val timeout{.sec = 0, .msec = 50};
+        unsigned events = 0;
+        REQUIRE(pjsip_endpt_handle_events2(stack.endpt(), &timeout, &events) == PJ_SUCCESS);
+        REQUIRE(events > 0);
+    };
+
     const auto send_invite = [&](std::string_view call_id) {
         constexpr std::string_view kOffer =
             "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
@@ -309,18 +323,38 @@ TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][
             peer_port,
             kOffer.size(),
             kOffer);
-        REQUIRE(peer.send_to(boost::asio::buffer(request), {loopback, sip_port}) == request.size());
-        const pj_time_val timeout{.sec = 0, .msec = 50};
-        unsigned events = 0;
-        REQUIRE(pjsip_endpt_handle_events2(stack.endpt(), &timeout, &events) == PJ_SUCCESS);
-        REQUIRE(events > 0);
+        send_request(peer, request);
     };
 
-    const auto receive_response = [&] {
+    const auto send_register = [&send_request](
+                                   boost::asio::ip::udp::socket& sender,
+                                   std::string_view call_id,
+                                   std::string_view to_user,
+                                   std::string_view authorization) {
+        const auto source = sender.local_endpoint();
+        const auto request = std::format(
+            "REGISTER sip:127.0.0.1 SIP/2.0\r\n"
+            "Via: SIP/2.0/UDP {}:{};branch=z9hG4bK-{};rport\r\n"
+            "From: <sip:bob@127.0.0.1>;tag=registrant\r\n"
+            "To: <sip:{}@127.0.0.1>\r\n"
+            "Call-ID: {}\r\n"
+            "CSeq: 1 REGISTER\r\n"
+            "Max-Forwards: 70\r\n"
+            "{}Content-Length: 0\r\n\r\n",
+            source.address().to_string(),
+            source.port(),
+            call_id,
+            to_user,
+            call_id,
+            authorization);
+        send_request(sender, request);
+    };
+
+    const auto receive_response = [](boost::asio::ip::udp::socket& receiver) {
         std::array<char, PJSIP_MAX_PKT_LEN> packet{};
         boost::asio::ip::udp::endpoint sender;
         boost::system::error_code error;
-        const auto size = peer.receive_from(boost::asio::buffer(packet), sender, 0, error);
+        const auto size = receiver.receive_from(boost::asio::buffer(packet), sender, 0, error);
         if (error == boost::asio::error::would_block || error == boost::asio::error::try_again) {
             return std::string{};
         }
@@ -328,31 +362,56 @@ TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][
         return std::string(packet.data(), size);
     };
 
+    constexpr std::string_view kBadDigest =
+        "Authorization: Digest username=\"bob\", realm=\"127.0.0.1\", nonce=\"test\", uri=\"sip:127.0.0.1\", "
+        "response=\"00000000000000000000000000000000\", algorithm=MD5\r\n";
+    const auto initial_transaction_count = pjsip_tsx_layer_get_tsx_count();
+    constexpr int kFailuresUntilLockout = 5;
+    for (int attempt = 1; attempt <= kFailuresUntilLockout; ++attempt) {
+        send_register(peer, std::format("failed-register-{}", attempt), "bob", kBadDigest);
+        REQUIRE(receive_response(peer).starts_with("SIP/2.0 403 "));
+    }
+
+    send_register(peer, "locked-digest", "alice", kBadDigest);
+    CHECK(receive_response(peer).empty());
+    send_register(peer, "unlocked-username", "alice", {});
+    CHECK(receive_response(peer).starts_with("SIP/2.0 401 "));
+    send_register(peer, "locked-initial", "bob", {});
+    CHECK(receive_response(peer).empty());
+    CHECK(transaction_dispatches == 6);
+    CHECK(pjsip_tsx_layer_get_tsx_count() == initial_transaction_count);
+
+    boost::asio::ip::udp::socket other_peer(io_context, {boost::asio::ip::make_address_v4("127.0.0.2"), 0});
+    other_peer.non_blocking(true);
+    send_register(other_peer, "unlocked-ip", "bob", {});
+    CHECK(receive_response(other_peer).starts_with("SIP/2.0 401 "));
+    CHECK(transaction_dispatches == 7);
+
     send_invite("admitted");
     REQUIRE(calls.started_ == 1);
     const auto transaction_count = pjsip_tsx_layer_get_tsx_count();
     REQUIRE(transaction_count > 0);
-    REQUIRE(receive_response().starts_with("SIP/2.0 100 "));
-    REQUIRE(!receive_response().empty());
+    REQUIRE(receive_response(peer).starts_with("SIP/2.0 100 "));
+    REQUIRE(!receive_response(peer).empty());
 
     send_invite("admitted");
-    REQUIRE(!receive_response().empty());
-    REQUIRE(transaction_dispatches == 2);
+    REQUIRE(!receive_response(peer).empty());
+    REQUIRE(transaction_dispatches == 9);
     for (const auto* call_id : {"throttled-first", "throttled-second"}) {
         send_invite(call_id);
-        const auto response = receive_response();
+        const auto response = receive_response(peer);
         CHECK(response.starts_with("SIP/2.0 503 "));
         CHECK(response.contains(std::format("Retry-After: {}\r\n", kRetryAfter)));
         CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
         CHECK(calls.started_ == 1);
-        CHECK(transaction_dispatches == 2);
+        CHECK(transaction_dispatches == 9);
     }
 
     send_invite("dropped");
-    CHECK(receive_response().empty());
+    CHECK(receive_response(peer).empty());
     CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
     CHECK(calls.started_ == 1);
-    CHECK(transaction_dispatches == 2);
+    CHECK(transaction_dispatches == 9);
 
     stack.set_router(nullptr);
     manager.purge_scheduled();

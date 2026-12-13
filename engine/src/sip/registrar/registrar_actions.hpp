@@ -39,6 +39,8 @@ class RegistrarActions {
 public:
     RegistrarActions(PjContext* ctx, UsersStore* users_store, BindingStore* binding_store, RegistrarConfig* config);
 
+    [[nodiscard]] bool is_locked_out(const pjsip_rx_data* rdata) const { return authenticator_.is_locked_out(rdata); }
+
     void handle(pjsip_rx_data* rdata);
     void set_registration_sink(IRegistrationSink* sink) { sink_ = sink; }
 

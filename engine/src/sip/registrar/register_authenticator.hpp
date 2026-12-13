@@ -22,12 +22,13 @@ public:
 
     // Returns the authenticated AOR or sends the appropriate SIP response.
     [[nodiscard]] std::optional<std::string> authenticate(pjsip_rx_data* rdata);
+    [[nodiscard]] bool is_locked_out(const pjsip_rx_data* rdata) const;
     void sweep(std::chrono::steady_clock::time_point now);
 
 private:
     friend struct RegistrarActionsTestAccess;
 
-    [[nodiscard]] std::optional<std::string> local_domain(pjsip_rx_data* rdata) const;
+    [[nodiscard]] std::optional<std::string> local_domain(const pjsip_rx_data* rdata) const;
     static pj_status_t verify(pjsip_rx_data* rdata, const std::string& realm, int* status_code);
     static std::optional<std::string> authenticated_username(pjsip_rx_data* rdata);
     void record_auth_failure(pjsip_rx_data* rdata, const std::string& realm);
