@@ -40,6 +40,34 @@ interface RouteTableProps {
   onDelete: (route: RouteRule) => void;
 }
 
+function RouteDetails({
+  match,
+  rewrite,
+}: Pick<RouteRule, "match" | "rewrite">) {
+  const details = [
+    { label: "Source user", value: match.source_user },
+    { label: "Source CIDRs", value: match.source_cidr.join(", ") },
+    { label: "Strip prefix", value: rewrite.strip_prefix },
+    { label: "Add prefix", value: rewrite.add_prefix },
+  ].filter(({ value }) => value);
+
+  if (details.length === 0) return null;
+
+  return (
+    <div className="mt-1 flex flex-wrap gap-1">
+      {details.map(({ label, value }) => (
+        <Badge
+          key={label}
+          variant="outline"
+          className="inline-block min-w-0 max-w-full break-words font-sans font-normal"
+        >
+          {label}: <span className="font-mono">{value}</span>
+        </Badge>
+      ))}
+    </div>
+  );
+}
+
 export const RouteTable = memo(function RouteTable({
   routes,
   onEdit,
@@ -114,6 +142,7 @@ export const RouteTable = memo(function RouteTable({
                       {route.match.dest_pattern}
                     </TooltipContent>
                   </Tooltip>
+                  <RouteDetails match={route.match} rewrite={route.rewrite} />
                 </TableCell>
                 <TableCell>
                   <Badge variant="secondary">{route.action}</Badge>
