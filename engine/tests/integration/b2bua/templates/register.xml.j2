@@ -2,7 +2,7 @@
 <!DOCTYPE scenario SYSTEM "sipp.dtd">
 <scenario name="{{ scenario_name }}">
   {% set aor_user = to_username | default(username) %}
-  <send{% if retry_after_s is not defined %} retrans="500"{% endif %}>
+  <send{% if retry_after_s is not defined and not (expect_silence | default(false)) %} retrans="500"{% endif %}>
     <![CDATA[
       REGISTER sip:{{ realm }} SIP/2.0
       Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
@@ -27,13 +27,24 @@
   <label id="dropped"/>
   <nop><action><log message="ingress result: timeout"/></action></nop>
   <label id="done"/>
+{% elif expect_silence | default(false) %}
+  <recv response="401" timeout="1000" ontimeout="done"/>
+  <label id="done"/>
+  <nop/>
+{% elif challenge_only | default(false) %}
+  <recv response="401"/>
 {% else %}
   <recv response="401" auth="true"></recv>
 
-  <send retrans="500">
+  {% set replay_count = replays | default(0) %}
+  {% for attempt in range(1 + replay_count) %}
+  {% if attempt %}
+  <pause milliseconds="250"/>
+  {% endif %}
+  <send{% if not replay_count %} retrans="500"{% endif %}>
     <![CDATA[
       REGISTER sip:{{ realm }} SIP/2.0
-      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch={% if replay_count %}z9hG4bK-[pid]-[call_number]-register-auth{% else %}[branch]{% endif %}
       From: {{ username }} <sip:{{ username }}@{{ realm }}>;tag=[pid]SIPpTag00[call_number]
       To: {{ aor_user }} <sip:{{ aor_user }}@{{ realm }}>
       Call-ID: [call_id]
@@ -41,12 +52,13 @@
       Contact: <sip:{{ aor_user }}@[local_ip]:[local_port]>
       Max-Forwards: 70
       Expires: {{ expires }}
-      [authentication username={{ username }} password={{ password }}]
+      [authentication username={{ digest_username | default(username) }} password={{ password }}]
       Content-Length: 0
     ]]>
   </send>
 
   <recv response="{{ expected_status }}"></recv>
+  {% endfor %}
 {% endif %}
 
 </scenario>
