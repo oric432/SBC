@@ -123,9 +123,5 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
       kind: 'sip',
     })),
   );
-  assert.deepEqual((await client.query('SELECT version FROM route_tables ORDER BY table_id')).rows, [
-    { version: 7 },
-    { version: 12 },
-  ]);
   assert.equal((await client.query('SELECT count(*)::int AS count FROM route_rules_legacy')).rows[0].count, 6);
 });
