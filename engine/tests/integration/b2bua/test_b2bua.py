@@ -836,11 +836,23 @@ def test_b2bua_register_failures_age_out_of_rolling_window(sbc_engine, render_re
     run_sipp_register(render_register("valid_after_failure_window"))
 
 
-@pytest.mark.slow
+@pytest.fixture
+def assert_register_silence(ports, render_register, run_sipp_register, tmp_path):
+    def assert_silence(name, **overrides):
+        probe = render_register(name, expect_silence=True, **overrides)
+        trace = tmp_path / f"{name}-messages.log"
+        run_sipp_register(probe, source_port=ports.caller_port, message_file=trace, retransmit=False)
+        messages = trace.read_text()
+        assert len(re.findall(r"^REGISTER .* SIP/2\.0$", messages, re.MULTILINE)) == 1, messages
+        assert not re.search(r"^SIP/2\.0\s", messages, re.MULTILINE), messages
+
+    return assert_silence
+
+
 @pytest.mark.requires_stub
 @_isolated_register_engine
-def test_b2bua_register_lockout_source_ip_and_expiry(
-    sbc_engine, ports, render_register, run_sipp_register, other_registered_user, tmp_path
+def test_b2bua_register_lockout_source_ip(
+    sbc_engine, render_register, run_sipp_register, other_registered_user, assert_register_silence
 ):
     alice = render_register("alice_valid")
     bob = render_register("bob_valid", user=other_registered_user)
@@ -850,28 +862,29 @@ def test_b2bua_register_lockout_source_ip_and_expiry(
     )
     other_ip = "127.0.0.2"
 
-    def assert_silence(name, **overrides):
-        probe = render_register(name, expect_silence=True, **overrides)
-        trace = tmp_path / f"{name}-messages.log"
-        run_sipp_register(probe, source_port=ports.caller_port, message_file=trace, retransmit=False)
-        messages = trace.read_text()
-        assert len(re.findall(r"^REGISTER .* SIP/2\.0$", messages, re.MULTILINE)) == 1, messages
-        assert not re.search(r"^SIP/2\.0\s", messages, re.MULTILINE), messages
-
     run_sipp_register(wrong_password, calls=4)
-    before_fifth_failure = time.monotonic()
     run_sipp_register(bob_wrong_password)
-    after_fifth_failure = time.monotonic()
 
-    assert_silence("blocked_from_different_port")
+    assert_register_silence("blocked_from_different_port")
     run_sipp_register(bob, source_ip=other_ip)
-    assert_silence("blocked_other_username", user=other_registered_user)
+    assert_register_silence("blocked_other_username", user=other_registered_user)
     run_sipp_register(alice, source_ip=other_ip)
 
+
+@pytest.mark.slow
+@pytest.mark.requires_stub
+@_isolated_register_engine
+def test_b2bua_register_lockout_expiry(sbc_engine, render_register, run_sipp_register, assert_register_silence):
+    wrong_password = render_register("wrong_password", password="wrong-password", expected_status=403)
+    run_sipp_register(wrong_password, calls=4)
+    before_fifth_failure = time.monotonic()
+    run_sipp_register(wrong_password)
+    after_fifth_failure = time.monotonic()
+
     time.sleep(max(0, before_fifth_failure + 295 - time.monotonic()))
-    assert_silence("blocked_shortly_before_expiry")
+    assert_register_silence("blocked_shortly_before_expiry")
     time.sleep(max(0, after_fifth_failure + 301 - time.monotonic()))
-    run_sipp_register(alice)
+    run_sipp_register(render_register("valid_after_lockout_expiry"))
 
 
 def test_b2bua_refer_rejected_by_peer(sbc_engine, render_scenario, run_sipp_pair):
