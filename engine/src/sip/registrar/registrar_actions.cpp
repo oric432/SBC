@@ -355,9 +355,11 @@ void RegistrarActions::stop_binding_sweep_timer() {
     }
 }
 
-void RegistrarActions::process_pending_binding_sweep() {
-    authenticator_.sweep();
+void RegistrarActions::sweep_authentication(std::chrono::steady_clock::time_point now) {
+    authenticator_.sweep(now);
+}
 
+void RegistrarActions::process_pending_binding_sweep() {
     if (!binding_sweep_timer_) {
         return;
     }

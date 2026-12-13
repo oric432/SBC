@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <deque>
 #include <map>
 #include <optional>
 #include <string>
@@ -21,7 +22,7 @@ public:
 
     // Returns the authenticated AOR or sends the appropriate SIP response.
     [[nodiscard]] std::optional<std::string> authenticate(pjsip_rx_data* rdata);
-    void sweep();
+    void sweep(std::chrono::steady_clock::time_point now);
 
 private:
     friend struct RegistrarActionsTestAccess;
@@ -36,7 +37,8 @@ private:
     UsersStore* users_store_;
     RegisterAuthLockoutTracker auth_lockout_tracker_;
     std::map<std::pair<std::string, int>, std::chrono::steady_clock::time_point> failed_registers_;
-    std::chrono::steady_clock::time_point next_auth_sweep_{std::chrono::steady_clock::time_point::min()};
+    std::deque<std::pair<std::string, int>> failed_register_expiry_order_;
+    std::chrono::steady_clock::time_point next_lockout_sweep_{std::chrono::steady_clock::time_point::min()};
 };
 
 } // namespace SbcEngine

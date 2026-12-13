@@ -53,6 +53,7 @@ public:
         std::chrono::steady_clock::duration interval);
     void stop_binding_sweep_timer();
     void process_pending_binding_sweep();
+    void sweep_authentication(std::chrono::steady_clock::time_point now);
 
     // Whether a binding's state change is significant enough to mirror to
     // the control plane, rather than a plain refresh with nothing new to

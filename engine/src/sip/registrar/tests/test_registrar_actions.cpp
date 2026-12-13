@@ -21,6 +21,11 @@ struct RegistrarActionsTestAccess {
         return actions.authenticator_.auth_lockout_tracker_;
     }
 
+    static std::chrono::steady_clock::time_point latest_failure_expiry(const RegistrarActions& actions) {
+        const auto& authenticator = actions.authenticator_;
+        return authenticator.failed_registers_.at(authenticator.failed_register_expiry_order_.back());
+    }
+
     static std::size_t failure_count(const RegistrarActions& actions) {
         return actions.authenticator_.failed_registers_.size();
     }
@@ -127,6 +132,12 @@ public:
     }
 
     [[nodiscard]] std::size_t failure_count() const { return RegistrarActionsTestAccess::failure_count(actions_); }
+
+    [[nodiscard]] std::chrono::steady_clock::time_point latest_failure_expiry() const {
+        return RegistrarActionsTestAccess::latest_failure_expiry(actions_);
+    }
+
+    void sweep_authentication(std::chrono::steady_clock::time_point now) { actions_.sweep_authentication(now); }
 
     [[nodiscard]] std::vector<Binding> live_bindings(const std::string& aor) const {
         return bindings_.find_live(aor, std::chrono::steady_clock::now());
@@ -294,6 +305,34 @@ TEST_CASE("RegistrarActions deduplicates failed REGISTERs by UAS key and CSeq", 
     CHECK_FALSE(registrar.blocked("Alice"));
     registrar.handle("other", 3, headers);
     CHECK(registrar.failure_count() == 5);
+    CHECK(registrar.blocked("Alice"));
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("RegistrarActions expires failed REGISTERs with binding sweeping disabled", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    const auto headers = authorization("Alice", "example.com", kWrongDigest);
+    for (int cseq = 1; cseq <= 5; ++cseq) {
+        registrar.handle("old", cseq, headers);
+    }
+    REQUIRE(registrar.failure_count() == 5);
+    REQUIRE(registrar.blocked("Alice"));
+    const auto expiry = registrar.latest_failure_expiry();
+
+    registrar.handle("recent", 1, headers);
+    const auto recent_expiry = registrar.latest_failure_expiry();
+    REQUIRE(recent_expiry > expiry);
+
+    registrar.sweep_authentication(expiry - std::chrono::steady_clock::duration{1});
+    CHECK(registrar.failure_count() >= 2);
+    registrar.sweep_authentication(expiry);
+    CHECK(registrar.failure_count() == 1);
+    CHECK(registrar.blocked("Alice"));
+
+    registrar.handle("recent", 1, headers);
+    CHECK(registrar.latest_failure_expiry() == recent_expiry);
+    registrar.sweep_authentication(recent_expiry);
+    CHECK(registrar.failure_count() == 0);
     CHECK(registrar.blocked("Alice"));
 }
 

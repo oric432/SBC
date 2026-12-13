@@ -203,6 +203,7 @@ void MessageRouter::process_pending_media_events() {
 
     call_manager_->process_pending_replacements();
     call_manager_->purge_scheduled();
+    registrar_actions_.sweep_authentication(std::chrono::steady_clock::now());
     registrar_actions_.process_pending_binding_sweep();
 }
 } // namespace SbcEngine

@@ -129,12 +129,13 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
     });
 
     const auto now = std::chrono::steady_clock::now();
+    sweep(now);
     auto [entry, inserted] =
         failed_registers_.try_emplace(std::pair{std::move(owned_key), cseq->cseq}, now + kFailedRegisterWindow);
-    if (!inserted && now < entry->second) {
+    if (!inserted) {
         return;
     }
-    entry->second = now + kFailedRegisterWindow;
+    failed_register_expiry_order_.push_back(entry->first);
     auth_lockout_tracker_.record_failure(std::data(rdata->pkt_info.src_name), to_std_string(username), now);
 }
 
@@ -205,12 +206,19 @@ void RegisterAuthenticator::respond(pjsip_rx_data* rdata, int status_code, const
     pjsip_endpt_send_response(ctx_->endpt_, &res_addr, tdata, nullptr, nullptr);
 }
 
-void RegisterAuthenticator::sweep() {
-    const auto now = std::chrono::steady_clock::now();
-    if (now >= next_auth_sweep_) {
-        std::erase_if(failed_registers_, [now](const auto& entry) { return entry.second <= now; });
+void RegisterAuthenticator::sweep(std::chrono::steady_clock::time_point now) {
+    while (!failed_register_expiry_order_.empty()) {
+        const auto entry = failed_registers_.find(failed_register_expiry_order_.front());
+        if (now < entry->second) {
+            break;
+        }
+        failed_registers_.erase(entry);
+        failed_register_expiry_order_.pop_front();
+    }
+
+    if (now >= next_lockout_sweep_) {
         auth_lockout_tracker_.sweep(now);
-        next_auth_sweep_ = now + kFailedRegisterWindow;
+        next_lockout_sweep_ = now + kFailedRegisterWindow;
     }
 }
 
