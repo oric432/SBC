@@ -1,11 +1,13 @@
 #pragma once
 
 #include <chrono>
-#include <compare>
+#include <cstddef>
 #include <deque>
-#include <map>
 #include <optional>
 #include <string>
+#include <unordered_map>
+
+#include <boost/container_hash/hash.hpp>
 
 #include <pjsip.h>
 
@@ -41,13 +43,24 @@ private:
         std::string transaction_key_;
         int cseq_;
 
-        auto operator<=>(const FailedRegisterKey&) const = default;
+        bool operator==(const FailedRegisterKey&) const = default;
+    };
+
+    struct FailedRegisterKeyHash {
+        std::size_t operator()(const FailedRegisterKey& key) const noexcept {
+            std::size_t seed = 0;
+            boost::hash_combine(seed, key.source_ip_);
+            boost::hash_combine(seed, key.transaction_key_);
+            boost::hash_combine(seed, key.cseq_);
+            return seed;
+        }
     };
 
     PjContext* ctx_;
     UsersStore* users_store_;
     RegisterAuthLockoutTracker auth_lockout_tracker_;
-    std::map<FailedRegisterKey, std::chrono::steady_clock::time_point> failed_registers_;
+    std::unordered_map<FailedRegisterKey, std::chrono::steady_clock::time_point, FailedRegisterKeyHash>
+        failed_registers_;
     std::deque<FailedRegisterKey> failed_register_expiry_order_;
     std::chrono::steady_clock::time_point next_lockout_sweep_{std::chrono::steady_clock::time_point::min()};
 };
