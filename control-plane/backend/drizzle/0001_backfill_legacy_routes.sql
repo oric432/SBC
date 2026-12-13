@@ -64,5 +64,13 @@ BEGIN
     INSERT INTO public.route_targets (rule_id, target_index, kind, address, port, codec)
     SELECT rule_id, 0, 'sip', sip_address, port, codec
     FROM pg_temp.legacy_route_backfill;
+
+    UPDATE public.route_tables AS tables
+    SET version = tables.version + 1
+    WHERE EXISTS (
+        SELECT 1
+        FROM pg_temp.legacy_route_backfill AS routes
+        WHERE routes.table_id = tables.table_id
+    );
 END;
 $backfill$;

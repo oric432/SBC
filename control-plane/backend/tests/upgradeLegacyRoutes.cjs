@@ -49,7 +49,7 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
         codec text,
         UNIQUE (table_id, priority)
       );
-      INSERT INTO route_tables VALUES ('default', 7), ('other', 12);
+      INSERT INTO route_tables VALUES ('default', 7), ('empty', 4), ('other', 12);
       INSERT INTO route_rules (table_id, priority, uri, sip_address, port, codec) VALUES
         ('default', 1, '*', 'fallback.example.test', 5060, NULL),
         ('default', 10, 'SIPS:Alice@[2001:db8::1]:5061;transport=tcp', 'trunk.example.test', 5080, 'PCMA'),
@@ -59,6 +59,8 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
         ('default', 40, 'sip:%5F9XX@example.test', 'escaped.example.test', 5060, NULL);
     `);
   const readLegacyRules = () => client.query('SELECT * FROM public.route_rules ORDER BY id');
+  const readVersions = async () =>
+    (await client.query('SELECT version FROM public.route_tables ORDER BY table_id')).rows.map(({ version }) => version);
   const legacyRows = (await readLegacyRules()).rows;
 
   assert.throws(migrate, (error) => {
@@ -76,6 +78,7 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
     `);
   assert.deepEqual(state, { archive: null, targets: null });
   assert.deepEqual((await readLegacyRules()).rows, legacyRows);
+  assert.deepEqual(await readVersions(), [7, 4, 12]);
   const readMigrationHistory = () =>
     client.query('SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id');
   assert.deepEqual((await readMigrationHistory()).rows, []);
@@ -86,8 +89,10 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
   migrate();
   const migrationHistory = (await readMigrationHistory()).rows;
   assert.equal(migrationHistory.length, 2);
+  assert.deepEqual(await readVersions(), [8, 4, 13]);
   migrate();
   assert.deepEqual((await readMigrationHistory()).rows, migrationHistory);
+  assert.deepEqual(await readVersions(), [8, 4, 13]);
 
   const { rows } = await client.query(`
       SELECT id, table_id, priority, dest_pattern, action, source_cidr,

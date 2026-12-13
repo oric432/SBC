@@ -96,10 +96,10 @@ const routeTargetSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...targetFields, kind: z.literal('registered'), port: int32Schema }),
 ]);
 
-// RFC 3261 SIP URI user characters that can be inserted verbatim without percent encoding.
+// Match the engine's allowlist for unescaped SIP URI user characters in rewrite prefixes.
 const rewritePrefixSchema = z
   .string()
-  .refine((value) => !/[^A-Za-z0-9_.!~*'()&=+$,;?/-]/.test(value), {
+  .refine((value) => !/[^A-Za-z0-9_.!~*'()&=+$,?/-]/.test(value), {
     message: 'Prefix must contain only unescaped SIP URI user characters (for example, digits, letters, +, or *)',
   })
   .nullable()
