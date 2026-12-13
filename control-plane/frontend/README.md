@@ -52,8 +52,28 @@ npm run dev                 # build + run on http://localhost:3001
 ```bash
 cd frontend
 npm install
-npm run dev                 # http://localhost:5173, proxies /api -> :3001
+npm run dev                 # http://localhost:5173
 ```
+
+### Standalone Route Simulator
+
+The **Test a number** dialog and route shadow warnings are available in development builds and
+require the standalone simulator. After backend setup, open a separate terminal and run these
+commands from `control-plane/backend`:
+
+```bash
+npx tsc -p simulator
+node ./simulator/dist/simulator/app.js
+```
+
+| Variable | Where to set it | Purpose |
+|----------|-----------------|---------|
+| `DATABASE_URL` | Simulator shell or `backend/.env` | Use the same PostgreSQL connection string as the backend to test saved routes and show warnings for that table. If unset, the simulator uses shared route fixtures. |
+| `SBC_SIMULATOR_PORT` | Simulator shell or `backend/.env` | Optional listener port. Defaults to `3002`. For a custom port, also export the same value in the frontend shell before starting Vite. |
+
+Vite forwards `POST /api/b2bua/routes/simulate` to the simulator at `http://127.0.0.1:3002`
+by default. Other `/api` requests go to the backend at `http://localhost:3001` by default.
+See the [simulator README](../backend/simulator/README.md) for direct HTTP examples.
 
 ## Development
 
@@ -91,6 +111,5 @@ Schema lives in `backend/src/db/schema.ts`; generated migrations land in `backen
 ## Frontend Notes
 
 - Path alias `@` -> `frontend/src`
-- Dev server proxies `/api` -> `http://localhost:3001` and `/socket.io` -> `http://localhost:3000` (see `frontend/vite.config.ts`)
 - UI: Tailwind + Radix/shadcn components in `src/components/ui`
 - State: Redux Toolkit; forms: react-hook-form + zod; API: axios; toasts: sonner
