@@ -26,6 +26,23 @@ rtp_inactivity_timeout_s = 60
 # End a call after this many consecutive seconds on hold.
 max_hold_duration_s = 0  # 0 disables the hold limit
 
+[sip.source_rate_limit]
+# Retry-After duration in seconds for throttled requests.
+retry_after_s = 1
+# IPv4 CIDRs that bypass source limits, e.g. ["192.0.2.0/24"].
+exempt_cidrs = []
+
+# Each method has a per-source burst, refill rate, and higher burst threshold for drops.
+[sip.source_rate_limit.invite]
+burst_capacity = 20
+requests_per_second = 10.0
+hard_burst_capacity = 40
+
+[sip.source_rate_limit.registration]
+burst_capacity = 10
+requests_per_second = 5.0
+hard_burst_capacity = 20
+
 [control_plane]
 ws_url = "ws://127.0.0.1:3001/ws/engine"
 connect_timeout_s = 5

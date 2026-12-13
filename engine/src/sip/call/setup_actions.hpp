@@ -64,6 +64,7 @@ private:
     // callee-code mirroring), 0 before the first one -- lets is_new_progress()
     // tell a genuine status change from a retransmission (see #214).
     int last_relayed_status_code_ = 0;
+    int caller_failure_status_code_ = PJSIP_SC_REQUEST_TIMEOUT;
     std::string_view failure_status_ = Protocols::CallStatus::kFailed;
     std::string failure_reason_;
     std::optional<Protocols::SipRouteRule> selected_route_;

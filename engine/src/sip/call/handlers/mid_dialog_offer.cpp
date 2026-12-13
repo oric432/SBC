@@ -4,6 +4,8 @@
 #include <expected>
 #include <string_view>
 
+#include <boost/asio/ip/address.hpp>
+
 #include "core/utils/log.hpp"
 #include "net/rtp/media_bridge.hpp"
 #include "sip/call/call_manager.hpp"
@@ -14,6 +16,12 @@
 namespace SbcEngine {
 
 namespace {
+
+bool supports_media_address(const std::string& address_text) {
+    boost::system::error_code error;
+    const auto address = boost::asio::ip::make_address(address_text, error);
+    return !error && (address.is_v4() || address.is_unspecified());
+}
 
 bool reconfigure_media_bridge(
     CallSession& session,
@@ -44,29 +52,26 @@ bool reconfigure_media_bridge(
     return true;
 }
 
-void retarget_leg(CallSession& session, Leg leg, const std::string& address, std::uint16_t port) {
-    if (leg == Leg::kCaller) {
-        session.media_bridge()->retarget_remote_leg_a(address, port);
-    }
-    else {
-        session.media_bridge()->retarget_remote_leg_b(address, port);
-    }
+void report_retarget(CallSession& session, Leg leg, const std::string& address, std::uint16_t port) {
     Log::call()->debug("[{}] {} leg relay retargeted to {}:{}", session.call_id(), to_string(leg), address, port);
 
     // CUCM transfers by pointing each call's leg at the other call's media, which this SBC anchors.
-    if (address != session.ctx()->config_.local_ip_) {
+    auto* peer = address == session.ctx()->config_.local_ip_
+                     ? session.call_manager()->find_by_relay_port(port, &session)
+                     : nullptr;
+    if (peer == nullptr) {
+        session.report_media_peer(std::nullopt);
         return;
     }
-    const CallSession* peer = session.call_manager()->find_by_relay_port(port, &session);
-    if (peer != nullptr) {
-        Log::call()->info(
-            "[{}] transfer: {} leg now relayed through call [{}] ({} -> {})",
-            session.call_id(),
-            to_string(leg),
-            peer->call_id(),
-            peer->caller_uri(),
-            peer->outbound_destination());
-    }
+
+    session.call_manager()->link_media_peers(session, *peer);
+    Log::call()->info(
+        "[{}] media chain: {} leg now relayed through call [{}] ({} -> {})",
+        session.call_id(),
+        to_string(leg),
+        peer->call_id(),
+        peer->caller_uri(),
+        peer->outbound_destination());
 }
 
 } // namespace
@@ -94,21 +99,31 @@ bool caller_codec_changed(
 
 void commit_negotiated_media(CallSession& session, Leg leg, const NegotiatedOffer& negotiated) {
     CallSession::CallLeg& current = session.leg(leg);
-    const bool codec_changed = caller_codec_changed(leg, current.codec_, negotiated.codec_);
+    const bool report_codec_changed = caller_codec_changed(leg, current.codec_, negotiated.codec_);
+    const auto& previous = current.codec_;
+    const auto& next = negotiated.codec_;
+    const bool codec_changed = previous.has_value() != next.has_value() || current.dtmf_pt_ != negotiated.dtmf_pt_ ||
+                               (previous && next &&
+                                (previous->name_ != next->name_ || previous->payload_type_ != next->payload_type_ ||
+                                 previous->clock_rate_ != next->clock_rate_));
 
     current.codec_ = negotiated.codec_;
     current.dtmf_pt_ = negotiated.dtmf_pt_;
 
-    session.apply_media_direction(leg, negotiated.offer_direction_);
+    const auto& endpoint = negotiated.remote_endpoint_;
+    session.set_negotiated_leg_media(leg, endpoint, negotiated.offer_direction_, codec_changed);
+    if (endpoint.port_ != 0 && !endpoint.ip_.empty() && !Sdp::is_hold_address(endpoint.ip_)) {
+        report_retarget(session, leg, endpoint.ip_, endpoint.port_);
+    }
 
-    if (codec_changed) {
+    if (report_codec_changed) {
         session.report_call_updated();
     }
 }
 
 std::expected<NegotiatedOffer, ExchangeOutcome>
 negotiate_mid_dialog_offer(CallSession& session, const std::string& offer, Leg leg) {
-    pjsip_inv_session* inv = session.leg(leg).inv_;
+    const pjsip_inv_session* inv = session.leg(leg).inv_;
     if (inv == nullptr || inv->neg == nullptr) {
         return std::unexpected(ExchangeOutcome::kFailed);
     }
@@ -121,7 +136,8 @@ negotiate_mid_dialog_offer(CallSession& session, const std::string& offer, Leg l
 
     pjmedia_sdp_session* offer_sdp = Sdp::parse(session.pool(), offer);
     const auto offer_endpoint = Sdp::extract_rtp_endpoint(offer_sdp);
-    if (offer_endpoint.ip_.empty()) {
+    if (!supports_media_address(offer_endpoint.ip_)) {
+        Log::call()->warn("[{}] rejected unusable mid-dialog RTP address from {}", session.call_id(), leg_name);
         return std::unexpected(ExchangeOutcome::kRolledBack);
     }
 
@@ -163,10 +179,6 @@ negotiate_mid_dialog_offer(CallSession& session, const std::string& offer, Leg l
 
     Sdp::rewrite_connection_and_port(session.pool(), offer_sdp, session.ctx()->config_.local_ip_, *relay_port);
 
-    if (!Sdp::is_hold_address(offer_endpoint.ip_)) {
-        retarget_leg(session, leg, offer_endpoint.ip_, offer_endpoint.port_);
-    }
-
     if (codec_or_dtmf_changed) {
         Log::call()->info("[{}] codec changed to {} (re-INVITE from {})", session.call_id(), chosen->name_, leg_name);
     }
@@ -189,12 +201,22 @@ negotiate_mid_dialog_offer(CallSession& session, const std::string& offer, Leg l
         .answer_sdp_ = offer_sdp,
         .codec_ = Sdp::extract_active_audio_codec(offer_sdp),
         .dtmf_pt_ = dtmf_pt,
+        .remote_endpoint_ = offer_endpoint,
         .offer_direction_ = offer_direction,
     };
 }
 
 bool apply_answered_media(CallSession& session, Leg leg, const pjmedia_sdp_session* answer) {
     const auto endpoint = Sdp::extract_rtp_endpoint(answer);
+    if (endpoint.port_ != 0 && !supports_media_address(endpoint.ip_)) {
+        Log::call()->warn(
+            "[{}] disabling media for unusable RTP address in ACK answer from {}",
+            session.call_id(),
+            to_string(leg));
+        session.set_negotiated_leg_media(leg, {}, Sdp::MediaDirection::kInactive);
+        return true;
+    }
+
     const bool declined = endpoint.port_ == 0;
     const auto direction = declined ? Sdp::MediaDirection::kInactive : Sdp::extract_audio_direction(answer, endpoint);
 
@@ -218,15 +240,18 @@ bool apply_answered_media(CallSession& session, Leg leg, const pjmedia_sdp_sessi
             }
             codec = Sdp::extract_active_audio_codec(answer);
         }
-        if (!endpoint.ip_.empty() && !Sdp::is_hold_address(endpoint.ip_)) {
-            retarget_leg(session, leg, endpoint.ip_, endpoint.port_);
-        }
     }
 
     commit_negotiated_media(
         session,
         leg,
-        NegotiatedOffer{.answer_sdp_ = nullptr, .codec_ = codec, .dtmf_pt_ = dtmf_pt, .offer_direction_ = direction});
+        NegotiatedOffer{
+            .answer_sdp_ = nullptr,
+            .codec_ = codec,
+            .dtmf_pt_ = dtmf_pt,
+            .remote_endpoint_ = endpoint,
+            .offer_direction_ = direction,
+        });
     return true;
 }
 

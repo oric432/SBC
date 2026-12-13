@@ -47,7 +47,7 @@ CallSession::CallSession(
     , dialog_actions_(*this)
     , setup_sm_(setup_actions_, call_id_)
     , dialog_sm_(dialog_actions_, call_id_)
-    , outbound_attempt_timer_(executor, call_id_, [this](std::uint64_t generation) {
+    , outbound_attempt_timer_(ctx->endpt_, call_id_, [this](std::uint64_t generation) {
         setup_actions_.on_outbound_attempt_timeout(generation);
     }) {}
 
@@ -65,6 +65,7 @@ std::shared_ptr<MediaBridge> CallSession::make_media_bridge() const {
 }
 
 CallSession::~CallSession() {
+    outbound_attempt_timer_.cancel();
     hold_started_at_.reset();
     release_mod_data(inv_caller());
     release_mod_data(inv_callee());
@@ -121,12 +122,29 @@ void CallSession::report_call_started() {
 
 void CallSession::report_call_answered() {
     answered_at_ = std::chrono::steady_clock::now();
+    if (media_is_held()) {
+        hold_started_at_ = answered_at_;
+    }
     send_call_updated();
 }
 
 void CallSession::report_call_updated() {
     if (answered_at_) {
         send_call_updated();
+    }
+}
+
+void CallSession::report_media_peer(std::optional<std::string> peer_call_id) {
+    if ((peer_call_id && *peer_call_id == call_id_) || media_peer_call_id_ == peer_call_id) {
+        return;
+    }
+    media_peer_call_id_ = std::move(peer_call_id);
+    send_call_updated();
+}
+
+void CallSession::clear_media_peer(std::string_view peer_call_id) {
+    if (media_peer_call_id_ && *media_peer_call_id_ == peer_call_id) {
+        report_media_peer(std::nullopt);
     }
 }
 
@@ -140,6 +158,7 @@ void CallSession::send_call_updated() {
             .sip_call_id = call_id_,
             .route = outbound_destination_,
             .codec = caller_codec ? std::optional<std::string>{caller_codec->name_} : std::nullopt,
+            .media_peer_call_id = media_peer_call_id_,
             .updated_at = iso8601_now()});
 }
 
@@ -223,11 +242,27 @@ bool CallSession::hold_timeout_expired() {
            std::chrono::seconds(ctx_->config_.max_hold_duration_s_);
 }
 
-void CallSession::apply_media_direction(Leg leg, Sdp::MediaDirection direction) {
+void CallSession::set_negotiated_leg_media(
+    Leg leg,
+    const Sdp::RtpEndpoint& endpoint,
+    Sdp::MediaDirection direction,
+    bool codec_changed) {
+    const RelayLeg relay_leg = leg == Leg::kCaller ? RelayLeg::kLegA : RelayLeg::kLegB;
+    media_bridge_->set_negotiated_leg_media(
+        relay_leg,
+        endpoint.ip_,
+        endpoint.port_,
+        LegFlow{.can_send_ = Sdp::can_send(direction), .can_receive_ = Sdp::can_receive(direction)},
+        codec_changed);
+    record_media_direction(leg, direction);
+}
+
+void CallSession::apply_media_direction(Leg leg, Sdp::MediaDirection direction, bool codec_changed) {
     const RelayLeg relay_leg = leg == Leg::kCaller ? RelayLeg::kLegA : RelayLeg::kLegB;
     media_bridge_->set_leg_media_flow(
         relay_leg,
-        LegFlow{.can_send_ = Sdp::can_send(direction), .can_receive_ = Sdp::can_receive(direction)});
+        LegFlow{.can_send_ = Sdp::can_send(direction), .can_receive_ = Sdp::can_receive(direction)},
+        codec_changed);
     record_media_direction(leg, direction);
 }
 

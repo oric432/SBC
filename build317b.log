@@ -1,0 +1,124 @@
+[0/1] Re-running CMake...
+-- Linker: using lld (faster than default)
+-- Populating spdlog
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/claude-501/s/734123773389/scratchpad/wt319/engine/build/_deps/spdlog-subbuild
+ninja: no work to do.
+-- Build spdlog: 1.16.0
+-- Build type: Debug
+-- Populating boost
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/claude-501/s/734123773389/scratchpad/wt319/engine/build/_deps/boost-subbuild
+ninja: no work to do.
+-- Boost: Debug build, static libraries, MPI OFF, Python OFF, testing OFF
+-- Boost: libraries included: asio;system
+-- Boost.Context: architecture arm64, binary format elf, ABI aapcs, assembler gas, suffix .S, implementation fcontext
+-- Populating pjsip
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/claude-501/s/734123773389/scratchpad/wt319/engine/build/_deps/pjsip-subbuild
+[0/7] Performing update step for 'pjsip-populate'
+-- Already at requested tag: 2.17
+[1/7] No patch step for 'pjsip-populate'
+[3/7] No configure step for 'pjsip-populate'
+[4/7] No build step for 'pjsip-populate'
+[5/7] No install step for 'pjsip-populate'
+[6/7] No test step for 'pjsip-populate'
+[7/7] Completed 'pjsip-populate'
+CMake Warning at build/_deps/pjsip-src/CMakeLists.txt:34 (message):
+   ****************************************************
+   * Building `pjproject` with CMake is experimental  *
+   *--------------------------------------------------*
+   * Tested platforms:                                *
+   * - Linux x86_64                                   *
+   * - macOS                                          *
+   ****************************************************
+
+  Set `PJ_SKIP_EXPERIMENTAL_NOTICE=ON` to disable this warning
+
+
+-- Populating glaze
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/claude-501/s/734123773389/scratchpad/wt319/engine/build/_deps/glaze-subbuild
+ninja: no work to do.
+-- Configuring done (0.3s)
+-- Generating done (0.1s)
+-- Build files have been written to: /tmp/claude-501/s/734123773389/scratchpad/wt319/engine/build
+[1/88] Generating CXX dyndep file _deps/pjsip-build/pjlib/CMakeFiles/pjlib.dir/CXX.dd
+[2/86] Generating CXX dyndep file _deps/pjsip-build/pjmedia/CMakeFiles/pjmedia-audiodev.dir/CXX.dd
+[3/83] Generating CXX dyndep file _deps/pjsip-build/pjmedia/CMakeFiles/pjmedia.dir/CXX.dd
+[4/81] Generating CXX dyndep file _deps/pjsip-build/pjmedia/CMakeFiles/pjmedia-codec.dir/CXX.dd
+[5/78] Generating CXX dyndep file _deps/pjsip-build/pjmedia/CMakeFiles/pjmedia-videodev.dir/CXX.dd
+[6/73] Building CXX object src/core/CMakeFiles/core.dir/settings.cpp.o
+[7/73] Building CXX object src/net/CMakeFiles/net.dir/rtp/media_bridge.cpp.o
+[8/73] Linking CXX static library src/core/libcore.a
+[9/73] Linking CXX static library src/net/libnet.a
+[10/73] Building CXX object src/sip/CMakeFiles/sip.dir/call/handlers/bye_handler.cpp.o
+[11/73] Building CXX object src/sip/CMakeFiles/sip.dir/call/dialog_actions.cpp.o
+[12/73] Building CXX object src/sip/CMakeFiles/sip.dir/call/handlers/mid_dialog_offer.cpp.o
+[13/73] Building CXX object src/sip/CMakeFiles/sip.dir/router/sip_ingress_handler.cpp.o
+[14/73] Building CXX object src/sip/CMakeFiles/sip.dir/stack/pjsip_init.cpp.o
+[15/73] Building CXX object src/sip/CMakeFiles/sip.dir/router/extract_utils.cpp.o
+[16/73] Building CXX object src/sip/CMakeFiles/sip.dir/router/source_rate_limiter.cpp.o
+[17/73] Building CXX object src/sip/CMakeFiles/sip.dir/route_table/routes_store.cpp.o
+[18/73] Building CXX object src/sip/CMakeFiles/sip.dir/call/handlers/refer_handler.cpp.o
+[19/73] Building CXX object src/sip/CMakeFiles/sip.dir/registrar/binding_store.cpp.o
+[20/73] Building CXX object src/sip/CMakeFiles/sip.dir/call/handlers/reinvite_handler.cpp.o
+[21/73] Building CXX object src/sip/CMakeFiles/sip.dir/sm/sm_runner.cpp.o
+[22/73] Building CXX object src/sip/CMakeFiles/sip.dir/registrar/registrar_actions.cpp.o
+[23/73] Generating CXX dyndep file _deps/pjsip-build/pjsip/CMakeFiles/pjsua2.dir/CXX.dd
+[24/63] Building CXX object src/sip/CMakeFiles/sip.dir/sm/options_actions.cpp.o
+[25/63] Building CXX object src/sip/CMakeFiles/sip.dir/route_table/dial_pattern.cpp.o
+[26/63] Building CXX object src/control_plane/CMakeFiles/control_plane.dir/control_plane_client.cpp.o
+[27/63] Building CXX object src/control_plane/CMakeFiles/control_plane.dir/ws_connection.cpp.o
+[28/63] Building CXX object src/control_plane/CMakeFiles/control_plane.dir/ws_utils.cpp.o
+[29/63] Building CXX object src/net/rtp/tests/CMakeFiles/net_tests.dir/test_media_bridge.cpp.o
+[30/63] Building CXX object src/net/rtp/tests/CMakeFiles/net_tests.dir/test_transcoded_rtp_stream.cpp.o
+[31/63] Building CXX object src/control_plane/CMakeFiles/control_plane_tests.dir/tests/test_ws_connection.cpp.o
+[32/63] Building CXX object src/control_plane/CMakeFiles/control_plane_tests.dir/tests/test_ws_utils.cpp.o
+[33/63] Building CXX object src/sip/CMakeFiles/sip.dir/call/handlers/update_handler.cpp.o
+[34/63] Building CXX object src/sip/CMakeFiles/sip.dir/call/call_manager.cpp.o
+[35/63] Building CXX object src/sip/CMakeFiles/sip_tests.dir/registrar/tests/test_binding_store.cpp.o
+[36/63] Building CXX object src/sip/CMakeFiles/sip_tests.dir/call/handlers/tests/test_mid_dialog_offer.cpp.o
+[37/63] Building CXX object src/sip/CMakeFiles/sip_tests.dir/route_table/tests/test_routes_store.cpp.o
+[38/63] Building CXX object src/sip/CMakeFiles/sip_tests.dir/registrar/tests/test_registrar_actions.cpp.o
+[39/63] Building CXX object src/sip/CMakeFiles/sip_tests.dir/sm/tests/test_setup_sm.cpp.o
+[40/63] Building CXX object src/sip/CMakeFiles/sip_tests.dir/sm/tests/test_dialog_sm.cpp.o
+[41/63] Building CXX object src/sip/CMakeFiles/sip_tests.dir/sm/tests/test_offer_answer_sm.cpp.o
+[42/63] Building CXX object src/sip/CMakeFiles/sip_tests.dir/sm/tests/test_options_sm.cpp.o
+[43/63] Building CXX object tools/CMakeFiles/schema_generator.dir/schema_generator.cpp.o
+[44/63] Building CXX object tests/CMakeFiles/sbc_mock_tests.dir/test_mock_sbc_actions.cpp.o
+[45/63] Building CXX object src/sip/CMakeFiles/sip.dir/call/offer_answer_exchange.cpp.o
+[46/63] Linking CXX executable tools/schema_generator
+[47/63] Linking CXX executable src/net/rtp/tests/net_tests
+[48/63] Linking CXX executable tests/sbc_mock_tests
+[49/63] Building CXX object src/sip/CMakeFiles/sip.dir/call/call_session.cpp.o
+[50/63] Building CXX object src/sip/CMakeFiles/sip.dir/call/setup_actions.cpp.o
+[51/63] Building CXX object src/sip/CMakeFiles/sip.dir/router/message_router.cpp.o
+[52/63] Building CXX object src/sip/CMakeFiles/sip.dir/call/offer_answer_actions.cpp.o
+[53/63] Building CXX object src/sip/CMakeFiles/sip.dir/router/sip_request_actions.cpp.o
+[54/63] Linking CXX static library src/sip/libsip.a
+[55/63] Linking CXX static library src/control_plane/libcontrol_plane.a
+[56/63] Linking CXX executable src/control_plane/control_plane_tests
+[57/63] Building CXX object CMakeFiles/SbcEngine.dir/src/sbc_engine.cpp.o
+[58/63] Building CXX object src/sip/CMakeFiles/sip_tests.dir/router/tests/test_source_rate_limiter.cpp.o
+[59/63] Building CXX object src/sip/CMakeFiles/sip_tests.dir/router/tests/test_extract_utils.cpp.o
+[60/63] Building CXX object CMakeFiles/SbcEngine.dir/src/sbc_app.cpp.o
+[61/63] Linking CXX executable src/sip/sip_tests
+[62/63] Linking CXX executable SbcEngine
+Test project /tmp/claude-501/s/734123773389/scratchpad/wt319/engine/build
+    Start 1: net_tests
+1/4 Test #1: net_tests ........................   Passed   14.41 sec
+    Start 2: control_plane_tests
+2/4 Test #2: control_plane_tests ..............   Passed    2.12 sec
+    Start 3: sip_tests
+3/4 Test #3: sip_tests ........................   Passed    0.18 sec
+    Start 4: sbc_mock_tests
+4/4 Test #4: sbc_mock_tests ...................   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =  16.71 sec
