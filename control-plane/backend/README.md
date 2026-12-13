@@ -196,7 +196,7 @@ To swap its priority with `backup` and change `office` into a reject rule, send 
 | Target `codec` and `timeout_ms` | Codec may be omitted, `null`, `G722`, `PCMU`, or `PCMA`. Timeout is an optional nonnegative signed 32-bit integer. Omission or `0` uses the engine’s 4,000 ms default. |
 | `rewrite` | Required object. `strip_prefix` and `add_prefix` accept omission, `null`, the empty string, or a literal SIP URI user prefix. `from_rewrite` and `to_rewrite` accept only omission or `null`. |
 
-Rewrite prefixes can contain ASCII letters, digits, and `-_.!~*'()&=+$,;?/`. A `*` is preserved
+Rewrite prefixes can contain ASCII letters, digits, and `-_.!~*'()&=+$,?/`. A `*` is preserved
 literally. Whitespace, `#`, and percent escapes are rejected. Invalid prefixes return HTTP 400
 with `rewrite.strip_prefix` or `rewrite.add_prefix` in `error.details[].field`. Swap requests
 include the `rule.` prefix in those paths.
