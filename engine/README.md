@@ -22,6 +22,7 @@ Matching rules are ranked in this order, with each step breaking ties from the p
    Within the same source rank, the longest matching CIDR prefix wins when prefix lengths differ.
 3. Lower numeric `priority` wins.
 4. `reject` wins over `route`.
+5. Lower rule ID (ascending lexical order) wins.
 
 The engine matches the Request-URI user and the packet's source IP. It resolves the source
 user from a live registration at that IP. If a rule specifies both a source user and a CIDR list,
