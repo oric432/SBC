@@ -23,6 +23,7 @@ add_library(sip STATIC
     registrar/binding_store.cpp
     registrar/users_store.cpp
     registrar/registrar_actions.cpp
+    registrar/register_auth_lockout_tracker.cpp
     sm/sm_runner.cpp
     sm/options_actions.cpp
     route_table/dial_pattern.cpp

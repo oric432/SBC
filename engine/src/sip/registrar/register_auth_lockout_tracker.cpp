@@ -1,0 +1,43 @@
+#include "register_auth_lockout_tracker.hpp"
+
+#include <cstddef>
+#include <tuple>
+
+#include <boost/container_hash/hash.hpp>
+
+namespace SbcEngine {
+
+namespace {
+
+constexpr auto kFailureWindow = std::chrono::seconds{60};
+constexpr auto kLockoutDuration = std::chrono::minutes{5};
+constexpr std::size_t kFailureLimit = 5;
+
+} // namespace
+
+std::size_t RegisterAuthLockoutTracker::FailureKeyHash::operator()(const FailureKey& key) const {
+    return boost::hash_value(std::tie(key.source_ip_, key.username_));
+}
+
+void RegisterAuthLockoutTracker::record_failure(
+    const std::string& source_ip,
+    const std::string& username,
+    std::chrono::steady_clock::time_point now) {
+    auto& history = failures_[FailureKey{.source_ip_ = source_ip, .username_ = username}];
+    std::erase_if(history.timestamps_, [now](auto timestamp) { return now - timestamp >= kFailureWindow; });
+    history.timestamps_.push_back(now);
+    if (history.timestamps_.size() >= kFailureLimit) {
+        history.timestamps_.clear();
+        history.blocked_until_ = now + kLockoutDuration;
+    }
+}
+
+bool RegisterAuthLockoutTracker::is_blocked(
+    const std::string& source_ip,
+    const std::string& username,
+    std::chrono::steady_clock::time_point now) const {
+    const auto entry = failures_.find(FailureKey{.source_ip_ = source_ip, .username_ = username});
+    return entry != failures_.end() && now < entry->second.blocked_until_;
+}
+
+} // namespace SbcEngine

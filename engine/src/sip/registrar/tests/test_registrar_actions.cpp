@@ -2,6 +2,7 @@
 
 #include <boost/asio/io_context.hpp>
 
+#include "sip/registrar/register_auth_lockout_tracker.hpp"
 #include "sip/registrar/registrar_actions.hpp"
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,bugprone-unchecked-optional-access)
@@ -127,6 +128,55 @@ TEST_CASE("RegistrarActions binding-sweep timer drops an expired binding once it
             .refreshed_at_ = later,
             .mirrored_at_ = {}}});
     CHECK(result == BindingStore::ApplyResult::kApplied);
+}
+
+TEST_CASE("REGISTER auth lockout starts on the fifth failure and lasts five minutes", "[register_auth_lockout]") {
+    RegisterAuthLockoutTracker tracker;
+    for (int failure = 0; failure < 4; ++failure) {
+        tracker.record_failure("192.0.2.1", "Alice", kEpoch);
+        CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Alice", kEpoch));
+    }
+
+    const auto fifth_failure = kEpoch + std::chrono::seconds{59};
+    tracker.record_failure("192.0.2.1", "Alice", fifth_failure);
+    CHECK(tracker.is_blocked("192.0.2.1", "Alice", fifth_failure));
+    const auto deadline = fifth_failure + std::chrono::minutes{5};
+    CHECK(tracker.is_blocked("192.0.2.1", "Alice", deadline - std::chrono::milliseconds{1}));
+    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Alice", deadline));
+}
+
+TEST_CASE("REGISTER auth failures age out at exactly 60 seconds", "[register_auth_lockout]") {
+    RegisterAuthLockoutTracker tracker;
+    tracker.record_failure("192.0.2.1", "Alice", kEpoch);
+    const auto window_end = kEpoch + std::chrono::seconds{60};
+    for (int failure = 0; failure < 4; ++failure) {
+        tracker.record_failure("192.0.2.1", "Alice", window_end);
+    }
+
+    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Alice", window_end));
+    tracker.record_failure("192.0.2.1", "Alice", window_end);
+    CHECK(tracker.is_blocked("192.0.2.1", "Alice", window_end));
+    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "alice", window_end));
+    CHECK_FALSE(tracker.is_blocked("192.0.2.2", "Alice", window_end));
+    CHECK_FALSE(tracker.is_blocked("192.0.2.2", "Bob", window_end));
+}
+
+TEST_CASE("REGISTER auth failure counts are independent for usernames at a shared IP", "[register_auth_lockout]") {
+    RegisterAuthLockoutTracker tracker;
+    for (const auto* username : {"Alice", "Bob", "Carol", "Dave", "Eve"}) {
+        tracker.record_failure("192.0.2.1", username, kEpoch);
+    }
+
+    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Eve", kEpoch));
+}
+
+TEST_CASE("REGISTER auth failure counts are independent for IPs using a shared username", "[register_auth_lockout]") {
+    RegisterAuthLockoutTracker tracker;
+    for (const auto* source_ip : {"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5"}) {
+        tracker.record_failure(source_ip, "Alice", kEpoch);
+    }
+
+    CHECK_FALSE(tracker.is_blocked("192.0.2.5", "Alice", kEpoch));
 }
 
 } // namespace SbcEngine
