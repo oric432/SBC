@@ -24,10 +24,6 @@ Matching rules are ranked in this order, with each step breaking ties from the p
 4. `reject` wins over `route`.
 5. Lower rule ID (ascending lexical order) wins.
 
-The engine matches the Request-URI user and the packet's source IP. It resolves the source
-user from a live registration at that IP. If a rule specifies both a source user and a CIDR list,
-the user and at least one IPv4 CIDR must match.
-
 A winning `reject` rule or an unmatched call receives SIP 403. A winning `route` rule is
 captured at setup start. Its targets are tried serially in configured order. Each attempt has
 its own `timeout_ms` deadline, defaulting to 4,000 ms when omitted or zero.
