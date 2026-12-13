@@ -44,4 +44,17 @@ bool RegisterAuthLockoutTracker::is_blocked(
     return entry != failures_.end() && now < entry->second.blocked_until_;
 }
 
+void RegisterAuthLockoutTracker::sweep(std::chrono::steady_clock::time_point now) {
+    for (auto entry = failures_.begin(); entry != failures_.end();) {
+        auto& history = entry->second;
+        std::erase_if(history.timestamps_, [now](auto timestamp) { return now - timestamp >= kFailureWindow; });
+        if (history.timestamps_.empty() && now >= history.blocked_until_) {
+            entry = failures_.erase(entry);
+        }
+        else {
+            ++entry;
+        }
+    }
+}
+
 } // namespace SbcEngine

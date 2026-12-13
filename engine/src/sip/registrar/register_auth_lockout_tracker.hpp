@@ -18,6 +18,7 @@ public:
         const std::string& source_ip,
         const std::string& username,
         std::chrono::steady_clock::time_point now) const;
+    void sweep(std::chrono::steady_clock::time_point now);
 
 private:
     struct FailureKey {

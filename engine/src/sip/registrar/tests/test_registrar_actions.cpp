@@ -204,6 +204,49 @@ TEST_CASE("REGISTER auth failure counts are independent for IPs using a shared u
     CHECK_FALSE(tracker.is_blocked("192.0.2.5", "Alice", kEpoch));
 }
 
+TEST_CASE("REGISTER auth sweep preserves active lockouts and recent failures", "[register_auth_lockout]") {
+    RegisterAuthLockoutTracker tracker;
+    const auto sweep_at = kEpoch + std::chrono::seconds{60};
+    for (int failure = 0; failure < 5; ++failure) {
+        tracker.record_failure("192.0.2.1", "Alice", kEpoch);
+    }
+    tracker.record_failure("192.0.2.1", "Bob", kEpoch);
+    tracker.record_failure("192.0.2.1", "Bob", sweep_at - std::chrono::seconds{1});
+
+    tracker.sweep(sweep_at);
+
+    CHECK(tracker.is_blocked("192.0.2.1", "Alice", sweep_at));
+    for (int failure = 0; failure < 3; ++failure) {
+        tracker.record_failure("192.0.2.1", "Bob", sweep_at);
+    }
+    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Bob", sweep_at));
+    tracker.record_failure("192.0.2.1", "Bob", sweep_at);
+    CHECK(tracker.is_blocked("192.0.2.1", "Bob", sweep_at));
+}
+
+TEST_CASE("REGISTER auth sweep allows expired keys to start fresh", "[register_auth_lockout]") {
+    RegisterAuthLockoutTracker tracker;
+    const auto sweep_at = kEpoch + std::chrono::minutes{5};
+    for (int failure = 0; failure < 5; ++failure) {
+        tracker.record_failure("192.0.2.1", "Alice", kEpoch);
+    }
+    for (int failure = 0; failure < 4; ++failure) {
+        tracker.record_failure("192.0.2.1", "Bob", sweep_at - std::chrono::seconds{60});
+    }
+
+    tracker.sweep(sweep_at);
+
+    for (const auto* username : {"Alice", "Bob"}) {
+        CHECK_FALSE(tracker.is_blocked("192.0.2.1", username, sweep_at));
+        for (int failure = 0; failure < 4; ++failure) {
+            tracker.record_failure("192.0.2.1", username, sweep_at);
+        }
+        CHECK_FALSE(tracker.is_blocked("192.0.2.1", username, sweep_at));
+        tracker.record_failure("192.0.2.1", username, sweep_at);
+        CHECK(tracker.is_blocked("192.0.2.1", username, sweep_at));
+    }
+}
+
 } // namespace SbcEngine
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,bugprone-unchecked-optional-access)
