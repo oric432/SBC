@@ -1,9 +1,6 @@
 #include "register_auth_lockout_tracker.hpp"
 
 #include <cstddef>
-#include <tuple>
-
-#include <boost/container_hash/hash.hpp>
 
 namespace SbcEngine {
 
@@ -15,15 +12,10 @@ constexpr std::size_t kFailureLimit = 5;
 
 } // namespace
 
-std::size_t RegisterAuthLockoutTracker::FailureKeyHash::operator()(const FailureKey& key) const {
-    return boost::hash_value(std::tie(key.source_ip_, key.username_));
-}
-
 void RegisterAuthLockoutTracker::record_failure(
     const std::string& source_ip,
-    const std::string& username,
     std::chrono::steady_clock::time_point now) {
-    auto& history = failures_[FailureKey{.source_ip_ = source_ip, .username_ = username}];
+    auto& history = failures_[source_ip];
     // Retries during a lockout leave its original deadline intact.
     if (now < history.blocked_until_) {
         return;
@@ -38,11 +30,9 @@ void RegisterAuthLockoutTracker::record_failure(
     }
 }
 
-bool RegisterAuthLockoutTracker::is_blocked(
-    const std::string& source_ip,
-    const std::string& username,
-    std::chrono::steady_clock::time_point now) const {
-    const auto entry = failures_.find(FailureKey{.source_ip_ = source_ip, .username_ = username});
+bool RegisterAuthLockoutTracker::is_blocked(const std::string& source_ip, std::chrono::steady_clock::time_point now)
+    const {
+    const auto entry = failures_.find(source_ip);
     return entry != failures_.end() && now < entry->second.blocked_until_;
 }
 

@@ -125,10 +125,9 @@ public:
         actions_.handle(&rdata);
     }
 
-    [[nodiscard]] bool blocked(const std::string& username) const {
+    [[nodiscard]] bool blocked() const {
         return RegistrarActionsTestAccess::tracker(actions_).is_blocked(
             std::string(kSourceIp),
-            username,
             std::chrono::steady_clock::now());
     }
 
@@ -265,15 +264,14 @@ TEST_CASE("RegistrarActions tracks only failed local Digest credentials", "[regi
 
     const auto wrong_realm = authorization("Bob", "remote.example", kWrongDigest);
     const auto invalid_digest = authorization("Alice", "example.com", kWrongDigest);
-    for (int cseq = 1; cseq <= 5; ++cseq) {
+    for (int cseq = 1; cseq <= 4; ++cseq) {
         registrar.handle("invalid-digest", cseq, wrong_realm + invalid_digest);
-        registrar.handle("unknown-account", cseq, authorization("Carol", "example.com", kWrongDigest));
     }
-    CHECK(registrar.failure_count() == 10);
-    CHECK(registrar.blocked("Alice"));
-    CHECK(registrar.blocked("Carol"));
-    CHECK_FALSE(registrar.blocked("alice"));
-    CHECK_FALSE(registrar.blocked("Bob"));
+    REQUIRE(registrar.failure_count() == 4);
+    CHECK_FALSE(registrar.blocked());
+    registrar.handle("unknown-account", 1, authorization("Carol", "example.com", kWrongDigest));
+    CHECK(registrar.failure_count() == 5);
+    CHECK(registrar.blocked());
 }
 
 TEST_CASE("RegistrarActions updates bindings for the authenticated AOR", "[registrar_actions]") {
@@ -296,7 +294,7 @@ TEST_CASE("RegistrarActions accepts valid credentials after four failed REGISTER
         registrar.handle("wrong-credentials", cseq, wrong_credentials);
     }
     REQUIRE(registrar.failure_count() == 4);
-    REQUIRE_FALSE(registrar.blocked("Alice"));
+    REQUIRE_FALSE(registrar.blocked());
 
     registrar.handle(
         "correct-credentials",
@@ -305,7 +303,7 @@ TEST_CASE("RegistrarActions accepts valid credentials after four failed REGISTER
 
     CHECK(registrar.live_bindings("Alice@example.com").size() == 1);
     CHECK(registrar.failure_count() == 4);
-    CHECK_FALSE(registrar.blocked("Alice"));
+    CHECK_FALSE(registrar.blocked());
 }
 
 TEST_CASE("RegistrarActions excludes challenges and AOR mismatches from the failure threshold", "[registrar_actions]") {
@@ -318,8 +316,7 @@ TEST_CASE("RegistrarActions excludes challenges and AOR mismatches from the fail
     }
 
     CHECK(registrar.failure_count() == 0);
-    CHECK_FALSE(registrar.blocked("Alice"));
-    CHECK_FALSE(registrar.blocked("Bob"));
+    CHECK_FALSE(registrar.blocked());
     CHECK(registrar.live_bindings("Alice@example.com").empty());
     CHECK(registrar.live_bindings("Bob@example.com").empty());
 }
@@ -332,16 +329,16 @@ TEST_CASE("RegistrarActions deduplicates failed REGISTERs by UAS key and CSeq", 
     }
     registrar.handle("ORIGINAL", 1, headers);
     REQUIRE(registrar.failure_count() == 1);
-    CHECK_FALSE(registrar.blocked("Alice"));
+    CHECK_FALSE(registrar.blocked());
 
     registrar.handle("original", 2, headers);
     registrar.handle("other", 1, headers);
     registrar.handle("other", 2, headers);
     CHECK(registrar.failure_count() == 4);
-    CHECK_FALSE(registrar.blocked("Alice"));
+    CHECK_FALSE(registrar.blocked());
     registrar.handle("other", 3, headers);
     CHECK(registrar.failure_count() == 5);
-    CHECK(registrar.blocked("Alice"));
+    CHECK(registrar.blocked());
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
@@ -352,7 +349,7 @@ TEST_CASE("RegistrarActions expires failed REGISTERs with binding sweeping disab
         registrar.handle("old", cseq, headers);
     }
     REQUIRE(registrar.failure_count() == 5);
-    REQUIRE(registrar.blocked("Alice"));
+    REQUIRE(registrar.blocked());
     const auto expiry = registrar.latest_failure_expiry();
 
     registrar.handle("recent", 1, headers);
@@ -363,28 +360,28 @@ TEST_CASE("RegistrarActions expires failed REGISTERs with binding sweeping disab
     CHECK(registrar.failure_count() >= 2);
     registrar.sweep_authentication(expiry);
     CHECK(registrar.failure_count() == 1);
-    CHECK(registrar.blocked("Alice"));
+    CHECK(registrar.blocked());
 
     registrar.handle("recent", 1, headers);
     CHECK(registrar.latest_failure_expiry() == recent_expiry);
     registrar.sweep_authentication(recent_expiry);
     CHECK(registrar.failure_count() == 0);
-    CHECK(registrar.blocked("Alice"));
+    CHECK(registrar.blocked());
 }
 
 TEST_CASE("REGISTER auth lockout starts on the fifth failure and lasts five minutes", "[register_auth_lockout]") {
     RegisterAuthLockoutTracker tracker;
     for (int failure = 0; failure < 4; ++failure) {
-        tracker.record_failure("192.0.2.1", "Alice", kEpoch);
-        CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Alice", kEpoch));
+        tracker.record_failure("192.0.2.1", kEpoch);
+        CHECK_FALSE(tracker.is_blocked("192.0.2.1", kEpoch));
     }
 
     const auto fifth_failure = kEpoch + std::chrono::seconds{59};
-    tracker.record_failure("192.0.2.1", "Alice", fifth_failure);
-    CHECK(tracker.is_blocked("192.0.2.1", "Alice", fifth_failure));
+    tracker.record_failure("192.0.2.1", fifth_failure);
+    CHECK(tracker.is_blocked("192.0.2.1", fifth_failure));
     const auto deadline = fifth_failure + std::chrono::minutes{5};
-    CHECK(tracker.is_blocked("192.0.2.1", "Alice", deadline - std::chrono::steady_clock::duration{1}));
-    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Alice", deadline));
+    CHECK(tracker.is_blocked("192.0.2.1", deadline - std::chrono::steady_clock::duration{1}));
+    CHECK_FALSE(tracker.is_blocked("192.0.2.1", deadline));
 }
 
 TEST_CASE(
@@ -392,100 +389,89 @@ TEST_CASE(
     "[register_auth_lockout]") {
     RegisterAuthLockoutTracker tracker;
     for (int failure = 0; failure < 5; ++failure) {
-        tracker.record_failure("192.0.2.1", "Alice", kEpoch);
+        tracker.record_failure("192.0.2.1", kEpoch);
     }
 
     const auto deadline = kEpoch + std::chrono::minutes{5};
     const auto before_deadline = deadline - std::chrono::steady_clock::duration{1};
     for (int failure = 0; failure < 5; ++failure) {
-        tracker.record_failure("192.0.2.1", "Alice", before_deadline);
+        tracker.record_failure("192.0.2.1", before_deadline);
     }
 
-    CHECK(tracker.is_blocked("192.0.2.1", "Alice", before_deadline));
-    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Alice", deadline));
+    CHECK(tracker.is_blocked("192.0.2.1", before_deadline));
+    CHECK_FALSE(tracker.is_blocked("192.0.2.1", deadline));
     for (int failure = 0; failure < 4; ++failure) {
-        tracker.record_failure("192.0.2.1", "Alice", deadline);
+        tracker.record_failure("192.0.2.1", deadline);
     }
 
-    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Alice", deadline));
-    tracker.record_failure("192.0.2.1", "Alice", deadline);
-    CHECK(tracker.is_blocked("192.0.2.1", "Alice", deadline));
+    CHECK_FALSE(tracker.is_blocked("192.0.2.1", deadline));
+    tracker.record_failure("192.0.2.1", deadline);
+    CHECK(tracker.is_blocked("192.0.2.1", deadline));
 }
 
 TEST_CASE("REGISTER auth failures age out at exactly 60 seconds", "[register_auth_lockout]") {
     RegisterAuthLockoutTracker tracker;
-    tracker.record_failure("192.0.2.1", "Alice", kEpoch);
+    tracker.record_failure("192.0.2.1", kEpoch);
     const auto window_end = kEpoch + std::chrono::seconds{60};
     for (int failure = 0; failure < 4; ++failure) {
-        tracker.record_failure("192.0.2.1", "Alice", window_end);
+        tracker.record_failure("192.0.2.1", window_end);
     }
 
-    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Alice", window_end));
-    tracker.record_failure("192.0.2.1", "Alice", window_end);
-    CHECK(tracker.is_blocked("192.0.2.1", "Alice", window_end));
-    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "alice", window_end));
-    CHECK_FALSE(tracker.is_blocked("192.0.2.2", "Alice", window_end));
-    CHECK_FALSE(tracker.is_blocked("192.0.2.2", "Bob", window_end));
+    CHECK_FALSE(tracker.is_blocked("192.0.2.1", window_end));
+    tracker.record_failure("192.0.2.1", window_end);
+    CHECK(tracker.is_blocked("192.0.2.1", window_end));
+    CHECK_FALSE(tracker.is_blocked("192.0.2.2", window_end));
 }
 
-TEST_CASE("REGISTER auth failure counts are independent for usernames at a shared IP", "[register_auth_lockout]") {
-    RegisterAuthLockoutTracker tracker;
-    for (const auto* username : {"Alice", "Bob", "Carol", "Dave", "Eve"}) {
-        tracker.record_failure("192.0.2.1", username, kEpoch);
-    }
-
-    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Eve", kEpoch));
-}
-
-TEST_CASE("REGISTER auth failure counts are independent for IPs using a shared username", "[register_auth_lockout]") {
+TEST_CASE("REGISTER auth failure counts are independent for source IPs", "[register_auth_lockout]") {
     RegisterAuthLockoutTracker tracker;
     for (const auto* source_ip : {"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5"}) {
-        tracker.record_failure(source_ip, "Alice", kEpoch);
+        tracker.record_failure(source_ip, kEpoch);
     }
 
-    CHECK_FALSE(tracker.is_blocked("192.0.2.5", "Alice", kEpoch));
+    CHECK_FALSE(tracker.is_blocked("192.0.2.5", kEpoch));
 }
 
 TEST_CASE("REGISTER auth sweep preserves active lockouts and recent failures", "[register_auth_lockout]") {
     RegisterAuthLockoutTracker tracker;
     const auto sweep_at = kEpoch + std::chrono::seconds{60};
     for (int failure = 0; failure < 5; ++failure) {
-        tracker.record_failure("192.0.2.1", "Alice", kEpoch);
+        tracker.record_failure("192.0.2.1", kEpoch);
     }
-    tracker.record_failure("192.0.2.1", "Bob", kEpoch);
-    tracker.record_failure("192.0.2.1", "Bob", sweep_at - std::chrono::seconds{1});
+    tracker.record_failure("192.0.2.2", kEpoch);
+    tracker.record_failure("192.0.2.2", sweep_at - std::chrono::seconds{1});
 
     tracker.sweep(sweep_at);
 
-    CHECK(tracker.is_blocked("192.0.2.1", "Alice", sweep_at));
+    CHECK(tracker.is_blocked("192.0.2.1", sweep_at));
     for (int failure = 0; failure < 3; ++failure) {
-        tracker.record_failure("192.0.2.1", "Bob", sweep_at);
+        tracker.record_failure("192.0.2.2", sweep_at);
     }
-    CHECK_FALSE(tracker.is_blocked("192.0.2.1", "Bob", sweep_at));
-    tracker.record_failure("192.0.2.1", "Bob", sweep_at);
-    CHECK(tracker.is_blocked("192.0.2.1", "Bob", sweep_at));
+    CHECK_FALSE(tracker.is_blocked("192.0.2.2", sweep_at));
+    tracker.record_failure("192.0.2.2", sweep_at);
+    CHECK(tracker.is_blocked("192.0.2.2", sweep_at));
 }
 
 TEST_CASE("REGISTER auth sweep allows expired keys to start fresh", "[register_auth_lockout]") {
     RegisterAuthLockoutTracker tracker;
     const auto sweep_at = kEpoch + std::chrono::minutes{5};
     for (int failure = 0; failure < 5; ++failure) {
-        tracker.record_failure("192.0.2.1", "Alice", kEpoch);
+        tracker.record_failure("192.0.2.1", kEpoch);
     }
     for (int failure = 0; failure < 4; ++failure) {
-        tracker.record_failure("192.0.2.1", "Bob", sweep_at - std::chrono::seconds{60});
+        tracker.record_failure("192.0.2.2", sweep_at - std::chrono::seconds{60});
     }
 
     tracker.sweep(sweep_at);
 
-    for (const auto* username : {"Alice", "Bob"}) {
-        CHECK_FALSE(tracker.is_blocked("192.0.2.1", username, sweep_at));
+    for (const auto* source_ip : {"192.0.2.1", "192.0.2.2"}) {
+        CHECK_FALSE(tracker.is_blocked(source_ip, sweep_at));
         for (int failure = 0; failure < 4; ++failure) {
-            tracker.record_failure("192.0.2.1", username, sweep_at);
+            tracker.record_failure(source_ip, sweep_at);
         }
-        CHECK_FALSE(tracker.is_blocked("192.0.2.1", username, sweep_at));
-        tracker.record_failure("192.0.2.1", username, sweep_at);
-        CHECK(tracker.is_blocked("192.0.2.1", username, sweep_at));
+        CHECK_FALSE(tracker.is_blocked(source_ip, sweep_at));
+        tracker.record_failure(source_ip, sweep_at);
+        CHECK(tracker.is_blocked(source_ip, sweep_at));
     }
 }
 
