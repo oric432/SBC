@@ -90,10 +90,10 @@ read it before touching `src/sip/` or `src/net/rtp/`. Build/style conventions li
 ### Routing policy
 
 `RoutesStore` ranks matching rules by destination specificity, source specificity, lower
-numeric priority, and reject before route. All configured source filters must
-match. An explicit reject or no match produces SIP 403. Setup captures the winning route once and
-tries only that rule's ordered targets, so a snapshot update or an exhausted target list cannot
-switch the call to a lower-ranked rule. See [Routing and setup failover](engine/README.md#routing-and-setup-failover)
+numeric priority, reject before route, and finally ascending lexical rule ID. All configured
+source filters must match. An explicit reject or no match produces SIP 403. Setup captures the
+winning route once and tries only that rule's ordered targets, so a snapshot update or an exhausted
+target list cannot switch the call to a lower-ranked rule. See [Routing and setup failover](engine/README.md#routing-and-setup-failover)
 for the full ordering and retry policy.
 
 ### Route schema and vector sync
