@@ -151,9 +151,9 @@
                               },
                               "timeout_ms": {
                                  "$ref": "#/$defs/int32_t",
-                                 "description": "Per-target failover timeout in milliseconds; defaults to 4 when omitted",
-                                 "default": 4,
-                                 "minimum": 1
+                                 "description": "Per-target failover timeout in milliseconds; uses 4000 when omitted or zero",
+                                 "default": 4000,
+                                 "minimum": 0
                               }
                            },
                            "additionalProperties": false,
