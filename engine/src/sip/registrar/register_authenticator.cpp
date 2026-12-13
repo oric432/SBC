@@ -139,22 +139,24 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
     const auto now = std::chrono::steady_clock::now();
     sweep(now);
     // Stateless replies require explicit deduplication of REGISTER retransmissions.
-    auto [entry, inserted] = failed_registers_.try_emplace(
-        FailedRegisterKey{
-            // Matching PJSIP keys and CSeqs can come from different source IPs.
-            .source_ip_ = std::data(rdata->pkt_info.src_name),
-            .transaction_key_ = std::move(owned_key),
-            .cseq_ = cseq->cseq,
-        },
-        now + kFailedRegisterWindow);
+    auto [entry, inserted] = failed_registers_.push_back(
+        FailedRegister{
+            .key_ =
+                {
+                    // Matching PJSIP keys and CSeqs can come from different source IPs.
+                    .source_ip_ = std::data(rdata->pkt_info.src_name),
+                    .transaction_key_ = std::move(owned_key),
+                    .cseq_ = cseq->cseq,
+                },
+            .expires_at_ = now + kFailedRegisterWindow,
+        });
     if (!inserted) {
         return;
     }
-    failed_register_expiry_order_.push_back(entry->first);
     if (failed_registers_.size() > kMaxFailedRegisters) {
-        evict_oldest_failed_register();
+        failed_registers_.pop_front();
     }
-    auth_lockout_tracker_.record_failure(entry->first.source_ip_, now);
+    auth_lockout_tracker_.record_failure(entry->key_.source_ip_, now);
 }
 
 std::optional<std::string> RegisterAuthenticator::local_domain(const pjsip_rx_data* rdata) const {
@@ -227,19 +229,10 @@ void RegisterAuthenticator::respond(pjsip_rx_data* rdata, int status_code, const
     pjsip_endpt_send_response(ctx_->endpt_, &res_addr, tdata, nullptr, nullptr);
 }
 
-void RegisterAuthenticator::evict_oldest_failed_register() {
-    failed_registers_.erase(failed_register_expiry_order_.front());
-    failed_register_expiry_order_.pop_front();
-}
-
 void RegisterAuthenticator::sweep(std::chrono::steady_clock::time_point now) {
     // A fixed retention interval keeps insertion order identical to expiration order.
-    while (!failed_register_expiry_order_.empty()) {
-        const auto entry = failed_registers_.find(failed_register_expiry_order_.front());
-        if (now < entry->second) {
-            break;
-        }
-        evict_oldest_failed_register();
+    while (!failed_registers_.empty() && now >= failed_registers_.front().expires_at_) {
+        failed_registers_.pop_front();
     }
 
     // Throttle the full tracker scan because the SIP loop calls this on every poll.

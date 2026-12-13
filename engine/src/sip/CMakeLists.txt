@@ -38,6 +38,7 @@ target_link_libraries(sip PUBLIC
     third_party::pjsip
     third_party::boost_sml
     third_party::boost_asio
+    third_party::boost_multi_index
     third_party::boost_system
     third_party::glaze
 )

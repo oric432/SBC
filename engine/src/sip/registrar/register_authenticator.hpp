@@ -2,12 +2,14 @@
 
 #include <chrono>
 #include <cstddef>
-#include <deque>
 #include <optional>
 #include <string>
-#include <unordered_map>
 
 #include <boost/container_hash/hash.hpp>
+#include <boost/multi_index/hashed_index.hpp>
+#include <boost/multi_index/key.hpp>
+#include <boost/multi_index/sequenced_index.hpp>
+#include <boost/multi_index_container.hpp>
 
 #include <pjsip.h>
 
@@ -35,7 +37,6 @@ private:
     static pj_status_t verify(pjsip_rx_data* rdata, const std::string& realm, int* status_code);
     static std::optional<std::string> authenticated_username(pjsip_rx_data* rdata);
     void record_auth_failure(pjsip_rx_data* rdata, const std::string& realm);
-    void evict_oldest_failed_register();
     void respond(pjsip_rx_data* rdata, int status_code, const std::string* challenge_realm = nullptr) const;
 
     struct FailedRegisterKey {
@@ -56,12 +57,22 @@ private:
         }
     };
 
+    struct FailedRegister {
+        FailedRegisterKey key_;
+        std::chrono::steady_clock::time_point expires_at_;
+    };
+
+    using FailedRegisterKeyExtractor = boost::multi_index::key<&FailedRegister::key_>;
+    using FailedRegisterExpiryIndex = boost::multi_index::sequenced<>;
+    using FailedRegisterUniqueIndex =
+        boost::multi_index::hashed_unique<FailedRegisterKeyExtractor, FailedRegisterKeyHash>;
+    using FailedRegisterIndexes = boost::multi_index::indexed_by<FailedRegisterExpiryIndex, FailedRegisterUniqueIndex>;
+    using FailedRegisterCache = boost::multi_index_container<FailedRegister, FailedRegisterIndexes>;
+
     PjContext* ctx_;
     UsersStore* users_store_;
     RegisterAuthLockoutTracker auth_lockout_tracker_;
-    std::unordered_map<FailedRegisterKey, std::chrono::steady_clock::time_point, FailedRegisterKeyHash>
-        failed_registers_;
-    std::deque<FailedRegisterKey> failed_register_expiry_order_;
+    FailedRegisterCache failed_registers_;
     std::chrono::steady_clock::time_point next_lockout_sweep_{std::chrono::steady_clock::time_point::min()};
 };
 

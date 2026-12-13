@@ -22,16 +22,11 @@ struct RegistrarActionsTestAccess {
     }
 
     static std::chrono::steady_clock::time_point latest_failure_expiry(const RegistrarActions& actions) {
-        const auto& authenticator = actions.authenticator_;
-        return authenticator.failed_registers_.at(authenticator.failed_register_expiry_order_.back());
+        return actions.authenticator_.failed_registers_.back().expires_at_;
     }
 
     static std::size_t failure_count(const RegistrarActions& actions) {
         return actions.authenticator_.failed_registers_.size();
-    }
-
-    static std::size_t failure_expiry_count(const RegistrarActions& actions) {
-        return actions.authenticator_.failed_register_expiry_order_.size();
     }
 };
 
@@ -137,10 +132,6 @@ public:
     }
 
     [[nodiscard]] std::size_t failure_count() const { return RegistrarActionsTestAccess::failure_count(actions_); }
-
-    [[nodiscard]] std::size_t failure_expiry_count() const {
-        return RegistrarActionsTestAccess::failure_expiry_count(actions_);
-    }
 
     [[nodiscard]] std::chrono::steady_clock::time_point latest_failure_expiry() const {
         return RegistrarActionsTestAccess::latest_failure_expiry(actions_);
@@ -399,7 +390,7 @@ TEST_CASE("RegistrarActions expires failed REGISTERs with binding sweeping disab
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
-TEST_CASE("RegistrarActions keeps the failed REGISTER cache and expiry queue bounded", "[registrar_actions]") {
+TEST_CASE("RegistrarActions evicts the oldest failed REGISTER when the cache is full", "[registrar_actions]") {
     RegistrarAuthFixture registrar;
     constexpr int kCapacity = 16384;
     const auto headers = authorization("Alice", "example.com", kWrongDigest);
@@ -415,16 +406,13 @@ TEST_CASE("RegistrarActions keeps the failed REGISTER cache and expiry queue bou
     const auto overflow_expiry = registrar.latest_failure_expiry();
     REQUIRE(overflow_expiry > last_expiry);
     CHECK(registrar.failure_count() == kCapacity);
-    CHECK(registrar.failure_expiry_count() == kCapacity);
 
     registrar.handle("failure", 1, headers);
     CHECK(registrar.latest_failure_expiry() > overflow_expiry);
     registrar.sweep_authentication(overflow_expiry);
     CHECK(registrar.failure_count() == 1);
-    CHECK(registrar.failure_expiry_count() == 1);
     registrar.sweep_authentication(registrar.latest_failure_expiry());
     CHECK(registrar.failure_count() == 0);
-    CHECK(registrar.failure_expiry_count() == 0);
 }
 
 TEST_CASE("REGISTER auth capacity preserves existing histories and reclaims expired slots", "[register_auth_lockout]") {
