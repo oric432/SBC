@@ -138,7 +138,7 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
 
     const auto now = std::chrono::steady_clock::now();
     sweep(now);
-    // Stateless replies require explicit deduplication of REGISTER retransmissions.
+    // With stateless replies, cache failed REGISTERs so retransmitted requests count only once toward lockout.
     auto [entry, inserted] = failed_registers_.push_back(
         FailedRegister{
             .key_ =
