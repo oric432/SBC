@@ -94,8 +94,8 @@ std::optional<std::string> RegisterAuthenticator::authenticate(pjsip_rx_data* rd
         const auto* to_uri = static_cast<pjsip_sip_uri*>(pjsip_uri_get_uri(rdata->msg_info.to->uri));
         const std::string to_user = to_std_string(to_uri->user);
         // A valid Digest must authorize the AOR being registered.
-        const auto authenticated_user = authenticated_username(rdata);
-        if (!authenticated_user || *authenticated_user != to_user) {
+        const auto* authenticated_user = digest_username(rdata->msg_info.msg, *realm);
+        if (authenticated_user == nullptr || to_std_string(*authenticated_user) != to_user) {
             respond(rdata, PJSIP_SC_FORBIDDEN);
             return std::nullopt;
         }
@@ -173,16 +173,6 @@ std::optional<std::string> RegisterAuthenticator::local_domain(const pjsip_rx_da
         return std::nullopt;
     }
     return host;
-}
-
-std::optional<std::string> RegisterAuthenticator::authenticated_username(pjsip_rx_data* rdata) {
-    const auto* auth_hdr =
-        static_cast<pjsip_authorization_hdr*>(pjsip_msg_find_hdr(rdata->msg_info.msg, PJSIP_H_AUTHORIZATION, nullptr));
-    if (auth_hdr == nullptr) {
-        return std::nullopt;
-    }
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP C API
-    return to_std_string(auth_hdr->credential.digest.username);
 }
 
 pj_status_t RegisterAuthenticator::verify(pjsip_rx_data* rdata, const std::string& realm, int* status_code) {

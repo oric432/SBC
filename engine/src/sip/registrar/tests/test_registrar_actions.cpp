@@ -287,6 +287,15 @@ TEST_CASE("RegistrarActions updates bindings for the authenticated AOR", "[regis
     CHECK(registrar.failure_count() == 0);
 }
 
+TEST_CASE("RegistrarActions selects the Digest username for the local realm", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    const auto remote_credentials = authorization("Bob", "remote.example", kWrongDigest);
+    const auto local_credentials = authorization("Alice", "example.com", kValidDigest);
+    registrar.handle("register", 1, remote_credentials + local_credentials + "Contact: <sip:Alice@192.0.2.1>\r\n");
+
+    CHECK(registrar.live_bindings("Alice@example.com").size() == 1);
+}
+
 TEST_CASE("RegistrarActions accepts valid credentials after four failed REGISTERs", "[registrar_actions]") {
     RegistrarAuthFixture registrar;
     const auto wrong_credentials = authorization("Alice", "example.com", kWrongDigest);
