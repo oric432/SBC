@@ -25,6 +25,27 @@ struct RegistrarActionsTestAccess {
         return actions.authenticator_.failed_registers_.back().expires_at_;
     }
 
+    static std::size_t cached_digest_response_count() {
+        RegisterAuthenticator::FailedRegisterCache cache;
+        const RegisterAuthenticator::FailedRegister entry{
+            .key_ =
+                {
+                    .source_ip_ = "192.0.2.1",
+                    .transaction_key_ = "transaction",
+                    .cseq_ = 1,
+                    .digest_response_ = "first",
+                },
+            .expires_at_ = {},
+        };
+        cache.push_back(entry);
+        auto second = entry;
+        second.key_.digest_response_ = "second";
+        cache.push_back(second);
+        cache.push_back(entry);
+        cache.push_back(second);
+        return cache.size();
+    }
+
     static std::size_t failure_count(const RegistrarActions& actions) {
         return actions.authenticator_.failed_registers_.size();
     }
@@ -328,6 +349,10 @@ TEST_CASE("RegistrarActions excludes challenges and AOR mismatches from the fail
     CHECK_FALSE(registrar.blocked());
     CHECK(registrar.live_bindings("Alice@example.com").empty());
     CHECK(registrar.live_bindings("Bob@example.com").empty());
+}
+
+TEST_CASE("REGISTER failure cache distinguishes Digest responses", "[registrar_actions]") {
+    CHECK(RegistrarActionsTestAccess::cached_digest_response_count() == 2);
 }
 
 TEST_CASE("RegistrarActions deduplicates failed REGISTERs by UAS key and CSeq", "[registrar_actions]") {

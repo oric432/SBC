@@ -58,7 +58,7 @@ pj_status_t init_auth_server(pj_pool_t* pool, pjsip_auth_srv& auth_srv, const st
     return pjsip_auth_srv_init2(pool, &auth_srv, &init_param);
 }
 
-const pj_str_t* digest_username(const pjsip_msg* msg, const std::string& realm) {
+const pjsip_digest_credential* digest_credentials(const pjsip_msg* msg, const std::string& realm) {
     for (const auto* auth =
              static_cast<const pjsip_authorization_hdr*>(pjsip_msg_find_hdr(msg, PJSIP_H_AUTHORIZATION, nullptr));
          auth != nullptr;
@@ -67,10 +67,15 @@ const pj_str_t* digest_username(const pjsip_msg* msg, const std::string& realm) 
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP C API
         if (pj_stricmp2(&auth->credential.common.realm, realm.c_str()) == 0) {
             // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP C API
-            return pj_stricmp2(&auth->scheme, "Digest") == 0 ? &auth->credential.digest.username : nullptr;
+            return pj_stricmp2(&auth->scheme, "Digest") == 0 ? &auth->credential.digest : nullptr;
         }
     }
     return nullptr;
+}
+
+bool can_record_auth_failure(const pjsip_rx_data& rdata, const pjsip_digest_credential* credentials) {
+    return credentials != nullptr && credentials->username.slen != 0 && rdata.msg_info.cseq != nullptr &&
+           rdata.msg_info.via != nullptr && rdata.pkt_info.src_name[0] != '\0';
 }
 
 } // namespace
@@ -94,8 +99,8 @@ std::optional<std::string> RegisterAuthenticator::authenticate(pjsip_rx_data* rd
         const auto* to_uri = static_cast<pjsip_sip_uri*>(pjsip_uri_get_uri(rdata->msg_info.to->uri));
         const std::string to_user = to_std_string(to_uri->user);
         // A valid Digest must authorize the AOR being registered.
-        const auto* authenticated_user = digest_username(rdata->msg_info.msg, *realm);
-        if (authenticated_user == nullptr || to_std_string(*authenticated_user) != to_user) {
+        const auto* credentials = digest_credentials(rdata->msg_info.msg, *realm);
+        if (credentials == nullptr || to_std_string(credentials->username) != to_user) {
             respond(rdata, PJSIP_SC_FORBIDDEN);
             return std::nullopt;
         }
@@ -119,13 +124,12 @@ bool RegisterAuthenticator::is_locked_out(const pjsip_rx_data* rdata) const {
 }
 
 void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std::string& realm) {
-    const auto* username = digest_username(rdata->msg_info.msg, realm);
-    const auto* cseq = rdata->msg_info.cseq;
-    if (username == nullptr || username->slen == 0 || cseq == nullptr || rdata->msg_info.via == nullptr ||
-        rdata->pkt_info.src_name[0] == '\0') {
+    const auto* credentials = digest_credentials(rdata->msg_info.msg, realm);
+    if (!can_record_auth_failure(*rdata, credentials)) {
         return;
     }
 
+    const auto* cseq = rdata->msg_info.cseq;
     pj_str_t key{};
     if (pjsip_tsx_create_key(rdata->tp_info.pool, &key, PJSIP_ROLE_UAS, &cseq->method, rdata) != PJ_SUCCESS) {
         return;
@@ -147,6 +151,8 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
                     .source_ip_ = std::data(rdata->pkt_info.src_name),
                     .transaction_key_ = std::move(owned_key),
                     .cseq_ = cseq->cseq,
+                    .digest_response_ =
+                        credentials->response.slen > 0 ? to_std_string(credentials->response) : std::string{},
                 },
             .expires_at_ = now + kFailedRegisterWindow,
         });

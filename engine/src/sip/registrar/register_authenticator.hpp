@@ -42,6 +42,7 @@ private:
         std::string source_ip_;
         std::string transaction_key_;
         int cseq_;
+        std::string digest_response_;
 
         bool operator==(const FailedRegisterKey&) const = default;
     };
@@ -52,6 +53,7 @@ private:
             boost::hash_combine(seed, key.source_ip_);
             boost::hash_combine(seed, key.transaction_key_);
             boost::hash_combine(seed, key.cseq_);
+            boost::hash_combine(seed, key.digest_response_);
             return seed;
         }
     };
