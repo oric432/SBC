@@ -91,8 +91,14 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 
 ## REGISTER authentication lockout
 
-The registrar tracks failed REGISTER authentication by source IP. To bound memory use, the
-tracker holds up to 4,096 source IPs. While all slots are occupied, failures from untracked
+The registrar tracks failed REGISTER authentication by source IP. Five failed attempts within
+60 seconds trigger a five-minute lockout. During that time, the engine silently drops all
+REGISTER requests from that IP, including requests from other phones behind the same PBX or NAT.
+The `[sip.source_rate_limit]` setting `exempt_cidrs` bypasses INVITE and REGISTER rate limiting
+only. REGISTER authentication lockouts still apply to sources in those CIDRs.
+
+To bound memory use, the tracker holds up to 4,096 source IPs.
+While all slots are occupied, failures from untracked
 IPs do not count toward a lockout until an expired entry frees a slot. Credential checks
 still apply to every untracked source, and existing lockouts remain in effect until they expire.
 

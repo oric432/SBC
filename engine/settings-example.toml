@@ -29,7 +29,8 @@ max_hold_duration_s = 0  # 0 disables the hold limit
 [sip.source_rate_limit]
 # Retry-After duration in seconds for throttled requests.
 retry_after_s = 1
-# IPv4 CIDRs that bypass source limits, e.g. ["192.0.2.0/24"].
+# IPv4 CIDRs that bypass INVITE and REGISTER rate limiting, e.g. ["192.0.2.0/24"].
+# REGISTER authentication lockouts still apply to these sources.
 exempt_cidrs = []
 
 # Each method has a per-source burst, refill rate, and higher burst threshold for drops.
