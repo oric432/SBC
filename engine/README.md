@@ -89,6 +89,13 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 | `[registrar]` | `max_expires_s` | `120` | Upper bound on a granted registration's expiry; also the default when a REGISTER specifies none. |
 | `[registrar]` | `binding_sweep_interval_s` | `60` | How often to drop registrations that expired without an explicit de-register. `0` disables sweeping. |
 
+## REGISTER authentication lockout
+
+The registrar tracks failed REGISTER authentication by source IP. To bound memory use, the
+tracker holds up to 4,096 source IPs. While all slots are occupied, failures from untracked
+IPs do not count toward a lockout until an expired entry frees a slot. Credential checks
+still apply to every untracked source, and existing lockouts remain in effect until they expire.
+
 ## Route snapshot limits
 
 Each snapshot can contain up to 512 rules. Each rule ID, dial pattern, optional source user,
