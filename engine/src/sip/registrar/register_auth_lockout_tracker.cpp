@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstddef>
 
+#include "core/utils/log.hpp"
+
 namespace SbcEngine {
 
 namespace {
@@ -39,6 +41,7 @@ void RegisterAuthLockoutTracker::record_failure(
         // The next failure window starts fresh after the lockout expires.
         history.timestamps_.clear();
         history.blocked_until_ = now + kLockoutDuration;
+        Log::sip()->warn("REGISTER authentication lockout started for source IP {}", source_ip);
     }
 }
 
