@@ -24,6 +24,10 @@ constexpr int kRetryIntervalSeconds = 5;
 constexpr int kMinExpiresSeconds = 60;
 constexpr int kMaxExpiresSeconds = 120;
 constexpr int kBindingSweepIntervalSeconds = 60;
+constexpr int kRegisterIpFailureLimit = 30;
+constexpr int kRegisterIpLockoutDurationSeconds = 600;
+constexpr int kRegisterAccountFailureLimit = 5;
+constexpr int kRegisterAccountLockoutDurationSeconds = 300;
 constexpr int kMaxHoldDurationSeconds = 0;
 constexpr int kSourceRateLimitRetryAfterSeconds = 1;
 constexpr int kInviteBurstCapacity = 20;
@@ -90,6 +94,11 @@ struct ControlPlaneSettings {
     std::chrono::seconds retry_interval_s{SettingsDefaults::kRetryIntervalSeconds};
 };
 
+struct RegisterAuthLockoutSettings {
+    int failure_limit;
+    int lockout_duration_s;
+};
+
 struct RegistrarSettings {
     // Below this, a REGISTER is rejected with 423 Interval Too Brief rather
     // than granted a shorter expiry -- keeps a NAT pinhole's actual refresh
@@ -102,6 +111,14 @@ struct RegistrarSettings {
     // already filter expired bindings out on their own -- this is only about
     // not leaking memory for AORs nobody looks up again. 0 disables sweeping.
     int binding_sweep_interval_s = SettingsDefaults::kBindingSweepIntervalSeconds;
+    RegisterAuthLockoutSettings ip_lockout{
+        .failure_limit = SettingsDefaults::kRegisterIpFailureLimit,
+        .lockout_duration_s = SettingsDefaults::kRegisterIpLockoutDurationSeconds,
+    };
+    RegisterAuthLockoutSettings account_lockout{
+        .failure_limit = SettingsDefaults::kRegisterAccountFailureLimit,
+        .lockout_duration_s = SettingsDefaults::kRegisterAccountLockoutDurationSeconds,
+    };
 };
 
 // Runtime configuration loaded from settings.toml at startup.

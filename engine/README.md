@@ -89,6 +89,26 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 | `[registrar]` | `max_expires_s` | `120` | Upper bound on a granted registration's expiry; also the default when a REGISTER specifies none. |
 | `[registrar]` | `binding_sweep_interval_s` | `60` | How often to drop registrations that expired without an explicit de-register. `0` disables sweeping. |
 
+## REGISTER authentication lockout
+
+The registrar tracks failed REGISTER authentication in a sliding 60-second window.
+Set `failure_limit` and `lockout_duration_s` in `[registrar.account_lockout]` and
+`[registrar.ip_lockout]` to override the defaults. Negative values are treated as zero.
+A zero failure limit triggers on the first failure. `lockout_duration_s = 0` disables that lockout policy.
+By default, five failures for the same source IP, case-sensitive Digest username, and local realm
+trigger a five-minute lockout for that account at that IP. Thirty failures from one
+source IP trigger a ten-minute lockout for all REGISTERs from that IP. The engine
+silently drops locked requests before source rate limiting. A credential-free REGISTER from an unlocked IP can still receive a Digest
+challenge. The `[sip.source_rate_limit]` setting `exempt_cidrs` bypasses rate limiting only.
+
+Each tracker holds up to 4,096 keys. When a tracker is full, failures for new keys begin
+counting once an expired entry frees a slot. Credential checks still apply to untracked
+sources and accounts, and existing lockouts remain in effect until they expire.
+
+The default SIP unit suite (`sip_tests`) covers the five-failure account threshold
+and the thirty-failure IP-wide threshold. To verify the five- and ten-minute lockout
+expiry timers against a running engine, see the [opt-in SIPp tests](tests/integration/b2bua/README.md#running).
+
 ## Route snapshot limits
 
 Each snapshot can contain up to 512 rules. Each rule ID, dial pattern, optional source user,
