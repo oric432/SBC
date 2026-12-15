@@ -72,7 +72,8 @@ private:
 
     PjContext* ctx_;
     UsersStore* users_store_;
-    RegisterAuthLockoutTracker<std::string> auth_lockout_tracker_;
+    RegisterAuthLockoutTracker<std::string> ip_lockout_tracker_;
+    RegisterAuthLockoutTracker<RegisterAuthAccountKey, RegisterAuthAccountKeyHash> pair_lockout_tracker_;
     FailedRegisterCache failed_registers_;
     std::chrono::steady_clock::time_point next_lockout_sweep_{std::chrono::steady_clock::time_point::min()};
 };

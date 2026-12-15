@@ -367,26 +367,26 @@ TEST_CASE("Ingress rejections do not create transactions or calls", "[sip][rate-
         "Authorization: Digest username=\"bob\", realm=\"127.0.0.1\", nonce=\"test\", uri=\"sip:127.0.0.1\", "
         "response=\"00000000000000000000000000000000\", algorithm=MD5\r\n";
     const auto initial_transaction_count = pjsip_tsx_layer_get_tsx_count();
-    constexpr int kFailuresUntilLockout = 5;
-    for (int attempt = 1; attempt <= kFailuresUntilLockout; ++attempt) {
+    constexpr int kFailuresUntilPairLockout = 5;
+    for (int attempt = 1; attempt <= kFailuresUntilPairLockout; ++attempt) {
         send_register(peer, std::format("failed-register-{}", attempt), "bob", kBadDigest);
         REQUIRE(receive_response(peer).starts_with("SIP/2.0 403 "));
     }
 
     send_register(peer, "locked-digest", "alice", kBadDigest);
     CHECK(receive_response(peer).empty());
-    send_register(peer, "locked-other-user", "alice", {});
-    CHECK(receive_response(peer).empty());
-    send_register(peer, "locked-initial", "bob", {});
-    CHECK(receive_response(peer).empty());
-    CHECK(transaction_dispatches == 5);
+    send_register(peer, "challenge-after-pair-lock", "alice", {});
+    CHECK(receive_response(peer).starts_with("SIP/2.0 401 "));
+    send_register(peer, "throttled-register", "bob", {});
+    CHECK(receive_response(peer).starts_with("SIP/2.0 503 "));
+    CHECK(transaction_dispatches == 6);
     CHECK(pjsip_tsx_layer_get_tsx_count() == initial_transaction_count);
 
     boost::asio::ip::udp::socket other_peer(io_context, {boost::asio::ip::make_address_v4("127.0.0.2"), 0});
     other_peer.non_blocking(true);
     send_register(other_peer, "unlocked-ip", "bob", {});
     CHECK(receive_response(other_peer).starts_with("SIP/2.0 401 "));
-    CHECK(transaction_dispatches == 6);
+    CHECK(transaction_dispatches == 7);
 
     send_invite("admitted");
     REQUIRE(calls.started_ == 1);
@@ -397,7 +397,7 @@ TEST_CASE("Ingress rejections do not create transactions or calls", "[sip][rate-
 
     send_invite("admitted");
     REQUIRE(!receive_response(peer).empty());
-    REQUIRE(transaction_dispatches == 8);
+    REQUIRE(transaction_dispatches == 9);
     for (const auto* call_id : {"throttled-first", "throttled-second"}) {
         send_invite(call_id);
         const auto response = receive_response(peer);
@@ -405,14 +405,14 @@ TEST_CASE("Ingress rejections do not create transactions or calls", "[sip][rate-
         CHECK(response.contains(std::format("Retry-After: {}\r\n", kRetryAfter)));
         CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
         CHECK(calls.started_ == 1);
-        CHECK(transaction_dispatches == 8);
+        CHECK(transaction_dispatches == 9);
     }
 
     send_invite("dropped");
     CHECK(receive_response(peer).empty());
     CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
     CHECK(calls.started_ == 1);
-    CHECK(transaction_dispatches == 8);
+    CHECK(transaction_dispatches == 9);
 
     stack.set_router(nullptr);
     manager.purge_scheduled();

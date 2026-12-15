@@ -18,7 +18,7 @@ namespace SbcEngine {
 
 struct RegistrarActionsTestAccess {
     static const RegisterAuthLockoutTracker<std::string>& tracker(const RegistrarActions& actions) {
-        return actions.authenticator_.auth_lockout_tracker_;
+        return actions.authenticator_.ip_lockout_tracker_;
     }
 
     static std::chrono::steady_clock::time_point latest_failure_expiry(const RegistrarActions& actions) {
@@ -117,7 +117,7 @@ public:
     RegistrarAuthFixture(RegistrarAuthFixture&&) = delete;
     RegistrarAuthFixture& operator=(RegistrarAuthFixture&&) = delete;
 
-    void handle(
+    bool handle(
         std::string_view branch,
         int cseq,
         std::string_view headers,
@@ -148,10 +148,14 @@ public:
         std::ranges::copy(source_ip, std::begin(rdata.pkt_info.src_name));
         rdata.pkt_info.src_port = source_port;
         REQUIRE(pjsip_parse_rdata(request.data(), request.size(), &rdata) != nullptr);
-        actions_.handle(&rdata);
+        const bool blocked = actions_.is_locked_out(&rdata);
+        if (!blocked) {
+            actions_.handle(&rdata);
+        }
+        return blocked;
     }
 
-    [[nodiscard]] bool blocked(std::string_view source_ip = kSourceIp) const {
+    [[nodiscard]] bool ip_blocked(std::string_view source_ip = kSourceIp) const {
         return RegistrarActionsTestAccess::tracker(actions_).is_blocked(
             std::string(source_ip),
             std::chrono::steady_clock::now());
@@ -294,10 +298,10 @@ TEST_CASE("RegistrarActions tracks only failed local Digest credentials", "[regi
         registrar.handle("invalid-digest", cseq, wrong_realm + invalid_digest);
     }
     REQUIRE(registrar.failure_count() == 4);
-    CHECK_FALSE(registrar.blocked());
+    CHECK_FALSE(registrar.ip_blocked());
     registrar.handle("unknown-account", 1, authorization("Carol", "example.com", kWrongDigest));
     CHECK(registrar.failure_count() == 5);
-    CHECK(registrar.blocked());
+    CHECK_FALSE(registrar.ip_blocked());
 }
 
 TEST_CASE("RegistrarActions updates bindings for the authenticated AOR", "[registrar_actions]") {
@@ -329,7 +333,7 @@ TEST_CASE("RegistrarActions accepts valid credentials after four failed REGISTER
         registrar.handle("wrong-credentials", cseq, wrong_credentials);
     }
     REQUIRE(registrar.failure_count() == 4);
-    REQUIRE_FALSE(registrar.blocked());
+    REQUIRE_FALSE(registrar.ip_blocked());
 
     registrar.handle(
         "correct-credentials",
@@ -338,7 +342,35 @@ TEST_CASE("RegistrarActions accepts valid credentials after four failed REGISTER
 
     CHECK(registrar.live_bindings("Alice@example.com").size() == 1);
     CHECK(registrar.failure_count() == 4);
-    CHECK_FALSE(registrar.blocked());
+    CHECK_FALSE(registrar.ip_blocked());
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("REGISTER success clears only its pair history and preserves failure deduplication", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    const auto wrong_credentials = authorization("Alice", "example.com", kWrongDigest);
+    for (int cseq = 1; cseq <= 4; ++cseq) {
+        CHECK_FALSE(registrar.handle("wrong", cseq, wrong_credentials));
+    }
+    CHECK_FALSE(registrar.handle("correct", 1, authorization("Alice", "example.com", kValidDigest)));
+    CHECK_FALSE(registrar.handle("wrong", 1, wrong_credentials));
+    REQUIRE(registrar.failure_count() == 4);
+
+    for (int cseq = 5; cseq <= 9; ++cseq) {
+        CHECK_FALSE(registrar.handle("wrong", cseq, wrong_credentials));
+    }
+    CHECK(registrar.handle("wrong", 10, wrong_credentials));
+
+    for (int cseq = 10; cseq <= 29; ++cseq) {
+        CHECK_FALSE(registrar.handle("other", cseq, authorization(std::to_string(cseq), "example.com", kWrongDigest)));
+    }
+    CHECK_FALSE(registrar.ip_blocked());
+    CHECK_FALSE(registrar.handle("challenge", 1, ""));
+    CHECK_FALSE(registrar.handle("other", 30, authorization("Bob", "example.com", kWrongDigest)));
+    CHECK(registrar.ip_blocked());
+    CHECK(registrar.handle("challenge", 2, ""));
+    CHECK(registrar.handle("correct", 2, authorization("Alice", "example.com", kValidDigest)));
+    CHECK(registrar.failure_count() == 30);
 }
 
 TEST_CASE("RegistrarActions excludes challenges and AOR mismatches from the failure threshold", "[registrar_actions]") {
@@ -351,7 +383,7 @@ TEST_CASE("RegistrarActions excludes challenges and AOR mismatches from the fail
     }
 
     CHECK(registrar.failure_count() == 0);
-    CHECK_FALSE(registrar.blocked());
+    CHECK_FALSE(registrar.ip_blocked());
     CHECK(registrar.live_bindings("Alice@example.com").empty());
     CHECK(registrar.live_bindings("Bob@example.com").empty());
 }
@@ -360,6 +392,7 @@ TEST_CASE("REGISTER failure cache distinguishes Digest responses", "[registrar_a
     CHECK(RegistrarActionsTestAccess::cached_digest_response_count() == 2);
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
 TEST_CASE("RegistrarActions deduplicates failed REGISTERs by UAS key and CSeq", "[registrar_actions]") {
     RegistrarAuthFixture registrar;
     const auto headers = authorization("Alice", "example.com", kWrongDigest);
@@ -368,16 +401,20 @@ TEST_CASE("RegistrarActions deduplicates failed REGISTERs by UAS key and CSeq", 
     }
     registrar.handle("ORIGINAL", 1, headers);
     REQUIRE(registrar.failure_count() == 1);
-    CHECK_FALSE(registrar.blocked());
+    CHECK_FALSE(registrar.ip_blocked());
 
     registrar.handle("original", 2, headers);
     registrar.handle("other", 1, headers);
     registrar.handle("other", 2, headers);
     CHECK(registrar.failure_count() == 4);
-    CHECK_FALSE(registrar.blocked());
+    CHECK_FALSE(registrar.ip_blocked());
     registrar.handle("other", 3, headers);
     CHECK(registrar.failure_count() == 5);
-    CHECK(registrar.blocked());
+    CHECK(registrar.handle("blocked", 1, headers, "Alice@example.com", 5070));
+    CHECK_FALSE(registrar.handle("challenge-after-pair-lock", 1, ""));
+    CHECK_FALSE(registrar.handle("case-sensitive", 1, authorization("alice", "example.com", kWrongDigest)));
+    CHECK(registrar.failure_count() == 6);
+    CHECK_FALSE(registrar.ip_blocked());
 }
 
 TEST_CASE("RegistrarActions counts matching failed REGISTERs separately per source IP", "[registrar_actions]") {
@@ -389,15 +426,15 @@ TEST_CASE("RegistrarActions counts matching failed REGISTERs separately per sour
         registrar.handle("shared", cseq, headers, "Alice@example.com", 5060, kSecondIp);
     }
 
-    CHECK_FALSE(registrar.blocked());
-    CHECK_FALSE(registrar.blocked(kSecondIp));
+    CHECK_FALSE(registrar.ip_blocked());
+    CHECK_FALSE(registrar.ip_blocked(kSecondIp));
 
     registrar.handle("shared", 5, headers);
-    CHECK(registrar.blocked());
-    CHECK_FALSE(registrar.blocked(kSecondIp));
+    CHECK(registrar.handle("pair-probe", 1, headers));
+    CHECK_FALSE(registrar.ip_blocked(kSecondIp));
 
     registrar.handle("shared", 5, headers, "Alice@example.com", 5060, kSecondIp);
-    CHECK(registrar.blocked(kSecondIp));
+    CHECK(registrar.handle("pair-probe", 1, headers, "Alice@example.com", 5060, kSecondIp));
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
@@ -408,10 +445,10 @@ TEST_CASE("RegistrarActions expires failed REGISTERs with binding sweeping disab
         registrar.handle("old", cseq, headers);
     }
     REQUIRE(registrar.failure_count() == 5);
-    REQUIRE(registrar.blocked());
+    REQUIRE(registrar.handle("pair-probe", 1, headers));
     const auto expiry = registrar.latest_failure_expiry();
 
-    registrar.handle("recent", 1, headers);
+    registrar.handle("recent", 1, authorization("Bob", "example.com", kWrongDigest));
     const auto recent_expiry = registrar.latest_failure_expiry();
     REQUIRE(recent_expiry > expiry);
 
@@ -419,13 +456,13 @@ TEST_CASE("RegistrarActions expires failed REGISTERs with binding sweeping disab
     CHECK(registrar.failure_count() >= 2);
     registrar.sweep_authentication(expiry);
     CHECK(registrar.failure_count() == 1);
-    CHECK(registrar.blocked());
+    CHECK(registrar.handle("pair-probe", 1, headers));
 
-    registrar.handle("recent", 1, headers);
+    registrar.handle("recent", 1, authorization("Bob", "example.com", kWrongDigest));
     CHECK(registrar.latest_failure_expiry() == recent_expiry);
     registrar.sweep_authentication(recent_expiry);
     CHECK(registrar.failure_count() == 0);
-    CHECK(registrar.blocked());
+    CHECK(registrar.handle("pair-probe", 1, headers));
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
@@ -434,11 +471,11 @@ TEST_CASE("RegistrarActions evicts the oldest failed REGISTER when the cache is 
     constexpr int kCapacity = 16384;
     const auto headers = authorization("Alice", "example.com", kWrongDigest);
     for (int cseq = 1; cseq <= kCapacity; ++cseq) {
-        registrar.handle("failure", cseq, headers);
+        registrar.handle("failure", cseq, headers, "Alice@example.com", 5060, std::format("2001:db8::{:x}", cseq));
     }
     REQUIRE(registrar.failure_count() == kCapacity);
     const auto last_expiry = registrar.latest_failure_expiry();
-    registrar.handle("failure", 1, headers);
+    registrar.handle("failure", 1, headers, "Alice@example.com", 5060, "2001:db8::1");
     CHECK(registrar.latest_failure_expiry() == last_expiry);
 
     registrar.handle("failure", kCapacity + 1, headers);
@@ -446,7 +483,7 @@ TEST_CASE("RegistrarActions evicts the oldest failed REGISTER when the cache is 
     REQUIRE(overflow_expiry > last_expiry);
     CHECK(registrar.failure_count() == kCapacity);
 
-    registrar.handle("failure", 1, headers);
+    registrar.handle("failure", 1, headers, "Alice@example.com", 5060, "2001:db8::1");
     CHECK(registrar.latest_failure_expiry() > overflow_expiry);
     registrar.sweep_authentication(overflow_expiry);
     CHECK(registrar.failure_count() == 1);
