@@ -8,7 +8,7 @@
 #include <boost/asio/io_context.hpp>
 #include <pjlib-util.h>
 
-#include "sip/registrar/register_auth_lockout_tracker.hpp"
+#include "sip/registrar/auth/register_auth_lockout_tracker.hpp"
 #include "sip/registrar/registrar_actions.hpp"
 #include "sip/registrar/users_store.hpp"
 

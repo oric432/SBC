@@ -12,7 +12,7 @@
 #include "sip/call/pj_context.hpp"
 #include "sip/registrar/binding_store.hpp"
 #include "sip/registrar/i_registration_sink.hpp"
-#include "sip/registrar/register_authenticator.hpp"
+#include "sip/registrar/auth/register_authenticator.hpp"
 
 namespace SbcEngine {
 

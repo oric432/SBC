@@ -13,7 +13,7 @@
 
 #include <pjsip.h>
 
-#include "sip/registrar/register_auth_lockout_tracker.hpp"
+#include "sip/registrar/auth/register_auth_lockout_tracker.hpp"
 
 namespace SbcEngine {
 
