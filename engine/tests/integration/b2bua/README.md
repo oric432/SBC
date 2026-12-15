@@ -20,7 +20,9 @@ the integration suite on an isolated loopback interface. The namespace
 provides `CAP_NET_RAW` for SIPp playback.
 
 The default run, including PR CI, covers REGISTER responses and lockout isolation.
-Run the silence, rolling-window, and lockout expiry checks separately with
+It also loads a custom IP-wide lockout threshold from TOML and verifies that
+REGISTER requests receive no response after lockout.
+Run the longer-running silence, rolling-window, and lockout expiry scenarios with
 `just test-b2bua -k register -m slow`. The production timers alone take about 16 minutes.
 
 The suite automatically runs the four `rtp_source_latching` cases. They
