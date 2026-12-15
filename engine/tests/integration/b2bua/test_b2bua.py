@@ -944,6 +944,19 @@ def register_first_29_failures(register_lockout_users, run_register_failures):
     return send_failures
 
 
+@pytest.mark.requires_stub
+@pytest.mark.parametrize(
+    "sbc_engine", [{"registrar.ip_lockout": {"failure_limit": 2}}],
+    indirect=True, scope="function", ids=["custom-ip-lockout"],
+)
+def test_b2bua_register_ip_lockout_threshold_from_toml(
+    sbc_engine, registered_user, run_register_failures, assert_register_silence
+):
+    run_register_failures(registered_user, 2)
+    assert_register_silence("challenge_blocked_by_custom_ip_lockout")
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
 @pytest.mark.slow
 @pytest.mark.requires_stub
 @_isolated_register_engine
