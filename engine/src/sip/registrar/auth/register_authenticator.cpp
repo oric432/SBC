@@ -168,6 +168,11 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
         return static_cast<char>(pj_tolower(byte));
     });
 
+    auto digest_response = credentials->response.slen > 0 ? to_std_string(credentials->response) : std::string{};
+    std::ranges::transform(digest_response, digest_response.begin(), [](unsigned char byte) {
+        return static_cast<char>(pj_tolower(byte));
+    });
+
     const auto now = std::chrono::steady_clock::now();
     sweep(now);
     // With stateless replies, cache failed REGISTERs so retransmitted requests count only once toward lockout.
@@ -175,12 +180,16 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
         FailedRegister{
             .key_ =
                 {
-                    // Matching PJSIP keys and CSeqs can come from different source IPs.
-                    .source_ip_ = std::move(source_ip),
+                    .account_ =
+                        {
+                            .source_ip_ = std::move(source_ip),
+                            .digest_username_ =
+                                credentials->username.slen > 0 ? to_std_string(credentials->username) : std::string{},
+                            .realm_ = realm,
+                        },
                     .transaction_key_ = std::move(owned_key),
                     .cseq_ = cseq->cseq,
-                    .digest_response_ =
-                        credentials->response.slen > 0 ? to_std_string(credentials->response) : std::string{},
+                    .digest_response_ = std::move(digest_response),
                 },
             .expires_at_ = now + kFailedRegisterWindow,
         });
@@ -190,14 +199,12 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
     if (failed_registers_.size() > kMaxFailedRegisters) {
         failed_registers_.pop_front();
     }
-    const auto& failed_source_ip = entry->key_.source_ip_;
+    const auto& account = entry->key_.account_;
+    const auto& failed_source_ip = account.source_ip_;
     if (ip_lockout_tracker_.record_failure(failed_source_ip, now)) {
         Log::sip()->warn("REGISTER authentication lockout started for source IP {}", failed_source_ip);
     }
-    if (credentials->username.slen > 0 &&
-        pair_lockout_tracker_.record_failure(
-            {.source_ip_ = failed_source_ip, .digest_username_ = to_std_string(credentials->username), .realm_ = realm},
-            now)) {
+    if (!account.digest_username_.empty() && pair_lockout_tracker_.record_failure(account, now)) {
         Log::sip()->warn("REGISTER authentication lockout started for an account at source IP {}", failed_source_ip);
     }
 }

@@ -39,7 +39,7 @@ private:
     void respond(pjsip_rx_data* rdata, int status_code, const std::string* challenge_realm = nullptr) const;
 
     struct FailedRegisterKey {
-        std::string source_ip_;
+        RegisterAuthAccountKey account_;
         std::string transaction_key_;
         int cseq_;
         std::string digest_response_;
@@ -49,8 +49,7 @@ private:
 
     struct FailedRegisterKeyHash {
         std::size_t operator()(const FailedRegisterKey& key) const noexcept {
-            std::size_t seed = 0;
-            boost::hash_combine(seed, key.source_ip_);
+            std::size_t seed = RegisterAuthAccountKeyHash{}(key.account_);
             boost::hash_combine(seed, key.transaction_key_);
             boost::hash_combine(seed, key.cseq_);
             boost::hash_combine(seed, key.digest_response_);

@@ -30,7 +30,7 @@ struct RegistrarActionsTestAccess {
         const RegisterAuthenticator::FailedRegister entry{
             .key_ =
                 {
-                    .source_ip_ = "192.0.2.1",
+                    .account_ = {.source_ip_ = "192.0.2.1", .digest_username_ = "Alice", .realm_ = "example.com"},
                     .transaction_key_ = "transaction",
                     .cseq_ = 1,
                     .digest_response_ = "first",
@@ -442,6 +442,23 @@ TEST_CASE("RegistrarActions excludes challenges and AOR mismatches from the fail
 
 TEST_CASE("REGISTER failure cache distinguishes Digest responses", "[registrar_actions]") {
     CHECK(RegistrarActionsTestAccess::cached_digest_response_count() == 2);
+}
+
+TEST_CASE("REGISTER failure cache distinguishes Digest usernames and local realms", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    registrar.handle("shared", 1, authorization("Alice", "example.com", kWrongDigest));
+    registrar.handle("shared", 1, authorization("alice", "example.com", kWrongDigest));
+    registrar.handle("shared", 1, authorization("Alice", "other.example", kWrongDigest), "Alice@other.example");
+
+    CHECK(registrar.failure_count() == 3);
+}
+
+TEST_CASE("REGISTER failure cache ignores Digest response casing", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    registrar.handle("shared", 1, authorization("Alice", "example.com", "abcdef00000000000000000000000000"));
+    registrar.handle("shared", 1, authorization("Alice", "example.com", "ABCDEF00000000000000000000000000"));
+
+    CHECK(registrar.failure_count() == 1);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
