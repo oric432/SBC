@@ -102,6 +102,10 @@ Each tracker holds up to 4,096 keys. When a tracker is full, failures for new ke
 counting once an expired entry frees a slot. Credential checks still apply to untracked
 sources and accounts, and existing lockouts remain in effect until they expire.
 
+The default SIP unit suite (`sip_tests`) covers the five-failure account threshold
+and the thirty-failure IP-wide threshold. To verify the five- and ten-minute lockout
+expiry timers against a running engine, see the [opt-in SIPp tests](tests/integration/b2bua/README.md#running).
+
 ## Route snapshot limits
 
 Each snapshot can contain up to 512 rules. Each rule ID, dial pattern, optional source user,
