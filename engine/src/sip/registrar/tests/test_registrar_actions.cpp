@@ -190,6 +190,32 @@ private:
 
 } // namespace
 
+TEST_CASE("UsersStore tracks enabled realms across snapshot replacements", "[registrar_actions]") {
+    UsersStore users;
+    CHECK_FALSE(users.is_local_domain("example.com"));
+    users.set_snapshot({
+        .users =
+            {
+                {.username = "Alice", .realm = "example.com", .ha1 = {}, .enabled = false},
+                {.username = "Bob", .realm = "example.com", .ha1 = {}},
+                {.username = "Carol", .realm = "removed.example", .ha1 = {}},
+            },
+    });
+    CHECK(users.is_local_domain("example.com"));
+    CHECK(users.is_local_domain("removed.example"));
+
+    users.set_snapshot({
+        .users =
+            {
+                {.username = "Bob", .realm = "example.com", .ha1 = {}, .enabled = false},
+                {.username = "Carol", .realm = "new.example", .ha1 = {}},
+            },
+    });
+    CHECK_FALSE(users.is_local_domain("example.com"));
+    CHECK_FALSE(users.is_local_domain("removed.example"));
+    CHECK(users.is_local_domain("new.example"));
+}
+
 TEST_CASE("RegistrarActions::should_mirror always mirrors a brand new binding", "[registrar_actions]") {
     const auto now = kEpoch + std::chrono::seconds(1000);
     const auto incoming = make_binding(now, std::chrono::seconds(3600), kEpoch);
