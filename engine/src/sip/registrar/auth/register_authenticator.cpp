@@ -23,7 +23,7 @@ constexpr RegisterAuthLockoutPolicy kIpLockoutPolicy{
     .lockout_duration_ = std::chrono::minutes{10},
     .capacity_ = 4096,
 };
-constexpr RegisterAuthLockoutPolicy kPairLockoutPolicy{
+constexpr RegisterAuthLockoutPolicy kAccountLockoutPolicy{
     .failure_limit_ = 5,
     .lockout_duration_ = std::chrono::minutes{5},
     .capacity_ = 4096,
@@ -89,7 +89,7 @@ RegisterAuthenticator::RegisterAuthenticator(PjContext* ctx, UsersStore* users_s
     : ctx_(ctx)
     , users_store_(users_store)
     , ip_lockout_tracker_(kIpLockoutPolicy)
-    , pair_lockout_tracker_(kPairLockoutPolicy) {
+    , account_lockout_tracker_(kAccountLockoutPolicy) {
     g_users_store = users_store;
 }
 
@@ -111,7 +111,7 @@ std::optional<std::string> RegisterAuthenticator::authenticate(pjsip_rx_data* rd
             respond(rdata, PJSIP_SC_FORBIDDEN);
             return std::nullopt;
         }
-        pair_lockout_tracker_.clear(
+        account_lockout_tracker_.clear(
             {.source_ip_ = extract_source_address(rdata), .digest_username_ = to_user, .realm_ = *realm});
         return make_aor(to_user, *realm);
     }
@@ -140,7 +140,7 @@ bool RegisterAuthenticator::is_locked_out(const pjsip_rx_data* rdata) const {
     const auto realm = local_domain(rdata);
     const auto* credentials = realm ? digest_credentials(rdata->msg_info.msg, *realm) : nullptr;
     return realm && credentials != nullptr && credentials->username.slen > 0 &&
-           pair_lockout_tracker_.is_blocked(
+           account_lockout_tracker_.is_blocked(
                {
                    .source_ip_ = std::move(source_ip),
                    .digest_username_ = to_std_string(credentials->username),
@@ -204,7 +204,7 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
     if (ip_lockout_tracker_.record_failure(failed_source_ip, now)) {
         Log::sip()->warn("REGISTER authentication lockout started for source IP {}", failed_source_ip);
     }
-    if (!account.digest_username_.empty() && pair_lockout_tracker_.record_failure(account, now)) {
+    if (!account.digest_username_.empty() && account_lockout_tracker_.record_failure(account, now)) {
         Log::sip()->warn("REGISTER authentication lockout started for an account at source IP {}", failed_source_ip);
     }
 }
@@ -278,7 +278,7 @@ void RegisterAuthenticator::sweep(std::chrono::steady_clock::time_point now) {
     // Throttle the full tracker scan because the SIP loop calls this on every poll.
     if (now >= next_lockout_sweep_) {
         ip_lockout_tracker_.sweep(now);
-        pair_lockout_tracker_.sweep(now);
+        account_lockout_tracker_.sweep(now);
         next_lockout_sweep_ = now + kFailedRegisterWindow;
     }
 }
