@@ -18,12 +18,14 @@
 namespace SbcEngine {
 
 struct PjContext;
+struct RegistrarSettings;
 class UsersStore;
 
 // Verifies local REGISTER credentials and owns failure tracking on the SIP thread.
 class RegisterAuthenticator {
 public:
     RegisterAuthenticator(PjContext* ctx, UsersStore* users_store);
+    void set_lockouts(const RegistrarSettings& settings);
 
     // Returns the authenticated AOR or sends the appropriate SIP response.
     [[nodiscard]] std::optional<std::string> authenticate(pjsip_rx_data* rdata);

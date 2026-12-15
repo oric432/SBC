@@ -7,6 +7,7 @@
 
 #include <pj/ctype.h>
 
+#include "core/settings.hpp"
 #include "core/utils/log.hpp"
 #include "sip/call/pj_context.hpp"
 #include "sip/registrar/users_store.hpp"
@@ -18,16 +19,15 @@ namespace {
 
 constexpr auto kFailedRegisterWindow = std::chrono::seconds{60};
 constexpr std::size_t kMaxFailedRegisters = 16384;
-constexpr RegisterAuthLockoutPolicy kIpLockoutPolicy{
-    .failure_limit_ = 30,
-    .lockout_duration_ = std::chrono::minutes{10},
-    .capacity_ = 4096,
-};
-constexpr RegisterAuthLockoutPolicy kAccountLockoutPolicy{
-    .failure_limit_ = 5,
-    .lockout_duration_ = std::chrono::minutes{5},
-    .capacity_ = 4096,
-};
+constexpr std::size_t kLockoutCapacity = 4096;
+
+RegisterAuthLockoutPolicy make_lockout_policy(const RegisterAuthLockoutSettings& settings) {
+    return {
+        .failure_limit_ = static_cast<std::size_t>(std::max(0, settings.failure_limit)),
+        .lockout_duration_ = std::chrono::seconds{std::max(0, settings.lockout_duration_s)},
+        .capacity_ = kLockoutCapacity,
+    };
+}
 
 std::string to_std_string(const pj_str_t& str) {
     return {str.ptr, static_cast<std::size_t>(str.slen)};
@@ -88,9 +88,15 @@ const pjsip_digest_credential* digest_credentials(const pjsip_msg* msg, const st
 RegisterAuthenticator::RegisterAuthenticator(PjContext* ctx, UsersStore* users_store)
     : ctx_(ctx)
     , users_store_(users_store)
-    , ip_lockout_tracker_(kIpLockoutPolicy)
-    , account_lockout_tracker_(kAccountLockoutPolicy) {
+    , ip_lockout_tracker_(make_lockout_policy(RegistrarSettings{}.ip_lockout))
+    , account_lockout_tracker_(make_lockout_policy(RegistrarSettings{}.account_lockout)) {
     g_users_store = users_store;
+}
+
+void RegisterAuthenticator::set_lockouts(const RegistrarSettings& settings) {
+    ip_lockout_tracker_ = RegisterAuthLockoutTracker<std::string>{make_lockout_policy(settings.ip_lockout)};
+    account_lockout_tracker_ = RegisterAuthLockoutTracker<RegisterAuthAccountKey, RegisterAuthAccountKeyHash>{
+        make_lockout_policy(settings.account_lockout)};
 }
 
 std::optional<std::string> RegisterAuthenticator::authenticate(pjsip_rx_data* rdata) {

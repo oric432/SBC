@@ -42,6 +42,7 @@ public:
     [[nodiscard]] bool is_locked_out(const pjsip_rx_data* rdata) const { return authenticator_.is_locked_out(rdata); }
 
     void handle(pjsip_rx_data* rdata);
+    void set_lockouts(const RegistrarSettings& settings) { authenticator_.set_lockouts(settings); }
     void set_registration_sink(IRegistrationSink* sink) { sink_ = sink; }
 
     // A single Asio timer requests periodic sweeps of BindingStore's expired

@@ -92,7 +92,10 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 ## REGISTER authentication lockout
 
 The registrar tracks failed REGISTER authentication in a sliding 60-second window.
-Five failures for the same source IP, case-sensitive Digest username, and local realm
+Set `failure_limit` and `lockout_duration_s` in `[registrar.account_lockout]` and
+`[registrar.ip_lockout]` to override the defaults. Negative values are treated as zero.
+A zero failure limit triggers on the first failure, and a zero duration expires immediately.
+By default, five failures for the same source IP, case-sensitive Digest username, and local realm
 trigger a five-minute lockout for that account at that IP. Thirty failures from one
 source IP trigger a ten-minute lockout for all REGISTERs from that IP. The engine
 silently drops locked requests before source rate limiting. A credential-free REGISTER from an unlocked IP can still receive a Digest

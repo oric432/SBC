@@ -8,6 +8,7 @@
 #include <boost/asio/io_context.hpp>
 #include <pjlib-util.h>
 
+#include "core/settings.hpp"
 #include "sip/registrar/auth/register_auth_lockout_tracker.hpp"
 #include "sip/registrar/registrar_actions.hpp"
 #include "sip/registrar/users_store.hpp"
@@ -19,6 +20,12 @@ namespace SbcEngine {
 struct RegistrarActionsTestAccess {
     static const RegisterAuthLockoutTracker<std::string>& tracker(const RegistrarActions& actions) {
         return actions.authenticator_.ip_lockout_tracker_;
+    }
+
+    static bool account_blocked_at(const RegistrarActions& actions, std::chrono::steady_clock::time_point now) {
+        return actions.authenticator_.account_lockout_tracker_.is_blocked(
+            {.source_ip_ = "192.0.2.1", .digest_username_ = "Alice", .realm_ = "example.com"},
+            now);
     }
 
     static std::chrono::steady_clock::time_point latest_failure_expiry(const RegistrarActions& actions) {
@@ -165,6 +172,16 @@ public:
         return RegistrarActionsTestAccess::tracker(actions_).is_blocked(
             std::string(source_ip),
             std::chrono::steady_clock::now());
+    }
+
+    void set_lockouts(const RegistrarSettings& settings) { actions_.set_lockouts(settings); }
+
+    [[nodiscard]] bool account_blocked_at(std::chrono::steady_clock::time_point now) const {
+        return RegistrarActionsTestAccess::account_blocked_at(actions_, now);
+    }
+
+    [[nodiscard]] bool ip_blocked_at(std::chrono::steady_clock::time_point now) const {
+        return RegistrarActionsTestAccess::tracker(actions_).is_blocked(std::string(kSourceIp), now);
     }
 
     [[nodiscard]] std::size_t failure_count() const { return RegistrarActionsTestAccess::failure_count(actions_); }
@@ -334,6 +351,41 @@ TEST_CASE("RegistrarActions tracks only failed local Digest credentials", "[regi
     registrar.handle("unknown-account", 1, authorization("Carol", "example.com", kWrongDigest));
     CHECK(registrar.failure_count() == 5);
     CHECK_FALSE(registrar.ip_blocked());
+}
+
+TEST_CASE("RegistrarActions applies custom REGISTER lockout policies", "[registrar_actions]") {
+    using namespace std::chrono_literals;
+    RegistrarAuthFixture registrar;
+    registrar.set_lockouts({
+        .ip_lockout = {.failure_limit = 3, .lockout_duration_s = 45},
+        .account_lockout = {.failure_limit = 2, .lockout_duration_s = 20},
+    });
+
+    const auto alice = authorization("Alice", "example.com", kWrongDigest);
+    CHECK_FALSE(registrar.handle("alice", 1, alice));
+    CHECK_FALSE(registrar.handle("alice", 2, alice));
+    CHECK(registrar.handle("alice", 3, alice));
+    CHECK_FALSE(registrar.ip_blocked());
+    CHECK_FALSE(registrar.handle("bob", 1, authorization("Bob", "example.com", kWrongDigest)));
+    CHECK(registrar.handle("challenge", 1, ""));
+
+    const auto now = std::chrono::steady_clock::now();
+    CHECK(registrar.account_blocked_at(now + 10s));
+    CHECK_FALSE(registrar.account_blocked_at(now + 20s));
+    CHECK(registrar.ip_blocked_at(now + 30s));
+    CHECK_FALSE(registrar.ip_blocked_at(now + 45s));
+}
+
+TEST_CASE("RegistrarActions clamps negative REGISTER lockout settings to zero", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    registrar.set_lockouts({
+        .ip_lockout = {.failure_limit = -1, .lockout_duration_s = 45},
+        .account_lockout = {.failure_limit = 1, .lockout_duration_s = -1},
+    });
+
+    CHECK_FALSE(registrar.handle("alice", 1, authorization("Alice", "example.com", kWrongDigest)));
+    CHECK(registrar.ip_blocked());
+    CHECK_FALSE(registrar.account_blocked_at(std::chrono::steady_clock::now()));
 }
 
 TEST_CASE("RegistrarActions updates bindings for the authenticated AOR", "[registrar_actions]") {

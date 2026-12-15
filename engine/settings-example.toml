@@ -57,3 +57,14 @@ max_expires_s = 120
 # How often to drop registrations that expired without an explicit
 # de-register. Set to 0 to disable sweeping.
 binding_sweep_interval_s = 60
+
+# Failed REGISTERs within 60 seconds trigger lockout. Negative values are treated as zero.
+# A zero limit triggers on the first failure, and a zero duration expires immediately.
+[registrar.ip_lockout]
+failure_limit = 30
+lockout_duration_s = 600
+
+# Applies per source IP, Digest username, and local realm.
+[registrar.account_lockout]
+failure_limit = 5
+lockout_duration_s = 300
