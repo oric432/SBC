@@ -241,7 +241,7 @@ TEST_CASE("Ingress rejections do not create transactions or calls", "[sip][rate-
     REQUIRE(stack.init(
         config,
         {.retry_after_s = kRetryAfter,
-         .exempt_cidrs = {},
+         .exempt_cidrs = {"127.0.0.3/32"},
          .invite = {.burst_capacity = 1, .requests_per_second = 0.0, .hard_burst_capacity = kHardBurst},
          .registration = {.burst_capacity = 6, .requests_per_second = 0.0, .hard_burst_capacity = 9}}));
 
@@ -413,6 +413,35 @@ TEST_CASE("Ingress rejections do not create transactions or calls", "[sip][rate-
     CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
     CHECK(calls.started_ == 1);
     CHECK(transaction_dispatches == 9);
+
+    boost::asio::ip::udp::socket ip_lockout_peer(io_context, {boost::asio::ip::make_address_v4("127.0.0.3"), 0});
+    ip_lockout_peer.non_blocking(true);
+    constexpr int kFailuresUntilIpLockout = 30;
+    const auto send_failed_register = [&](int attempt) {
+        const auto user = std::format("unknown-{}", attempt);
+        const auto authorization = std::format(
+            "Authorization: Digest username=\"{}\", realm=\"127.0.0.1\", nonce=\"test\", uri=\"sip:127.0.0.1\", "
+            "response=\"00000000000000000000000000000000\", algorithm=MD5\r\n",
+            user);
+        send_register(ip_lockout_peer, std::format("ip-failure-{}", attempt), user, authorization);
+        REQUIRE(receive_response(ip_lockout_peer).starts_with("SIP/2.0 403 "));
+    };
+    for (int attempt = 1; attempt < kFailuresUntilIpLockout; ++attempt) {
+        send_failed_register(attempt);
+    }
+    send_register(ip_lockout_peer, "challenge-before-ip-lockout", "bob", {});
+    REQUIRE(receive_response(ip_lockout_peer).starts_with("SIP/2.0 401 "));
+    send_failed_register(kFailuresUntilIpLockout);
+
+    const auto dispatches_before_locked_registers = transaction_dispatches;
+    send_register(ip_lockout_peer, "challenge-blocked-by-ip", "bob", {});
+    CHECK(receive_response(ip_lockout_peer).empty());
+    send_register(ip_lockout_peer, "digest-blocked-by-ip", "bob", kBadDigest);
+    CHECK(receive_response(ip_lockout_peer).empty());
+    CHECK(transaction_dispatches == dispatches_before_locked_registers);
+
+    send_register(other_peer, "challenge-from-unlocked-ip", "bob", {});
+    CHECK(receive_response(other_peer).starts_with("SIP/2.0 401 "));
 
     stack.set_router(nullptr);
     manager.purge_scheduled();
