@@ -59,7 +59,7 @@ max_expires_s = 120
 binding_sweep_interval_s = 60
 
 # Failed REGISTERs within 60 seconds trigger lockout. Negative values are treated as zero.
-# A zero limit triggers on the first failure, and a zero duration expires immediately.
+# A zero limit triggers on the first failure. `lockout_duration_s = 0` disables that lockout policy.
 [registrar.ip_lockout]
 failure_limit = 30
 lockout_duration_s = 600
