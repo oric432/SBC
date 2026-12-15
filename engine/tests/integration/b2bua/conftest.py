@@ -90,7 +90,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    config.addinivalue_line("markers", "slow: waits for production-duration timers")
+    config.addinivalue_line("markers", "slow: waits for SIPp receive timeouts or production-duration timers")
     config.addinivalue_line(
         "markers",
         "requires_backend: requires a real control-plane Backend instead of the websocket stub",
@@ -129,8 +129,22 @@ def other_registered_user(registered_user: SipUserFixture) -> SipUserFixture:
 
 
 @pytest.fixture(scope="session")
-def sip_users(request, registered_user: SipUserFixture, other_registered_user: SipUserFixture) -> list[SipUserFixture]:
-    users = [registered_user, other_registered_user]
+def register_lockout_users(registered_user, other_registered_user):
+    return [
+        registered_user,
+        other_registered_user,
+        *(SipUserFixture(f"lockout-user-{index}", registered_user.realm, "lockout-secret") for index in range(1, 5)),
+    ]
+
+
+@pytest.fixture(scope="session")
+def register_probe_user(registered_user):
+    return SipUserFixture("lockout-probe", registered_user.realm, "probe-secret")
+
+
+@pytest.fixture(scope="session")
+def sip_users(request, register_lockout_users, register_probe_user) -> list[SipUserFixture]:
+    users = [*register_lockout_users, register_probe_user]
     if request.config.getoption("--demo"):
         _provision_sip_users(request.config.getoption("--live-backend-url"), users)
     return users

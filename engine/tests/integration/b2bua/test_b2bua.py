@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -837,54 +838,178 @@ def test_b2bua_register_failures_age_out_of_rolling_window(sbc_engine, render_re
 
 
 @pytest.fixture
+def run_register_failures(render_register, run_sipp_register):
+    def run(user, count):
+        scenario = render_register(
+            f"{user.username}_wrong_password", user=user, password="wrong-password", expected_status=403
+        )
+        run_sipp_register(scenario, calls=count, rate=2, retransmit=False)
+
+    return run
+
+
+def _register_trace_messages(trace):
+    return re.findall(
+        r"^(?:REGISTER [^\n]+ SIP/2\.0|SIP/2\.0 [^\n]+)\n[^\n]+(?:\n[^\n]+)*",
+        trace.read_text(),
+        re.MULTILINE,
+    )
+
+
+@pytest.fixture
 def assert_register_silence(ports, render_register, run_sipp_register, tmp_path):
-    def assert_silence(name, **overrides):
-        probe = render_register(name, expect_silence=True, **overrides)
+    def assert_silence(name, *, authenticated_probe=False, authorization=None, **overrides):
+        if authorization is not None:
+            overrides["authorization"] = authorization
+        scenario = render_register(
+            name, expect_silence=True, authenticated_probe=authenticated_probe, **overrides
+        )
         trace = tmp_path / f"{name}-messages.log"
-        run_sipp_register(probe, source_port=ports.caller_port, message_file=trace, retransmit=False)
-        messages = trace.read_text()
-        assert len(re.findall(r"^REGISTER .* SIP/2\.0$", messages, re.MULTILINE)) == 1, messages
-        assert not re.search(r"^SIP/2\.0\s", messages, re.MULTILINE), messages
+        run_sipp_register(scenario, source_port=ports.caller_port, message_file=trace, retransmit=False)
+        messages = _register_trace_messages(trace)
+        requests = [message for message in messages if message.startswith("REGISTER ")]
+        assert len(requests) == (2 if authenticated_probe else 1), trace.read_text()
+        probe = requests[-1]
+        assert ("\nAuthorization:" in probe) == (authenticated_probe or authorization is not None), probe
+        probe_id = (_header_value(probe, "Call-ID"), _header_value(probe, "CSeq"))
+        responses = [
+            message for message in messages
+            if message.startswith("SIP/2.0 ")
+            and (_header_value(message, "Call-ID"), _header_value(message, "CSeq")) == probe_id
+        ]
+        assert not responses, trace.read_text()
 
     return assert_silence
 
 
+@pytest.fixture
+def prepare_register_authorization(render_register, run_sipp_register, tmp_path):
+    def prepare(user):
+        trace = tmp_path / "prelockout-challenge.log"
+        challenge = render_register("prelockout_challenge", user=user, challenge_only=True)
+        run_sipp_register(challenge, message_file=trace, retransmit=False)
+        (response,) = [message for message in _register_trace_messages(trace) if message.startswith("SIP/2.0 401 ")]
+        authenticate = _header_value(response, "WWW-Authenticate")
+        nonce = re.search(r'nonce="([^"]+)"', authenticate).group(1)
+        uri = f"sip:{user.realm}"
+        ha2 = hashlib.md5(f"REGISTER:{uri}".encode()).hexdigest()
+        digest = hashlib.md5(f"{user.ha1}:{nonce}:{ha2}".encode()).hexdigest()
+        return (
+            f'Digest username="{user.username}", realm="{user.realm}", nonce="{nonce}", '
+            f'uri="{uri}", response="{digest}", algorithm=MD5'
+        )
+
+    return prepare
+
+
 @pytest.mark.requires_stub
 @_isolated_register_engine
-def test_b2bua_register_lockout_source_ip(
-    sbc_engine, render_register, run_sipp_register, other_registered_user, assert_register_silence
+def test_b2bua_register_pair_lockout_leaves_other_users_eligible(
+    sbc_engine, registered_user, other_registered_user, render_register, run_sipp_register, run_register_failures
 ):
-    alice = render_register("alice_valid")
-    bob = render_register("bob_valid", user=other_registered_user)
-    wrong_password = render_register("alice_wrong_password", password="wrong-password", expected_status=403)
-    bob_wrong_password = render_register(
-        "bob_wrong_password", user=other_registered_user, password="wrong-password", expected_status=403
-    )
-    other_ip = "127.0.0.2"
+    run_register_failures(registered_user, 5)
+    run_sipp_register(render_register("fresh_challenge_after_pair_lockout", challenge_only=True), retransmit=False)
+    run_sipp_register(render_register("bob_valid_after_alice_lockout", user=other_registered_user))
 
-    run_sipp_register(wrong_password, calls=4)
-    run_sipp_register(bob_wrong_password)
 
-    assert_register_silence("blocked_from_different_port")
-    run_sipp_register(bob, source_ip=other_ip)
-    assert_register_silence("blocked_other_username", user=other_registered_user)
-    run_sipp_register(alice, source_ip=other_ip)
+@pytest.mark.requires_stub
+@_isolated_register_engine
+def test_b2bua_register_success_clears_pair_history(
+    sbc_engine, registered_user, render_register, run_sipp_register, run_register_failures
+):
+    run_register_failures(registered_user, 4)
+    run_sipp_register(render_register("alice_first_success"))
+    run_register_failures(registered_user, 4)
+    run_sipp_register(render_register("alice_second_success"))
 
 
 @pytest.mark.slow
 @pytest.mark.requires_stub
 @_isolated_register_engine
-def test_b2bua_register_lockout_expiry(sbc_engine, render_register, run_sipp_register, assert_register_silence):
-    wrong_password = render_register("wrong_password", password="wrong-password", expected_status=403)
-    run_sipp_register(wrong_password, calls=4)
-    before_fifth_failure = time.monotonic()
-    run_sipp_register(wrong_password)
-    after_fifth_failure = time.monotonic()
+def test_b2bua_register_fifth_failure_blocks_pair(
+    sbc_engine, registered_user, render_register, run_sipp_register, run_register_failures, assert_register_silence
+):
+    run_register_failures(registered_user, 5)
+    assert_register_silence("alice_blocked_from_different_port", authenticated_probe=True)
+    run_sipp_register(render_register("alice_valid_from_other_ip"), source_ip="127.0.0.2")
 
-    time.sleep(max(0, before_fifth_failure + 295 - time.monotonic()))
-    assert_register_silence("blocked_shortly_before_expiry")
-    time.sleep(max(0, after_fifth_failure + 301 - time.monotonic()))
-    run_sipp_register(render_register("valid_after_lockout_expiry"))
+
+@pytest.fixture
+def register_first_29_failures(register_lockout_users, run_register_failures):
+    def send_failures():
+        for user in register_lockout_users[1:]:
+            run_register_failures(user, 5)
+        run_register_failures(register_lockout_users[0], 4)
+
+    return send_failures
+
+
+@pytest.mark.slow
+@pytest.mark.requires_stub
+@_isolated_register_engine
+def test_b2bua_register_thirtieth_failure_blocks_source_ip(
+    sbc_engine, registered_user, register_probe_user, render_register, run_sipp_register, run_register_failures,
+    register_first_29_failures, prepare_register_authorization, assert_register_silence,
+):
+    register_first_29_failures()
+    # Use an account with no pair history so the authenticated probe isolates the IP policy.
+    authorization = prepare_register_authorization(register_probe_user)
+    run_register_failures(registered_user, 1)
+    assert_register_silence("challenge_blocked_by_ip")
+    assert_register_silence("valid_digest_blocked_by_ip", user=register_probe_user, authorization=authorization)
+    valid = render_register("valid_from_other_ip", user=register_probe_user, authorization=authorization)
+    run_sipp_register(valid, source_ip="127.0.0.2")
+
+
+@pytest.mark.slow
+@pytest.mark.requires_stub
+@_isolated_register_engine
+def test_b2bua_register_success_preserves_ip_history(
+    sbc_engine, registered_user, render_register, run_sipp_register, run_register_failures,
+    register_first_29_failures, assert_register_silence,
+):
+    register_first_29_failures()
+    run_sipp_register(render_register("alice_valid_after_29_failures"))
+    run_register_failures(registered_user, 1)
+    assert_register_silence("challenge_blocked_after_success")
+
+
+@pytest.fixture
+def assert_register_lockout_expiry(
+    registered_user, render_register, run_sipp_register, run_register_failures, assert_register_silence
+):
+    def assert_expiry(duration, *, authenticated_probe):
+        before_failure = time.monotonic()
+        run_register_failures(registered_user, 1)
+        after_failure = time.monotonic()
+
+        time.sleep(max(0, before_failure + duration - 5 - time.monotonic()))
+        assert_register_silence("blocked_shortly_before_expiry", authenticated_probe=authenticated_probe)
+        time.sleep(max(0, after_failure + duration + 1 - time.monotonic()))
+        scenario = render_register("register_after_lockout_expiry", challenge_only=not authenticated_probe)
+        run_sipp_register(scenario, retransmit=False)
+
+    return assert_expiry
+
+
+@pytest.mark.slow
+@pytest.mark.requires_stub
+@_isolated_register_engine
+def test_b2bua_register_pair_lockout_expiry(
+    sbc_engine, registered_user, run_register_failures, assert_register_lockout_expiry
+):
+    run_register_failures(registered_user, 4)
+    assert_register_lockout_expiry(300, authenticated_probe=True)
+
+
+@pytest.mark.slow
+@pytest.mark.requires_stub
+@_isolated_register_engine
+def test_b2bua_register_ip_lockout_expiry(
+    sbc_engine, register_first_29_failures, assert_register_lockout_expiry
+):
+    register_first_29_failures()
+    assert_register_lockout_expiry(600, authenticated_probe=False)
 
 
 def test_b2bua_refer_rejected_by_peer(sbc_engine, render_scenario, run_sipp_pair):

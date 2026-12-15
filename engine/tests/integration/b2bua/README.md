@@ -19,9 +19,9 @@ it then uses Linux user and network namespaces (`unshare` and `ip`) to run
 the integration suite on an isolated loopback interface. The namespace
 provides `CAP_NET_RAW` for SIPp playback.
 
-The default run, including PR CI, covers immediate REGISTER lockout behavior.
-Run the rolling-window and lockout expiry checks separately with
-`just test-b2bua -m slow`. They take just over six minutes.
+The default run, including PR CI, covers REGISTER responses and lockout isolation.
+Run the silence, rolling-window, and lockout expiry checks separately with
+`just test-b2bua -k register -m slow`. The production timers alone take about 16 minutes.
 
 The suite automatically runs the four `rtp_source_latching` cases. They
 cover source IP and port rejection, re-latching after inactive hold, and

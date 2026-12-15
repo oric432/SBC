@@ -647,6 +647,41 @@ TEST_CASE("REGISTER auth tracks Digest usernames independently within each sourc
     CHECK_FALSE(accounts.is_blocked(alice, deadline));
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("REGISTER auth pair and IP lockouts keep independent deadlines", "[register_auth_lockout]") {
+    using namespace std::chrono_literals;
+    RegisterAuthLockoutTracker<std::string> ips({.failure_limit_ = 30, .lockout_duration_ = 10min, .capacity_ = 1});
+    RegisterAuthLockoutTracker<RegisterAuthAccountKey, RegisterAuthAccountKeyHash> pairs(
+        {.failure_limit_ = 5, .lockout_duration_ = 5min, .capacity_ = 1});
+    const RegisterAuthAccountKey alice{.source_ip_ = "192.0.2.1", .digest_username_ = "alice"};
+    const RegisterAuthAccountKey bob{.source_ip_ = "192.0.2.1", .digest_username_ = "bob"};
+
+    for (int failure = 0; failure < 5; ++failure) {
+        pairs.record_failure(alice, kEpoch);
+        ips.record_failure(alice.source_ip_, kEpoch);
+    }
+    const auto ip_lockout_start = kEpoch + 1s;
+    for (int failure = 5; failure < 30; ++failure) {
+        ips.record_failure(alice.source_ip_, ip_lockout_start);
+    }
+
+    const auto tick = std::chrono::steady_clock::duration{1};
+    const auto pair_deadline = kEpoch + 5min;
+    const auto ip_deadline = ip_lockout_start + 10min;
+    CHECK_FALSE(pairs.record_failure(alice, pair_deadline - tick));
+    CHECK(pairs.is_blocked(alice, pair_deadline - tick));
+    CHECK_FALSE(pairs.is_blocked(alice, pair_deadline));
+    CHECK(ips.is_blocked(alice.source_ip_, pair_deadline));
+
+    for (int failure = 0; failure < 5; ++failure) {
+        pairs.record_failure(bob, pair_deadline);
+    }
+    CHECK(pairs.is_blocked(bob, pair_deadline));
+    CHECK_FALSE(ips.record_failure(alice.source_ip_, ip_deadline - tick));
+    CHECK(ips.is_blocked(alice.source_ip_, ip_deadline - tick));
+    CHECK_FALSE(ips.is_blocked(alice.source_ip_, ip_deadline));
+}
+
 TEST_CASE("REGISTER auth clears only the specified key", "[register_auth_lockout]") {
     RegisterAuthLockoutTracker<RegisterAuthAccountKey, RegisterAuthAccountKeyHash> tracker(
         {.failure_limit_ = 2, .lockout_duration_ = std::chrono::minutes{1}, .capacity_ = 2});
