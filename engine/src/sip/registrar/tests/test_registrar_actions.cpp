@@ -17,7 +17,7 @@
 namespace SbcEngine {
 
 struct RegistrarActionsTestAccess {
-    static const RegisterAuthLockoutTracker& tracker(const RegistrarActions& actions) {
+    static const RegisterAuthLockoutTracker<std::string>& tracker(const RegistrarActions& actions) {
         return actions.authenticator_.auth_lockout_tracker_;
     }
 
@@ -54,6 +54,11 @@ struct RegistrarActionsTestAccess {
 namespace {
 
 constexpr auto kEpoch = std::chrono::steady_clock::time_point{};
+constexpr RegisterAuthLockoutPolicy kIpLockoutPolicy{
+    .failure_limit_ = 5,
+    .lockout_duration_ = std::chrono::minutes{5},
+    .capacity_ = 4096,
+};
 
 Binding make_binding(
     std::chrono::steady_clock::time_point refreshed_at,
@@ -450,7 +455,7 @@ TEST_CASE("RegistrarActions evicts the oldest failed REGISTER when the cache is 
 }
 
 TEST_CASE("REGISTER auth capacity preserves existing histories and reclaims expired slots", "[register_auth_lockout]") {
-    RegisterAuthLockoutTracker tracker;
+    RegisterAuthLockoutTracker<std::string> tracker(kIpLockoutPolicy);
     for (int failure = 0; failure < 5; ++failure) {
         tracker.record_failure("192.0.2.1", kEpoch);
     }
@@ -475,7 +480,7 @@ TEST_CASE("REGISTER auth capacity preserves existing histories and reclaims expi
 }
 
 TEST_CASE("REGISTER auth lockout starts on the fifth failure and lasts five minutes", "[register_auth_lockout]") {
-    RegisterAuthLockoutTracker tracker;
+    RegisterAuthLockoutTracker<std::string> tracker(kIpLockoutPolicy);
     for (int failure = 0; failure < 4; ++failure) {
         tracker.record_failure("192.0.2.1", kEpoch);
         CHECK_FALSE(tracker.is_blocked("192.0.2.1", kEpoch));
@@ -492,7 +497,7 @@ TEST_CASE("REGISTER auth lockout starts on the fifth failure and lasts five minu
 TEST_CASE(
     "REGISTER auth retries during lockout preserve the deadline and fresh failure count",
     "[register_auth_lockout]") {
-    RegisterAuthLockoutTracker tracker;
+    RegisterAuthLockoutTracker<std::string> tracker(kIpLockoutPolicy);
     for (int failure = 0; failure < 5; ++failure) {
         tracker.record_failure("192.0.2.1", kEpoch);
     }
@@ -515,7 +520,7 @@ TEST_CASE(
 }
 
 TEST_CASE("REGISTER auth failures age out at exactly 60 seconds", "[register_auth_lockout]") {
-    RegisterAuthLockoutTracker tracker;
+    RegisterAuthLockoutTracker<std::string> tracker(kIpLockoutPolicy);
     tracker.record_failure("192.0.2.1", kEpoch);
     const auto window_end = kEpoch + std::chrono::seconds{60};
     for (int failure = 0; failure < 4; ++failure) {
@@ -529,7 +534,7 @@ TEST_CASE("REGISTER auth failures age out at exactly 60 seconds", "[register_aut
 }
 
 TEST_CASE("REGISTER auth failure counts are independent for source IPs", "[register_auth_lockout]") {
-    RegisterAuthLockoutTracker tracker;
+    RegisterAuthLockoutTracker<std::string> tracker(kIpLockoutPolicy);
     for (const auto* source_ip : {"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5"}) {
         tracker.record_failure(source_ip, kEpoch);
     }
@@ -538,7 +543,7 @@ TEST_CASE("REGISTER auth failure counts are independent for source IPs", "[regis
 }
 
 TEST_CASE("REGISTER auth sweep preserves active lockouts and recent failures", "[register_auth_lockout]") {
-    RegisterAuthLockoutTracker tracker;
+    RegisterAuthLockoutTracker<std::string> tracker(kIpLockoutPolicy);
     const auto sweep_at = kEpoch + std::chrono::seconds{60};
     for (int failure = 0; failure < 5; ++failure) {
         tracker.record_failure("192.0.2.1", kEpoch);
@@ -558,7 +563,7 @@ TEST_CASE("REGISTER auth sweep preserves active lockouts and recent failures", "
 }
 
 TEST_CASE("REGISTER auth sweep allows expired keys to start fresh", "[register_auth_lockout]") {
-    RegisterAuthLockoutTracker tracker;
+    RegisterAuthLockoutTracker<std::string> tracker(kIpLockoutPolicy);
     const auto sweep_at = kEpoch + std::chrono::minutes{5};
     for (int failure = 0; failure < 5; ++failure) {
         tracker.record_failure("192.0.2.1", kEpoch);
@@ -578,6 +583,73 @@ TEST_CASE("REGISTER auth sweep allows expired keys to start fresh", "[register_a
         tracker.record_failure(source_ip, sweep_at);
         CHECK(tracker.is_blocked(source_ip, sweep_at));
     }
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("REGISTER auth tracks Digest usernames independently within each source IP", "[register_auth_lockout]") {
+    RegisterAuthLockoutTracker<std::string> ips(kIpLockoutPolicy);
+    RegisterAuthLockoutTracker<RegisterAuthAccountKey, RegisterAuthAccountKeyHash> accounts(
+        {.failure_limit_ = 2, .lockout_duration_ = std::chrono::seconds{30}, .capacity_ = 3});
+    const RegisterAuthAccountKey alice{.source_ip_ = "192.0.2.1", .digest_username_ = "Alice"};
+    const RegisterAuthAccountKey bob{.source_ip_ = "192.0.2.1", .digest_username_ = "Bob"};
+    const RegisterAuthAccountKey remote_alice{.source_ip_ = "192.0.2.2", .digest_username_ = "Alice"};
+
+    for (const auto& key : {alice, bob, remote_alice}) {
+        CHECK_FALSE(accounts.record_failure(key, kEpoch));
+        CHECK_FALSE(ips.record_failure(key.source_ip_, kEpoch));
+    }
+    CHECK(accounts.record_failure(alice, kEpoch));
+    CHECK_FALSE(accounts.is_blocked(bob, kEpoch));
+    CHECK_FALSE(accounts.is_blocked(remote_alice, kEpoch));
+    CHECK_FALSE(ips.is_blocked(alice.source_ip_, kEpoch));
+
+    const auto deadline = kEpoch + std::chrono::seconds{30};
+    const auto before_deadline = deadline - std::chrono::steady_clock::duration{1};
+    CHECK_FALSE(accounts.record_failure(alice, before_deadline));
+    CHECK(accounts.is_blocked(alice, before_deadline));
+    CHECK_FALSE(accounts.is_blocked(alice, deadline));
+}
+
+TEST_CASE("REGISTER auth clears only the specified key", "[register_auth_lockout]") {
+    RegisterAuthLockoutTracker<RegisterAuthAccountKey, RegisterAuthAccountKeyHash> tracker(
+        {.failure_limit_ = 2, .lockout_duration_ = std::chrono::minutes{1}, .capacity_ = 2});
+    const RegisterAuthAccountKey alice{.source_ip_ = "192.0.2.1", .digest_username_ = "Alice"};
+    const RegisterAuthAccountKey bob{.source_ip_ = "192.0.2.1", .digest_username_ = "Bob"};
+    tracker.record_failure(alice, kEpoch);
+    tracker.record_failure(bob, kEpoch);
+
+    tracker.clear(alice);
+    CHECK_FALSE(tracker.record_failure(alice, kEpoch));
+    CHECK(tracker.record_failure(bob, kEpoch));
+    CHECK(tracker.record_failure(alice, kEpoch));
+
+    tracker.clear(alice);
+    CHECK_FALSE(tracker.is_blocked(alice, kEpoch));
+    CHECK(tracker.is_blocked(bob, kEpoch));
+}
+
+TEST_CASE(
+    "REGISTER auth capacity reclaims a lockout that expires before the failure window",
+    "[register_auth_lockout]") {
+    RegisterAuthLockoutTracker<RegisterAuthAccountKey, RegisterAuthAccountKeyHash> tracker(
+        {.failure_limit_ = 2, .lockout_duration_ = std::chrono::seconds{10}, .capacity_ = 2});
+    const RegisterAuthAccountKey alice{.source_ip_ = "192.0.2.1", .digest_username_ = "Alice"};
+    const RegisterAuthAccountKey bob{.source_ip_ = "192.0.2.1", .digest_username_ = "Bob"};
+    const RegisterAuthAccountKey carol{.source_ip_ = "192.0.2.1", .digest_username_ = "Carol"};
+    tracker.record_failure(alice, kEpoch);
+    tracker.record_failure(bob, kEpoch);
+    tracker.sweep(kEpoch);
+
+    CHECK(tracker.record_failure(alice, kEpoch));
+    const auto later = kEpoch + std::chrono::seconds{1};
+    CHECK(tracker.record_failure(bob, later));
+    tracker.record_failure(carol, later);
+    CHECK_FALSE(tracker.is_blocked(carol, later));
+
+    const auto deadline = kEpoch + std::chrono::seconds{10};
+    CHECK_FALSE(tracker.record_failure(carol, deadline));
+    CHECK(tracker.record_failure(carol, deadline));
+    CHECK(tracker.is_blocked(bob, deadline));
 }
 
 } // namespace SbcEngine

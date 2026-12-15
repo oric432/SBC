@@ -18,6 +18,11 @@ namespace {
 
 constexpr auto kFailedRegisterWindow = std::chrono::seconds{60};
 constexpr std::size_t kMaxFailedRegisters = 16384;
+constexpr RegisterAuthLockoutPolicy kIpLockoutPolicy{
+    .failure_limit_ = 5,
+    .lockout_duration_ = std::chrono::minutes{5},
+    .capacity_ = 4096,
+};
 
 std::string to_std_string(const pj_str_t& str) {
     return {str.ptr, static_cast<std::size_t>(str.slen)};
@@ -82,7 +87,8 @@ bool can_record_auth_failure(const pjsip_rx_data& rdata, const pjsip_digest_cred
 
 RegisterAuthenticator::RegisterAuthenticator(PjContext* ctx, UsersStore* users_store)
     : ctx_(ctx)
-    , users_store_(users_store) {
+    , users_store_(users_store)
+    , auth_lockout_tracker_(kIpLockoutPolicy) {
     g_users_store = users_store;
 }
 
@@ -162,7 +168,10 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
     if (failed_registers_.size() > kMaxFailedRegisters) {
         failed_registers_.pop_front();
     }
-    auth_lockout_tracker_.record_failure(entry->key_.source_ip_, now);
+    const auto& source_ip = entry->key_.source_ip_;
+    if (auth_lockout_tracker_.record_failure(source_ip, now)) {
+        Log::sip()->warn("REGISTER authentication lockout started for source IP {}", source_ip);
+    }
 }
 
 std::optional<std::string> RegisterAuthenticator::local_domain(const pjsip_rx_data* rdata) const {
