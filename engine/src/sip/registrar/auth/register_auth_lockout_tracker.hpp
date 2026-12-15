@@ -18,6 +18,7 @@ struct RegisterAuthLockoutPolicy {
 struct RegisterAuthAccountKey {
     std::string source_ip_;
     std::string digest_username_;
+    std::string realm_;
 
     bool operator==(const RegisterAuthAccountKey&) const = default;
 };

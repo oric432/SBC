@@ -92,15 +92,15 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 ## REGISTER authentication lockout
 
 The registrar tracks failed REGISTER authentication in a sliding 60-second window.
-Five failures for a source IP and case-sensitive Digest username trigger a five-minute
-lockout for that pair. Thirty failures from one source IP trigger a ten-minute lockout
-for all REGISTERs from that IP. The engine silently drops locked requests before source
-rate limiting. A credential-free REGISTER from an unlocked IP can still receive a Digest
+Five failures for the same source IP, case-sensitive Digest username, and local realm
+trigger a five-minute lockout for that account at that IP. Thirty failures from one
+source IP trigger a ten-minute lockout for all REGISTERs from that IP. The engine
+silently drops locked requests before source rate limiting. A credential-free REGISTER from an unlocked IP can still receive a Digest
 challenge. The `[sip.source_rate_limit]` setting `exempt_cidrs` bypasses rate limiting only.
 
 Each tracker holds up to 4,096 keys. When a tracker is full, failures for new keys begin
 counting once an expired entry frees a slot. Credential checks still apply to untracked
-sources and pairs, and existing lockouts remain in effect until they expire.
+sources and accounts, and existing lockouts remain in effect until they expire.
 
 ## Route snapshot limits
 

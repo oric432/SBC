@@ -17,6 +17,7 @@ std::size_t RegisterAuthAccountKeyHash::operator()(const RegisterAuthAccountKey&
     std::size_t seed = 0;
     boost::hash_combine(seed, key.source_ip_);
     boost::hash_combine(seed, key.digest_username_);
+    boost::hash_combine(seed, key.realm_);
     return seed;
 }
 

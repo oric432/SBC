@@ -79,6 +79,7 @@ Binding make_binding(
 constexpr std::string_view kSourceIp = "192.0.2.1";
 constexpr std::string_view kWrongDigest = "00000000000000000000000000000000";
 constexpr std::string_view kValidDigest = "b82f15ad271d0baf70bc639d3a26243b";
+constexpr std::string_view kOtherRealmValidDigest = "31a8dafd6ed6ca73cf8e55b503cb022d";
 
 std::string authorization(
     std::string_view username,
@@ -102,8 +103,13 @@ public:
         REQUIRE(pjlib_util_init() == PJ_SUCCESS);
         pj_caching_pool_init(&caching_pool_, &pj_pool_factory_default_policy, 0);
         REQUIRE(pjsip_endpt_create(&caching_pool_.factory, "registrar_test", &endpoint_) == PJ_SUCCESS);
-        users_.set_snapshot(
-            {.users = {{.username = "Alice", .realm = "example.com", .ha1 = "d57d64789440163c3141fca252a7d1b7"}}});
+        users_.set_snapshot({
+            .users =
+                {
+                    {.username = "Alice", .realm = "example.com", .ha1 = "d57d64789440163c3141fca252a7d1b7"},
+                    {.username = "Alice", .realm = "other.example", .ha1 = "5c394352531a1712226c6fc34a27bcdc"},
+                },
+        });
     }
 
     ~RegistrarAuthFixture() {
@@ -373,6 +379,26 @@ TEST_CASE("REGISTER success clears only its pair history and preserves failure d
     CHECK(registrar.failure_count() == 30);
 }
 
+TEST_CASE("REGISTER lockout and successful authentication are scoped to the account realm", "[registrar_actions]") {
+    RegistrarAuthFixture registrar;
+    const auto wrong_credentials = authorization("Alice", "example.com", kWrongDigest);
+    const auto other_realm_registration =
+        authorization("Alice", "other.example", kOtherRealmValidDigest) + "Contact: <sip:Alice@192.0.2.1>\r\n";
+    for (int cseq = 1; cseq <= 4; ++cseq) {
+        registrar.handle("wrong", cseq, wrong_credentials);
+    }
+
+    registrar.handle("other-realm", 1, other_realm_registration, "Alice@other.example");
+    CHECK(registrar.live_bindings("Alice@other.example").size() == 1);
+
+    registrar.handle("wrong", 5, wrong_credentials);
+    CHECK(registrar.handle("locked", 1, authorization("Alice", "example.com", kValidDigest)));
+    CHECK_FALSE(registrar.handle("other-realm", 2, other_realm_registration, "Alice@other.example"));
+    const auto bindings = registrar.live_bindings("Alice@other.example");
+    REQUIRE(bindings.size() == 1);
+    CHECK(bindings.front().cseq_ == 2);
+}
+
 TEST_CASE("RegistrarActions excludes challenges and AOR mismatches from the failure threshold", "[registrar_actions]") {
     RegistrarAuthFixture registrar;
     const std::string contact = "Contact: <sip:Alice@192.0.2.1>\r\n";
@@ -627,9 +653,13 @@ TEST_CASE("REGISTER auth tracks Digest usernames independently within each sourc
     RegisterAuthLockoutTracker<std::string> ips(kIpLockoutPolicy);
     RegisterAuthLockoutTracker<RegisterAuthAccountKey, RegisterAuthAccountKeyHash> accounts(
         {.failure_limit_ = 2, .lockout_duration_ = std::chrono::seconds{30}, .capacity_ = 3});
-    const RegisterAuthAccountKey alice{.source_ip_ = "192.0.2.1", .digest_username_ = "Alice"};
-    const RegisterAuthAccountKey bob{.source_ip_ = "192.0.2.1", .digest_username_ = "Bob"};
-    const RegisterAuthAccountKey remote_alice{.source_ip_ = "192.0.2.2", .digest_username_ = "Alice"};
+    const RegisterAuthAccountKey alice{.source_ip_ = "192.0.2.1", .digest_username_ = "Alice", .realm_ = "example.com"};
+    const RegisterAuthAccountKey bob{.source_ip_ = "192.0.2.1", .digest_username_ = "Bob", .realm_ = "example.com"};
+    const RegisterAuthAccountKey remote_alice{
+        .source_ip_ = "192.0.2.2",
+        .digest_username_ = "Alice",
+        .realm_ = "example.com",
+    };
 
     for (const auto& key : {alice, bob, remote_alice}) {
         CHECK_FALSE(accounts.record_failure(key, kEpoch));
@@ -653,8 +683,8 @@ TEST_CASE("REGISTER auth pair and IP lockouts keep independent deadlines", "[reg
     RegisterAuthLockoutTracker<std::string> ips({.failure_limit_ = 30, .lockout_duration_ = 10min, .capacity_ = 1});
     RegisterAuthLockoutTracker<RegisterAuthAccountKey, RegisterAuthAccountKeyHash> pairs(
         {.failure_limit_ = 5, .lockout_duration_ = 5min, .capacity_ = 1});
-    const RegisterAuthAccountKey alice{.source_ip_ = "192.0.2.1", .digest_username_ = "alice"};
-    const RegisterAuthAccountKey bob{.source_ip_ = "192.0.2.1", .digest_username_ = "bob"};
+    const RegisterAuthAccountKey alice{.source_ip_ = "192.0.2.1", .digest_username_ = "alice", .realm_ = "example.com"};
+    const RegisterAuthAccountKey bob{.source_ip_ = "192.0.2.1", .digest_username_ = "bob", .realm_ = "example.com"};
 
     for (int failure = 0; failure < 5; ++failure) {
         pairs.record_failure(alice, kEpoch);
@@ -685,8 +715,8 @@ TEST_CASE("REGISTER auth pair and IP lockouts keep independent deadlines", "[reg
 TEST_CASE("REGISTER auth clears only the specified key", "[register_auth_lockout]") {
     RegisterAuthLockoutTracker<RegisterAuthAccountKey, RegisterAuthAccountKeyHash> tracker(
         {.failure_limit_ = 2, .lockout_duration_ = std::chrono::minutes{1}, .capacity_ = 2});
-    const RegisterAuthAccountKey alice{.source_ip_ = "192.0.2.1", .digest_username_ = "Alice"};
-    const RegisterAuthAccountKey bob{.source_ip_ = "192.0.2.1", .digest_username_ = "Bob"};
+    const RegisterAuthAccountKey alice{.source_ip_ = "192.0.2.1", .digest_username_ = "Alice", .realm_ = "example.com"};
+    const RegisterAuthAccountKey bob{.source_ip_ = "192.0.2.1", .digest_username_ = "Bob", .realm_ = "example.com"};
     tracker.record_failure(alice, kEpoch);
     tracker.record_failure(bob, kEpoch);
 
@@ -705,9 +735,9 @@ TEST_CASE(
     "[register_auth_lockout]") {
     RegisterAuthLockoutTracker<RegisterAuthAccountKey, RegisterAuthAccountKeyHash> tracker(
         {.failure_limit_ = 2, .lockout_duration_ = std::chrono::seconds{10}, .capacity_ = 2});
-    const RegisterAuthAccountKey alice{.source_ip_ = "192.0.2.1", .digest_username_ = "Alice"};
-    const RegisterAuthAccountKey bob{.source_ip_ = "192.0.2.1", .digest_username_ = "Bob"};
-    const RegisterAuthAccountKey carol{.source_ip_ = "192.0.2.1", .digest_username_ = "Carol"};
+    const RegisterAuthAccountKey alice{.source_ip_ = "192.0.2.1", .digest_username_ = "Alice", .realm_ = "example.com"};
+    const RegisterAuthAccountKey bob{.source_ip_ = "192.0.2.1", .digest_username_ = "Bob", .realm_ = "example.com"};
+    const RegisterAuthAccountKey carol{.source_ip_ = "192.0.2.1", .digest_username_ = "Carol", .realm_ = "example.com"};
     tracker.record_failure(alice, kEpoch);
     tracker.record_failure(bob, kEpoch);
     tracker.sweep(kEpoch);

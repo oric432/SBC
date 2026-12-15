@@ -111,7 +111,8 @@ std::optional<std::string> RegisterAuthenticator::authenticate(pjsip_rx_data* rd
             respond(rdata, PJSIP_SC_FORBIDDEN);
             return std::nullopt;
         }
-        pair_lockout_tracker_.clear({.source_ip_ = extract_source_address(rdata), .digest_username_ = to_user});
+        pair_lockout_tracker_.clear(
+            {.source_ip_ = extract_source_address(rdata), .digest_username_ = to_user, .realm_ = *realm});
         return make_aor(to_user, *realm);
     }
     if (status == PJSIP_EAUTHNOAUTH) {
@@ -138,9 +139,13 @@ bool RegisterAuthenticator::is_locked_out(const pjsip_rx_data* rdata) const {
 
     const auto realm = local_domain(rdata);
     const auto* credentials = realm ? digest_credentials(rdata->msg_info.msg, *realm) : nullptr;
-    return credentials != nullptr && credentials->username.slen > 0 &&
+    return realm && credentials != nullptr && credentials->username.slen > 0 &&
            pair_lockout_tracker_.is_blocked(
-               {.source_ip_ = std::move(source_ip), .digest_username_ = to_std_string(credentials->username)},
+               {
+                   .source_ip_ = std::move(source_ip),
+                   .digest_username_ = to_std_string(credentials->username),
+                   .realm_ = *realm,
+               },
                now);
 }
 
@@ -191,9 +196,9 @@ void RegisterAuthenticator::record_auth_failure(pjsip_rx_data* rdata, const std:
     }
     if (credentials->username.slen > 0 &&
         pair_lockout_tracker_.record_failure(
-            {.source_ip_ = failed_source_ip, .digest_username_ = to_std_string(credentials->username)},
+            {.source_ip_ = failed_source_ip, .digest_username_ = to_std_string(credentials->username), .realm_ = realm},
             now)) {
-        Log::sip()->warn("REGISTER authentication lockout started for an IP–username pair at {}", failed_source_ip);
+        Log::sip()->warn("REGISTER authentication lockout started for an account at source IP {}", failed_source_ip);
     }
 }
 
