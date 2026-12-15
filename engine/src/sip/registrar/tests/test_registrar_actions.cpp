@@ -637,6 +637,14 @@ TEST_CASE("REGISTER auth capacity preserves existing histories and reclaims expi
     CHECK(tracker.is_blocked("192.0.2.1", window_end));
 }
 
+TEST_CASE("REGISTER auth ignores failures under a zero-duration policy", "[register_auth_lockout]") {
+    RegisterAuthLockoutTracker<std::string> tracker({.failure_limit_ = 1, .lockout_duration_ = {}, .capacity_ = 2});
+    for (const auto* source_ip : {"192.0.2.1", "192.0.2.2"}) {
+        CHECK_FALSE(tracker.record_failure(source_ip, kEpoch));
+        CHECK_FALSE(tracker.is_blocked(source_ip, kEpoch));
+    }
+}
+
 TEST_CASE("REGISTER auth lockout starts on the fifth failure and lasts five minutes", "[register_auth_lockout]") {
     RegisterAuthLockoutTracker<std::string> tracker(kIpLockoutPolicy);
     for (int failure = 0; failure < 4; ++failure) {

@@ -27,6 +27,10 @@ RegisterAuthLockoutTracker<Key, Hash>::RegisterAuthLockoutTracker(RegisterAuthLo
 
 template <typename Key, typename Hash>
 bool RegisterAuthLockoutTracker<Key, Hash>::record_failure(const Key& key, std::chrono::steady_clock::time_point now) {
+    if (policy_.lockout_duration_ <= std::chrono::steady_clock::duration::zero()) {
+        return false;
+    }
+
     auto entry = failures_.find(key);
     if (entry == failures_.end()) {
         if (failures_.size() >= policy_.capacity_ && now >= next_capacity_sweep_) {
