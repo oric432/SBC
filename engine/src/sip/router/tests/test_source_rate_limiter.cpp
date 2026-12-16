@@ -179,20 +179,23 @@ TEST_CASE("Source rate limiter throttles capacity sweeps and reclaims idle bucke
     auto now = std::chrono::steady_clock::time_point{};
     SourceRateLimiter limiter(config, [&now] { return now; });
     const boost::asio::ip::address tracked = boost::asio::ip::address_v4::loopback();
-    const boost::asio::ip::address newcomer = boost::asio::ip::address_v6::loopback();
+    const boost::asio::ip::address untracked = boost::asio::ip::address_v6::loopback();
 
-    REQUIRE(limiter.decide(newcomer, kRegistration) == kAllow);
+    REQUIRE(limiter.decide(untracked, kRegistration) == kAllow);
     now += 500ms;
     REQUIRE(limiter.decide(tracked, kInvite) == kAllow);
 
     now += 10min - 500ms;
-    REQUIRE(limiter.decide(newcomer, kInvite) == kAllow);
+    constexpr int kOverflowSlots = 10;
+    for (int host = 1; host <= kOverflowSlots; ++host) {
+        const auto source = boost::asio::ip::make_address(std::format("192.0.2.{}", host));
+        REQUIRE(limiter.decide(source, kInvite) == kAllow);
+    }
+
     now += 500ms;
-    REQUIRE(limiter.decide(newcomer, kInvite) == kAllow);
-    REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
+    REQUIRE(limiter.decide(untracked, kInvite) == kDrop);
     now += 500ms;
-    REQUIRE(limiter.decide(newcomer, kInvite) == kAllow);
-    REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
+    REQUIRE(limiter.decide(untracked, kInvite) == kAllow);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
