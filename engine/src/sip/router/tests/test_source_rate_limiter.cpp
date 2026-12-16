@@ -233,22 +233,30 @@ TEST_CASE("Source rate limiter reclaims idle overflow buckets without promoting 
     auto now = std::chrono::steady_clock::time_point{};
     SourceRateLimiter limiter(config, [&now] { return now; });
     const auto regular = boost::asio::ip::make_address("192.0.2.1");
-    const auto active_overflow = boost::asio::ip::make_address("192.0.2.2");
-    const auto idle_overflow = boost::asio::ip::make_address("192.0.2.3");
+    const auto idle_overflow = boost::asio::ip::make_address("192.0.2.2");
+    const auto newcomer = boost::asio::ip::make_address("192.0.2.12");
+    constexpr std::size_t kActiveOverflowCount = 9;
+    std::array<boost::asio::ip::address, kActiveOverflowCount> active_overflow;
 
     REQUIRE(limiter.decide(regular, kInvite) == kAllow);
-    REQUIRE(limiter.decide(active_overflow, kInvite) == kAllow);
     REQUIRE(limiter.decide(idle_overflow, kInvite) == kAllow);
+    for (std::size_t index = 0; index < active_overflow.size(); ++index) {
+        auto& source = active_overflow.at(index);
+        source = boost::asio::ip::make_address(std::format("192.0.2.{}", index + 3));
+        REQUIRE(limiter.decide(source, kInvite) == kAllow);
+    }
 
     now += 10min - 1s;
     REQUIRE(limiter.decide(regular, kInvite) == kAllow);
-    REQUIRE(limiter.decide(active_overflow, kInvite) == kAllow);
+    for (const auto& source : active_overflow) {
+        REQUIRE(limiter.decide(source, kInvite) == kAllow);
+    }
+    REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
 
     now += 1s;
-    REQUIRE(limiter.decide(idle_overflow, kInvite) == kAllow);
-    REQUIRE(limiter.decide(idle_overflow, kInvite) == kDrop);
-    REQUIRE(limiter.decide(active_overflow, kInvite) == kAllow);
-    REQUIRE(limiter.decide(active_overflow, kInvite) == kDrop);
+    REQUIRE(limiter.decide(newcomer, kInvite) == kAllow);
+    REQUIRE(limiter.decide(active_overflow.front(), kInvite) == kAllow);
+    REQUIRE(limiter.decide(active_overflow.front(), kInvite) == kDrop);
 }
 
 TEST_CASE("Source rate limiter retains idle buckets until they would refill", "[sip][rate-limiter]") {
