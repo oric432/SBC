@@ -255,8 +255,10 @@ TEST_CASE("Source rate limiter reclaims idle overflow buckets without promoting 
 
     now += 1s;
     REQUIRE(limiter.decide(newcomer, kInvite) == kAllow);
-    REQUIRE(limiter.decide(active_overflow.front(), kInvite) == kAllow);
-    REQUIRE(limiter.decide(active_overflow.front(), kInvite) == kDrop);
+    for (const auto& source : active_overflow) {
+        REQUIRE(limiter.decide(source, kInvite) == kAllow);
+        REQUIRE(limiter.decide(source, kInvite) == kDrop);
+    }
 }
 
 TEST_CASE("Source rate limiter retains idle buckets until they would refill", "[sip][rate-limiter]") {
