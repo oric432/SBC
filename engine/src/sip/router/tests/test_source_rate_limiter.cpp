@@ -181,7 +181,7 @@ TEST_CASE("Source rate limiter throttles capacity sweeps and reclaims idle bucke
     const boost::asio::ip::address tracked = boost::asio::ip::address_v4::loopback();
     const boost::asio::ip::address untracked = boost::asio::ip::address_v6::loopback();
 
-    REQUIRE(limiter.decide(untracked, kRegistration) == kAllow);
+    REQUIRE(limiter.decide(tracked, kRegistration) == kAllow);
     now += 500ms;
     REQUIRE(limiter.decide(tracked, kInvite) == kAllow);
 
@@ -192,9 +192,9 @@ TEST_CASE("Source rate limiter throttles capacity sweeps and reclaims idle bucke
         REQUIRE(limiter.decide(source, kInvite) == kAllow);
     }
 
-    now += 500ms;
+    now += 999ms;
     REQUIRE(limiter.decide(untracked, kInvite) == kDrop);
-    now += 500ms;
+    now += 1ms;
     REQUIRE(limiter.decide(untracked, kInvite) == kAllow);
 }
 
