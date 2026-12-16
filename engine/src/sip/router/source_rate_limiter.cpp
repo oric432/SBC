@@ -13,8 +13,11 @@ namespace SbcEngine {
 namespace {
 
 constexpr double kHardBurstMultiplier = 2.0;
+// UDP spoofing can fill a method's table until a sweep finds a full, idle bucket.
 constexpr auto kIdleTimeout = std::chrono::minutes{10};
 constexpr auto kCapacitySweepInterval = std::chrono::seconds{1};
+constexpr double kOverflowBurst = 10.0;
+constexpr double kOverflowRate = 5.0;
 
 std::vector<boost::asio::ip::network_v4> parse_exempt_ipv4(const std::vector<std::string>& cidrs) {
     std::vector<boost::asio::ip::network_v4> networks;
@@ -42,8 +45,8 @@ double SourceRateLimiter::Limits::hard_capacity() const {
 }
 
 SourceRateLimiter::SourceRateLimiter(const Config& config, std::function<std::chrono::steady_clock::time_point()> now)
-    : invite_{.limits_ = config.invite_, .sources_ = {}}
-    , register_{.limits_ = config.register_, .sources_ = {}}
+    : invite_{.limits_ = config.invite_, .sources_ = {}, .overflow_ = {}}
+    , register_{.limits_ = config.register_, .sources_ = {}, .overflow_ = {}}
     , exempt_ipv4_(parse_exempt_ipv4(config.exempt_cidrs_))
     , now_(std::move(now))
     , max_sources_per_method_(config.max_sources_per_method_) {}
@@ -86,6 +89,32 @@ void SourceRateLimiter::evict_refilled(MethodBuckets& buckets, std::chrono::stea
     });
 }
 
+SourceRateLimiter::Decision SourceRateLimiter::decide_overflow(
+    MethodBuckets& buckets,
+    std::chrono::steady_clock::time_point now) {
+    const auto& limits = buckets.limits_;
+    const auto capacity =
+        std::min({kOverflowBurst, static_cast<double>(limits.burst_capacity_), limits.hard_capacity()});
+    if (!buckets.overflow_) {
+        buckets.overflow_.emplace(OverflowBucket{.tokens_ = capacity, .last_refill_ = now});
+    }
+    auto& bucket = *buckets.overflow_;
+    if (now > bucket.last_refill_) {
+        const std::chrono::duration<double> elapsed = now - bucket.last_refill_;
+        const auto rate = std::min(kOverflowRate, limits.requests_per_second_);
+        const auto refill = elapsed.count() * rate;
+        bucket.tokens_ = std::min(capacity, bucket.tokens_ + refill);
+        bucket.last_refill_ = now;
+    }
+
+    if (bucket.tokens_ < 1.0) {
+        // Avoid sending SIP responses to potentially spoofed sources when overflow is exhausted.
+        return Decision::kDrop;
+    }
+    bucket.tokens_ -= 1.0;
+    return Decision::kAllow;
+}
+
 SourceRateLimiter::Decision SourceRateLimiter::decide(const boost::asio::ip::address& source, MethodClass method) {
     if (is_exempt(source)) {
         return Decision::kAllow;
@@ -108,7 +137,8 @@ SourceRateLimiter::Decision SourceRateLimiter::decide(const boost::asio::ip::add
     auto entry = sources.find(source);
     if (entry == sources.end()) {
         if (sources.size() >= max_sources_per_method_) {
-            return Decision::kDrop;
+            // Admit some new sources during saturation without growing the table.
+            return decide_overflow(method_buckets, now);
         }
         entry =
             sources.try_emplace(source, Bucket{.tokens_ = capacity, .hard_tokens_ = hard_capacity, .last_refill_ = now})

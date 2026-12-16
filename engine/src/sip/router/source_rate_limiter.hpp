@@ -51,12 +51,19 @@ private:
         std::chrono::steady_clock::time_point last_refill_;
     };
 
+    struct OverflowBucket {
+        double tokens_{};
+        std::chrono::steady_clock::time_point last_refill_;
+    };
+
     struct MethodBuckets {
         Limits limits_;
         std::unordered_map<boost::asio::ip::address, Bucket> sources_;
+        std::optional<OverflowBucket> overflow_;
     };
 
     [[nodiscard]] bool is_exempt(const boost::asio::ip::address& source) const;
+    static Decision decide_overflow(MethodBuckets& buckets, std::chrono::steady_clock::time_point now);
     void evict_idle(std::chrono::steady_clock::time_point now, bool needs_capacity);
     static void evict_refilled(MethodBuckets& buckets, std::chrono::steady_clock::time_point now);
 
