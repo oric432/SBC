@@ -156,20 +156,20 @@ TEST_CASE("Source rate limiter caps each method independently", "[sip][rate-limi
 
     REQUIRE(limiter.decide(tracked, kInvite) == kAllow);
     REQUIRE(limiter.decide(newcomer, kInvite) == kAllow);
-    REQUIRE(limiter.decide(other, kInvite) == kDrop);
+    REQUIRE(limiter.decide(other, kInvite) == kAllow);
     REQUIRE(limiter.decide(tracked, kInvite) == kThrottle);
     REQUIRE(limiter.decide(tracked, kInvite) == kDrop);
     REQUIRE(limiter.decide(boost::asio::ip::make_address("192.0.2.1"), kInvite) == kAllow);
     REQUIRE(limiter.decide(newcomer, kRegistration) == kAllow);
     REQUIRE(limiter.decide(tracked, kRegistration) == kAllow);
     REQUIRE(limiter.decide(other, kRegistration) == kAllow);
-    REQUIRE(limiter.decide(tracked, kRegistration) == kDrop);
+    REQUIRE(limiter.decide(tracked, kRegistration) == kAllow);
     now += 250ms;
     REQUIRE(limiter.decide(other, kInvite) == kDrop);
     now += 250ms;
     REQUIRE(limiter.decide(other, kInvite) == kAllow);
-    REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
-    REQUIRE(limiter.decide(other, kRegistration) == kDrop);
+    REQUIRE(limiter.decide(newcomer, kInvite) == kAllow);
+    REQUIRE(limiter.decide(other, kRegistration) == kAllow);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
@@ -192,7 +192,7 @@ TEST_CASE("Source rate limiter throttles capacity sweeps and reclaims idle bucke
     REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
     now += 500ms;
     REQUIRE(limiter.decide(newcomer, kInvite) == kAllow);
-    REQUIRE(limiter.decide(newcomer, kInvite) == kThrottle);
+    REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
 }
 
 TEST_CASE("Source rate limiter retains idle buckets until they would refill", "[sip][rate-limiter]") {
@@ -212,7 +212,37 @@ TEST_CASE("Source rate limiter retains idle buckets until they would refill", "[
     REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
     now += 20min;
     REQUIRE(limiter.decide(newcomer, kInvite) == kAllow);
-    REQUIRE(limiter.decide(newcomer, kInvite) == kThrottle);
+    REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("Source rate limiter keeps independent overflow budgets", "[sip][rate-limiter]") {
+    auto config = kLimits;
+    config.max_sources_per_method_ = 1;
+    auto now = std::chrono::steady_clock::time_point{};
+    SourceRateLimiter limiter(config, [&now] { return now; });
+    const auto tracked = boost::asio::ip::make_address("192.0.2.1");
+    const auto newcomer = boost::asio::ip::make_address("192.0.2.2");
+
+    REQUIRE(limiter.decide(tracked, kRegistration) == kAllow);
+    REQUIRE(limiter.decide(newcomer, kRegistration) == kAllow);
+    REQUIRE(limiter.decide(newcomer, kRegistration) == kAllow);
+    REQUIRE(limiter.decide(newcomer, kRegistration) == kDrop);
+
+    constexpr int kLastOverflowHost = 11;
+    for (int host = 3; host <= kLastOverflowHost; ++host) {
+        const auto source = boost::asio::ip::make_address(std::format("192.0.2.{}", host));
+        REQUIRE(limiter.decide(source, kRegistration) == kAllow);
+    }
+    const auto untracked = boost::asio::ip::make_address("192.0.2.12");
+    REQUIRE(limiter.decide(untracked, kRegistration) == kDrop);
+
+    now += 1s;
+    REQUIRE(limiter.decide(newcomer, kRegistration) == kAllow);
+    REQUIRE(limiter.decide(untracked, kRegistration) == kDrop);
+
+    now += 10min;
+    REQUIRE(limiter.decide(untracked, kRegistration) == kAllow);
 }
 
 TEST_CASE("Source rate limiter retains depleted zero-refill buckets", "[sip][rate-limiter]") {

@@ -16,8 +16,7 @@ constexpr double kHardBurstMultiplier = 2.0;
 // UDP spoofing can fill a method's table until a sweep finds a full, idle bucket.
 constexpr auto kIdleTimeout = std::chrono::minutes{10};
 constexpr auto kCapacitySweepInterval = std::chrono::seconds{1};
-constexpr double kOverflowBurst = 10.0;
-constexpr double kOverflowRate = 5.0;
+constexpr std::size_t kOverflowSources = 10;
 
 std::vector<boost::asio::ip::network_v4> parse_exempt_ipv4(const std::vector<std::string>& cidrs) {
     std::vector<boost::asio::ip::network_v4> networks;
@@ -45,8 +44,8 @@ double SourceRateLimiter::Limits::hard_capacity() const {
 }
 
 SourceRateLimiter::SourceRateLimiter(const Config& config, std::function<std::chrono::steady_clock::time_point()> now)
-    : invite_{.limits_ = config.invite_, .sources_ = {}, .overflow_ = {}}
-    , register_{.limits_ = config.register_, .sources_ = {}, .overflow_ = {}}
+    : invite_{.limits_ = config.invite_, .sources_ = {}}
+    , register_{.limits_ = config.register_, .sources_ = {}}
     , exempt_ipv4_(parse_exempt_ipv4(config.exempt_cidrs_))
     , now_(std::move(now))
     , max_sources_per_method_(config.max_sources_per_method_) {}
@@ -79,40 +78,15 @@ void SourceRateLimiter::evict_idle(std::chrono::steady_clock::time_point now, bo
 
 void SourceRateLimiter::evict_refilled(MethodBuckets& buckets, std::chrono::steady_clock::time_point now) {
     const auto requests_per_second = buckets.limits_.requests_per_second_;
+    const auto capacity = static_cast<double>(buckets.limits_.burst_capacity_);
     const auto hard_capacity = buckets.limits_.hard_capacity();
-    std::erase_if(buckets.sources_, [now, hard_capacity, requests_per_second](const auto& entry) {
+    std::erase_if(buckets.sources_, [now, capacity, hard_capacity, requests_per_second](const auto& entry) {
         const auto& bucket = entry.second;
         const auto elapsed = now - bucket.last_refill_;
-        const auto hard_tokens =
-            bucket.hard_tokens_ + (std::chrono::duration<double>(elapsed).count() * requests_per_second);
-        return elapsed >= kIdleTimeout && hard_tokens >= hard_capacity;
+        const auto refill = std::chrono::duration<double>(elapsed).count() * requests_per_second;
+        return elapsed >= kIdleTimeout && bucket.hard_tokens_ + refill >= hard_capacity &&
+               bucket.tokens_ + refill >= capacity;
     });
-}
-
-SourceRateLimiter::Decision SourceRateLimiter::decide_overflow(
-    MethodBuckets& buckets,
-    std::chrono::steady_clock::time_point now) {
-    const auto& limits = buckets.limits_;
-    const auto capacity =
-        std::min({kOverflowBurst, static_cast<double>(limits.burst_capacity_), limits.hard_capacity()});
-    if (!buckets.overflow_) {
-        buckets.overflow_.emplace(OverflowBucket{.tokens_ = capacity, .last_refill_ = now});
-    }
-    auto& bucket = *buckets.overflow_;
-    if (now > bucket.last_refill_) {
-        const std::chrono::duration<double> elapsed = now - bucket.last_refill_;
-        const auto rate = std::min(kOverflowRate, limits.requests_per_second_);
-        const auto refill = elapsed.count() * rate;
-        bucket.tokens_ = std::min(capacity, bucket.tokens_ + refill);
-        bucket.last_refill_ = now;
-    }
-
-    if (bucket.tokens_ < 1.0) {
-        // Avoid sending SIP responses to potentially spoofed sources when overflow is exhausted.
-        return Decision::kDrop;
-    }
-    bucket.tokens_ -= 1.0;
-    return Decision::kAllow;
 }
 
 SourceRateLimiter::Decision SourceRateLimiter::decide(const boost::asio::ip::address& source, MethodClass method) {
@@ -136,13 +110,20 @@ SourceRateLimiter::Decision SourceRateLimiter::decide(const boost::asio::ip::add
     const auto hard_capacity = limits.hard_capacity();
     auto entry = sources.find(source);
     if (entry == sources.end()) {
-        if (sources.size() >= max_sources_per_method_) {
-            // Admit some new sources during saturation without growing the table.
-            return decide_overflow(method_buckets, now);
+        const bool overflow = sources.size() >= max_sources_per_method_;
+        if (overflow && sources.size() - max_sources_per_method_ >= kOverflowSources) {
+            return Decision::kDrop;
         }
-        entry =
-            sources.try_emplace(source, Bucket{.tokens_ = capacity, .hard_tokens_ = hard_capacity, .last_refill_ = now})
-                .first;
+        entry = sources
+                    .try_emplace(
+                        source,
+                        Bucket{
+                            .tokens_ = capacity,
+                            .hard_tokens_ = hard_capacity,
+                            .last_refill_ = now,
+                            .overflow_ = overflow,
+                        })
+                    .first;
     }
     auto& bucket = entry->second;
     if (now > bucket.last_refill_) {
@@ -158,7 +139,7 @@ SourceRateLimiter::Decision SourceRateLimiter::decide(const boost::asio::ip::add
     }
     bucket.hard_tokens_ -= 1.0;
     if (bucket.tokens_ < 1.0) {
-        return Decision::kThrottle;
+        return bucket.overflow_ ? Decision::kDrop : Decision::kThrottle;
     }
     bucket.tokens_ -= 1.0;
     return Decision::kAllow;
