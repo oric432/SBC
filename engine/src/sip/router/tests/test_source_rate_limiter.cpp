@@ -269,6 +269,9 @@ TEST_CASE("Source rate limiter keeps independent overflow budgets", "[sip][rate-
     REQUIRE(limiter.decide(untracked, kRegistration) == kDrop);
 
     now += 10min;
+    REQUIRE(limiter.decide(tracked, kRegistration) == kAllow);
+    REQUIRE(limiter.decide(tracked, kRegistration) == kAllow);
+    REQUIRE(limiter.decide(tracked, kRegistration) == kThrottle);
     REQUIRE(limiter.decide(untracked, kRegistration) == kAllow);
 }
 

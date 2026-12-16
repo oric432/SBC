@@ -61,21 +61,22 @@ bool SourceRateLimiter::is_exempt(const boost::asio::ip::address& source) const 
     });
 }
 
-void SourceRateLimiter::evict_idle(std::chrono::steady_clock::time_point now, bool needs_capacity) {
+bool SourceRateLimiter::evict_idle(std::chrono::steady_clock::time_point now, bool needs_capacity) {
     if (!last_sweep_) {
         last_sweep_ = now;
-        return;
+        return false;
     }
     const bool has_overflow =
         invite_.sources_.size() > max_sources_per_method_ || register_.sources_.size() > max_sources_per_method_;
     const auto sweep_interval = needs_capacity || has_overflow ? kCapacitySweepInterval : kIdleTimeout;
     if (now - *last_sweep_ < sweep_interval) {
-        return;
+        return false;
     }
 
     evict_refilled(invite_, now, max_sources_per_method_);
     evict_refilled(register_, now, max_sources_per_method_);
     last_sweep_ = now;
+    return true;
 }
 
 void SourceRateLimiter::evict_refilled(
@@ -127,9 +128,13 @@ SourceRateLimiter::Decision SourceRateLimiter::decide(const boost::asio::ip::add
 
     const auto now = now_();
     auto& sources = method_buckets.sources_;
-    const bool needs_capacity = sources.size() >= max_sources_per_method_ && !sources.contains(source);
-    evict_idle(now, needs_capacity);
-    if (const auto entry = sources.find(source); entry != sources.end()) {
+    auto entry = sources.find(source);
+    const bool needs_capacity = sources.size() >= max_sources_per_method_ && entry == sources.end();
+    if (evict_idle(now, needs_capacity)) {
+        // The sweep may have erased the source and invalidated its iterator.
+        entry = sources.find(source);
+    }
+    if (entry != sources.end()) {
         return entry->second.consume(limits, now);
     }
 
