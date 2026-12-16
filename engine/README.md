@@ -91,10 +91,13 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 
 ## SIP source rate limits
 
-INVITE and REGISTER have separate per-IP rate limits. Each method tracks up to 4,096 regular
-sources plus 10 overflow sources. Overflow sources have independent token buckets with the same
-burst and refill settings as regular sources. If all overflow slots are occupied after any
-sweep, requests from additional new sources are silently dropped.
+SIP ingress applies separate per-IP rate limits to initial INVITE and REGISTER requests.
+In-dialog INVITEs and requests that match an existing server transaction bypass the limiter.
+
+Each method tracks up to 4,096 regular sources plus 10 overflow sources. Overflow sources
+have independent token buckets with the same burst and refill settings as regular sources.
+If all overflow slots are occupied after any sweep, requests from additional new sources
+are silently dropped.
 
 A regular source that exceeds its soft limit receives `503 Service Unavailable` with
 `Retry-After` while its hard budget permits a response. Requests from overflow sources are
