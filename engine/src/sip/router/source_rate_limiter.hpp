@@ -60,7 +60,7 @@ private:
     };
 
     [[nodiscard]] bool is_exempt(const boost::asio::ip::address& source) const;
-    [[nodiscard]] bool evict_idle(std::chrono::steady_clock::time_point now, bool needs_capacity);
+    [[nodiscard]] bool try_sweep_idle(std::chrono::steady_clock::time_point now, bool needs_capacity);
     static void
     evict_refilled(MethodBuckets& buckets, std::chrono::steady_clock::time_point now, std::size_t max_sources);
 
