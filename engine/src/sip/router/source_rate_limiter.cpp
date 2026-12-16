@@ -66,7 +66,9 @@ void SourceRateLimiter::evict_idle(std::chrono::steady_clock::time_point now, bo
         last_sweep_ = now;
         return;
     }
-    const auto sweep_interval = needs_capacity ? kCapacitySweepInterval : kIdleTimeout;
+    const bool has_overflow =
+        invite_.sources_.size() > max_sources_per_method_ || register_.sources_.size() > max_sources_per_method_;
+    const auto sweep_interval = needs_capacity || has_overflow ? kCapacitySweepInterval : kIdleTimeout;
     if (now - *last_sweep_ < sweep_interval) {
         return;
     }

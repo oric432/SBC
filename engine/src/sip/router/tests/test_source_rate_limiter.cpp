@@ -204,28 +204,22 @@ TEST_CASE("Source rate limiter promotes active overflow buckets without resettin
     SourceRateLimiter limiter(config, [&now] { return now; });
     const auto idle = boost::asio::ip::make_address("192.0.2.1");
     const auto active = boost::asio::ip::make_address("192.0.2.2");
-    const auto newcomer = boost::asio::ip::make_address("192.0.2.3");
 
+    REQUIRE(limiter.decide(active, kRegistration) == kAllow);
+    now += 250ms;
     REQUIRE(limiter.decide(idle, kInvite) == kAllow);
     REQUIRE(limiter.decide(active, kInvite) == kAllow);
     now += 10min - 250ms;
     REQUIRE(limiter.decide(active, kInvite) == kAllow);
     REQUIRE(limiter.decide(active, kInvite) == kDrop);
 
-    now += 250ms;
-    REQUIRE(limiter.decide(newcomer, kInvite) == kAllow);
-    REQUIRE(limiter.decide(active, kInvite) == kThrottle);
+    now += 750ms;
+    REQUIRE(limiter.decide(active, kInvite) == kAllow);
+    REQUIRE(limiter.decide(active, kInvite) == kDrop);
 
     now += 250ms;
-    REQUIRE(limiter.decide(active, kInvite) == kAllow);
-    now += 250ms;
-    REQUIRE(limiter.decide(active, kInvite) == kDrop);
-    now += 1s;
-    REQUIRE(limiter.decide(active, kInvite) == kAllow);
     REQUIRE(limiter.decide(active, kInvite) == kThrottle);
     REQUIRE(limiter.decide(active, kInvite) == kDrop);
-    REQUIRE(limiter.decide(newcomer, kInvite) == kAllow);
-    REQUIRE(limiter.decide(newcomer, kInvite) == kDrop);
 }
 
 TEST_CASE("Source rate limiter retains idle buckets until they would refill", "[sip][rate-limiter]") {
