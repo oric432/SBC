@@ -87,6 +87,7 @@ void SourceRateLimiter::evict_refilled(
     const auto capacity = static_cast<double>(buckets.limits_.burst_capacity_);
     const auto hard_capacity = buckets.limits_.hard_capacity();
     auto& sources = buckets.sources_;
+    const bool had_overflow = sources.size() > max_sources;
     const auto evicted = std::erase_if(sources, [now, capacity, hard_capacity, requests_per_second](const auto& entry) {
         const auto& bucket = entry.second;
         const auto elapsed = now - bucket.last_refill_;
@@ -96,7 +97,7 @@ void SourceRateLimiter::evict_refilled(
         const auto refill = std::chrono::duration<double>(elapsed).count() * requests_per_second;
         return bucket.tokens_ + refill >= capacity && bucket.hard_tokens_ + refill >= hard_capacity;
     });
-    if (evicted == 0) {
+    if (evicted == 0 || !had_overflow) {
         return;
     }
 
