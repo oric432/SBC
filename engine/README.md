@@ -89,6 +89,21 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 | `[registrar]` | `max_expires_s` | `120` | Upper bound on a granted registration's expiry; also the default when a REGISTER specifies none. |
 | `[registrar]` | `binding_sweep_interval_s` | `60` | How often to drop registrations that expired without an explicit de-register. `0` disables sweeping. |
 
+## SIP source rate limits
+
+INVITE and REGISTER have separate per-IP rate limits. Each method tracks up to 4,096 regular
+sources plus 10 overflow sources. Overflow sources have independent token buckets with the same
+burst and refill settings as regular sources. If all overflow slots are occupied after any
+sweep, requests from additional new sources are silently dropped.
+
+A regular source that exceeds its soft limit receives `503 Service Unavailable` with
+`Retry-After` while its hard budget permits a response. Requests from overflow sources are
+silently dropped when either limit is exhausted.
+
+A bucket can be reclaimed after at least 10 minutes of inactivity, once both token balances
+would be full. While overflow exists, incoming traffic can trigger a sweep at most once per
+second. An overflow source promoted to a regular slot keeps its current token balances.
+
 ## Route snapshot limits
 
 Each snapshot can contain up to 512 rules. Each rule ID, dial pattern, optional source user,
