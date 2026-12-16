@@ -91,8 +91,9 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 
 ## SIP source rate limits
 
-SIP ingress applies separate per-IP rate limits to initial INVITE and REGISTER requests.
-In-dialog INVITEs and requests that match an existing server transaction bypass the limiter.
+SIP ingress applies separate per-IP rate limits to INVITEs without a `To` tag and to REGISTER requests.
+Any INVITE with a nonempty `To` tag bypasses the limiter. Dialog validation happens later.
+Requests that match an existing server transaction also bypass the limiter.
 
 Each method tracks up to 4,096 regular sources plus 10 overflow sources. Overflow sources
 have independent token buckets with the same burst and refill settings as regular sources.
