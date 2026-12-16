@@ -225,6 +225,32 @@ TEST_CASE("Source rate limiter promotes active overflow buckets without resettin
     REQUIRE(limiter.decide(active, kInvite) == kDrop);
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("Source rate limiter reclaims idle overflow buckets without promoting active ones", "[sip][rate-limiter]") {
+    auto config = kLimits;
+    config.max_sources_per_method_ = 1;
+    config.invite_.hard_burst_capacity_ = 2;
+    auto now = std::chrono::steady_clock::time_point{};
+    SourceRateLimiter limiter(config, [&now] { return now; });
+    const auto regular = boost::asio::ip::make_address("192.0.2.1");
+    const auto active_overflow = boost::asio::ip::make_address("192.0.2.2");
+    const auto idle_overflow = boost::asio::ip::make_address("192.0.2.3");
+
+    REQUIRE(limiter.decide(regular, kInvite) == kAllow);
+    REQUIRE(limiter.decide(active_overflow, kInvite) == kAllow);
+    REQUIRE(limiter.decide(idle_overflow, kInvite) == kAllow);
+
+    now += 10min - 1s;
+    REQUIRE(limiter.decide(regular, kInvite) == kAllow);
+    REQUIRE(limiter.decide(active_overflow, kInvite) == kAllow);
+
+    now += 1s;
+    REQUIRE(limiter.decide(idle_overflow, kInvite) == kAllow);
+    REQUIRE(limiter.decide(idle_overflow, kInvite) == kDrop);
+    REQUIRE(limiter.decide(active_overflow, kInvite) == kAllow);
+    REQUIRE(limiter.decide(active_overflow, kInvite) == kDrop);
+}
+
 TEST_CASE("Source rate limiter retains idle buckets until they would refill", "[sip][rate-limiter]") {
     auto config = kLimits;
     config.invite_.requests_per_second_ = 1.0 / std::chrono::duration<double>(20min).count();
