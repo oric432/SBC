@@ -50,6 +50,8 @@ private:
         double hard_tokens_{};
         std::chrono::steady_clock::time_point last_refill_;
         bool overflow_{};
+
+        [[nodiscard]] Decision consume(const Limits& limits, std::chrono::steady_clock::time_point now);
     };
 
     struct MethodBuckets {
@@ -59,7 +61,8 @@ private:
 
     [[nodiscard]] bool is_exempt(const boost::asio::ip::address& source) const;
     void evict_idle(std::chrono::steady_clock::time_point now, bool needs_capacity);
-    static void evict_refilled(MethodBuckets& buckets, std::chrono::steady_clock::time_point now);
+    static void
+    evict_refilled(MethodBuckets& buckets, std::chrono::steady_clock::time_point now, std::size_t max_sources);
 
     MethodBuckets invite_;
     MethodBuckets register_;

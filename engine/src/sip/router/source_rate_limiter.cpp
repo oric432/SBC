@@ -71,22 +71,44 @@ void SourceRateLimiter::evict_idle(std::chrono::steady_clock::time_point now, bo
         return;
     }
 
-    evict_refilled(invite_, now);
-    evict_refilled(register_, now);
+    evict_refilled(invite_, now, max_sources_per_method_);
+    evict_refilled(register_, now, max_sources_per_method_);
     last_sweep_ = now;
 }
 
-void SourceRateLimiter::evict_refilled(MethodBuckets& buckets, std::chrono::steady_clock::time_point now) {
+void SourceRateLimiter::evict_refilled(
+    MethodBuckets& buckets,
+    std::chrono::steady_clock::time_point now,
+    std::size_t max_sources) {
     const auto requests_per_second = buckets.limits_.requests_per_second_;
     const auto capacity = static_cast<double>(buckets.limits_.burst_capacity_);
     const auto hard_capacity = buckets.limits_.hard_capacity();
-    std::erase_if(buckets.sources_, [now, capacity, hard_capacity, requests_per_second](const auto& entry) {
+    auto& sources = buckets.sources_;
+    const auto evicted = std::erase_if(sources, [now, capacity, hard_capacity, requests_per_second](const auto& entry) {
         const auto& bucket = entry.second;
         const auto elapsed = now - bucket.last_refill_;
+        if (elapsed < kIdleTimeout) {
+            return false;
+        }
         const auto refill = std::chrono::duration<double>(elapsed).count() * requests_per_second;
-        return elapsed >= kIdleTimeout && bucket.hard_tokens_ + refill >= hard_capacity &&
-               bucket.tokens_ + refill >= capacity;
+        return bucket.tokens_ + refill >= capacity && bucket.hard_tokens_ + refill >= hard_capacity;
     });
+    if (evicted == 0) {
+        return;
+    }
+
+    const auto regular_sources = static_cast<std::size_t>(
+        std::ranges::count_if(sources, [](const auto& entry) { return !entry.second.overflow_; }));
+    auto free_slots = max_sources - regular_sources;
+    for (auto& [source, bucket] : sources) {
+        if (free_slots == 0) {
+            break;
+        }
+        if (bucket.overflow_) {
+            bucket.overflow_ = false;
+            --free_slots;
+        }
+    }
 }
 
 SourceRateLimiter::Decision SourceRateLimiter::decide(const boost::asio::ip::address& source, MethodClass method) {
@@ -96,9 +118,8 @@ SourceRateLimiter::Decision SourceRateLimiter::decide(const boost::asio::ip::add
 
     auto& method_buckets = method == MethodClass::kInvite ? invite_ : register_;
     const auto& limits = method_buckets.limits_;
-    const auto burst_capacity = limits.burst_capacity_;
     const auto requests_per_second = limits.requests_per_second_;
-    if (burst_capacity == 0 || !std::isfinite(requests_per_second) || requests_per_second < 0.0) {
+    if (limits.burst_capacity_ == 0 || !std::isfinite(requests_per_second) || requests_per_second < 0.0) {
         return Decision::kDrop;
     }
 
@@ -106,42 +127,44 @@ SourceRateLimiter::Decision SourceRateLimiter::decide(const boost::asio::ip::add
     auto& sources = method_buckets.sources_;
     const bool needs_capacity = sources.size() >= max_sources_per_method_ && !sources.contains(source);
     evict_idle(now, needs_capacity);
-    const auto capacity = static_cast<double>(burst_capacity);
-    const auto hard_capacity = limits.hard_capacity();
-    auto entry = sources.find(source);
-    if (entry == sources.end()) {
-        const bool overflow = sources.size() >= max_sources_per_method_;
-        if (overflow && sources.size() - max_sources_per_method_ >= kOverflowSources) {
-            return Decision::kDrop;
-        }
-        entry = sources
-                    .try_emplace(
-                        source,
-                        Bucket{
-                            .tokens_ = capacity,
-                            .hard_tokens_ = hard_capacity,
-                            .last_refill_ = now,
-                            .overflow_ = overflow,
-                        })
-                    .first;
-    }
-    auto& bucket = entry->second;
-    if (now > bucket.last_refill_) {
-        const std::chrono::duration<double> elapsed = now - bucket.last_refill_;
-        const auto refill = elapsed.count() * requests_per_second;
-        bucket.tokens_ = std::min(capacity, bucket.tokens_ + refill);
-        bucket.hard_tokens_ = std::min(hard_capacity, bucket.hard_tokens_ + refill);
-        bucket.last_refill_ = now;
+    if (const auto entry = sources.find(source); entry != sources.end()) {
+        return entry->second.consume(limits, now);
     }
 
-    if (bucket.hard_tokens_ < 1.0) {
+    const bool overflow = sources.size() >= max_sources_per_method_;
+    if (overflow && sources.size() - max_sources_per_method_ >= kOverflowSources) {
         return Decision::kDrop;
     }
-    bucket.hard_tokens_ -= 1.0;
-    if (bucket.tokens_ < 1.0) {
-        return bucket.overflow_ ? Decision::kDrop : Decision::kThrottle;
+
+    const Bucket initial{
+        .tokens_ = static_cast<double>(limits.burst_capacity_),
+        .hard_tokens_ = limits.hard_capacity(),
+        .last_refill_ = now,
+        .overflow_ = overflow,
+    };
+    auto& bucket = sources.try_emplace(source, initial).first->second;
+    return bucket.consume(limits, now);
+}
+
+SourceRateLimiter::Decision SourceRateLimiter::Bucket::consume(
+    const Limits& limits,
+    std::chrono::steady_clock::time_point now) {
+    if (now > last_refill_) {
+        const std::chrono::duration<double> elapsed = now - last_refill_;
+        const auto refill = elapsed.count() * limits.requests_per_second_;
+        tokens_ = std::min(static_cast<double>(limits.burst_capacity_), tokens_ + refill);
+        hard_tokens_ = std::min(limits.hard_capacity(), hard_tokens_ + refill);
+        last_refill_ = now;
     }
-    bucket.tokens_ -= 1.0;
+
+    if (hard_tokens_ < 1.0) {
+        return Decision::kDrop;
+    }
+    hard_tokens_ -= 1.0;
+    if (tokens_ < 1.0) {
+        return overflow_ ? Decision::kDrop : Decision::kThrottle;
+    }
+    tokens_ -= 1.0;
     return Decision::kAllow;
 }
 
