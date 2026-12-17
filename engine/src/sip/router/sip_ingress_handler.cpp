@@ -1,6 +1,7 @@
 #include "sip_ingress_handler.hpp"
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 
 #include "core/settings.hpp"
@@ -11,6 +12,50 @@ namespace SbcEngine {
 namespace {
 
 constexpr auto kSourceLimitLogInterval = std::chrono::minutes{1};
+
+bool validate_mandatory_headers(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
+    const auto& info = request->msg_info;
+    const std::array missing_response_headers{
+        info.via == nullptr ? "Via" : nullptr,
+        info.from == nullptr ? "From" : nullptr,
+        info.to == nullptr ? "To" : nullptr,
+        info.cid == nullptr || info.cid->id.slen == 0 ? "Call-ID" : nullptr,
+        info.cseq == nullptr ? "CSeq" : nullptr,
+    };
+    bool can_reply = true;
+    for (const auto* header : missing_response_headers) {
+        if (header != nullptr) {
+            Log::sip()->warn("Rejecting SIP request missing {} header", header);
+            can_reply = false;
+        }
+    }
+
+    const bool usable_via = info.via != nullptr && info.via->transport.slen > 0 && info.via->sent_by.host.slen > 0;
+    if (info.via != nullptr && !usable_via) {
+        Log::sip()->warn("Rejecting SIP request with unusable Via header");
+    }
+    if (info.max_fwd != nullptr) {
+        return can_reply && usable_via;
+    }
+
+    Log::sip()->warn("Rejecting SIP request missing Max-Forwards header");
+    // PJSIP requires a transport-populated received parameter and forbids responses to ACK.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
+    const auto method = info.msg->line.req.method.id;
+    if (can_reply && usable_via && info.via->recvd_param.slen > 0 && request->tp_info.transport != nullptr &&
+        method != PJSIP_ACK_METHOD) {
+        const auto status =
+            pjsip_endpt_respond_stateless(endpoint, request, PJSIP_SC_BAD_REQUEST, nullptr, nullptr, nullptr);
+        if (status != PJ_SUCCESS) {
+            Log::sip()->warn("Failed to send SIP 400 response ({})", status);
+        }
+    }
+    return false;
+}
+
+bool validate_request(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
+    return validate_mandatory_headers(endpoint, request);
+}
 
 SourceRateLimiter::Limits source_limits_for(const SipSourceRateLimitMethodSettings& settings) {
     return {
@@ -47,6 +92,13 @@ SipIngressHandler::SipIngressHandler(const SipSourceRateLimitSettings& settings)
     , next_source_limit_log_(std::chrono::steady_clock::now() + kSourceLimitLogInterval) {}
 
 pj_bool_t SipIngressHandler::on_rx_request(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
+    if (!validate_request(endpoint, request)) {
+        return PJ_TRUE;
+    }
+    return apply_source_limit(endpoint, request);
+}
+
+pj_bool_t SipIngressHandler::apply_source_limit(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
     const auto method = request->msg_info.msg->line.req.method.id;
     if (method != PJSIP_INVITE_METHOD && method != PJSIP_REGISTER_METHOD) {

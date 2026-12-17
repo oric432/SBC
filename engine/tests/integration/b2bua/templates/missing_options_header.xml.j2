@@ -1,0 +1,23 @@
+{% set headers = {
+    "Via": "SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch];rport",
+    "From": "<sip:sipp@[local_ip]:[local_port]>;tag=[pid]-[call_number]",
+    "To": "<sip:[service]@[remote_ip]:[remote_port]>",
+    "Call-ID": "[call_id]",
+    "CSeq": "1 OPTIONS",
+    "Max-Forwards": "70",
+} -%}
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<!DOCTYPE scenario SYSTEM "sipp.dtd">
+<scenario name="{{ scenario_name }}">
+  <send><![CDATA[
+      OPTIONS sip:[service]@[remote_ip]:[remote_port] SIP/2.0
+{% for name, value in headers.items() if name != missing_header %}      {{ name }}: {{ value }}
+{% endfor %}      Content-Length: 0
+
+  ]]></send>
+{% if expect_bad_request %}
+  <recv response="400" timeout="2000"/>
+{% else %}
+  <pause milliseconds="500"/>
+{% endif %}
+</scenario>

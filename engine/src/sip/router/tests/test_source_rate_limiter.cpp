@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string_view>
 
@@ -230,6 +231,48 @@ TEST_CASE("Source rate limiter applies limits outside valid IPv4 CIDRs", "[sip][
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("SIP ingress consumes requests that cannot be answered", "[sip][ingress]") {
+    const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
+    PjsipStack stack;
+    REQUIRE(stack.init(config));
+
+    constexpr std::array<std::string_view, 6> kHeaders{
+        "Via: SIP/2.0/UDP 127.0.0.1;branch=z9hG4bK-test\r\n",
+        "From: <sip:alice@127.0.0.1>;tag=caller\r\n",
+        "To: <sip:bob@127.0.0.1>\r\n",
+        "Call-ID: missing-header-test\r\n",
+        "CSeq: 1 OPTIONS\r\n",
+        "Max-Forwards: 70\r\n",
+    };
+    constexpr unsigned kPoolSize = 4096;
+    auto pool = std::unique_ptr<pj_pool_t, decltype(&pj_pool_release)>(
+        pjsip_endpt_create_pool(stack.endpt(), "missing-header-test", kPoolSize, kPoolSize),
+        &pj_pool_release);
+    REQUIRE(pool != nullptr);
+
+    for (const auto omitted : kHeaders) {
+        CAPTURE(omitted);
+        std::string wire = "OPTIONS sip:bob@127.0.0.1 SIP/2.0\r\n";
+        for (const auto header : kHeaders) {
+            if (header != omitted) {
+                wire += header;
+            }
+        }
+        wire += "Content-Length: 0\r\n\r\n";
+
+        pjsip_rx_data request{};
+        request.tp_info.pool = pool.get();
+        REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &request) != nullptr);
+        CHECK(stack.ingress_handler().on_rx_request(stack.endpt(), &request) == PJ_TRUE);
+
+        if (omitted.starts_with("Via:")) {
+            request.msg_info.via = pjsip_via_hdr_create(pool.get());
+            CHECK(stack.ingress_handler().on_rx_request(stack.endpt(), &request) == PJ_TRUE);
+        }
+    }
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
 TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][rate-limiter]") {
     constexpr int kRetryAfter = 7;
     constexpr int kHardBurst = 3;
@@ -289,7 +332,7 @@ TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][
     REQUIRE(pjsip_transport_dec_ref(transport) == PJ_SUCCESS);
     context.config_.sip_port_ = sip_port;
 
-    const auto send_invite = [&](std::string_view call_id) {
+    const auto send_invite = [&](std::string_view call_id, std::string_view max_forwards = "Max-Forwards: 70\r\n") {
         constexpr std::string_view kOffer =
             "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
             "m=audio 4000 RTP/AVP 0\r\n";
@@ -301,12 +344,13 @@ TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][
             "Call-ID: {}\r\n"
             "CSeq: 1 INVITE\r\n"
             "Contact: <sip:alice@127.0.0.1:{}>\r\n"
-            "Max-Forwards: 70\r\n"
+            "{}"
             "Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{}",
             peer_port,
             call_id,
             call_id,
             peer_port,
+            max_forwards,
             kOffer.size(),
             kOffer);
         REQUIRE(peer.send_to(boost::asio::buffer(request), {loopback, sip_port}) == request.size());
@@ -327,6 +371,12 @@ TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][
         REQUIRE(!error);
         return std::string(packet.data(), size);
     };
+
+    send_invite("missing-max-forwards", "");
+    CHECK(receive_response().starts_with("SIP/2.0 400 "));
+    CHECK(transaction_dispatches == 0);
+    CHECK(pjsip_tsx_layer_get_tsx_count() == 0);
+    CHECK(calls.started_ == 0);
 
     send_invite("admitted");
     REQUIRE(calls.started_ == 1);

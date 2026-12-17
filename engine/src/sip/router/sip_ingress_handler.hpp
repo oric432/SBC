@@ -11,7 +11,7 @@ namespace SbcEngine {
 
 struct SipSourceRateLimitSettings;
 
-// Enforces per-source SIP limits on the SIP thread before rejected requests can create transactions.
+// Validates and rate-limits SIP requests before transaction dispatch.
 class SipIngressHandler {
 public:
     explicit SipIngressHandler(const SipSourceRateLimitSettings& settings);
@@ -22,6 +22,8 @@ public:
     void log_source_limit_counts();
 
 private:
+    [[nodiscard]] pj_bool_t apply_source_limit(pjsip_endpoint* endpoint, pjsip_rx_data* request);
+
     SourceRateLimiter source_limiter_;
     int retry_after_s_;
     std::uint64_t throttled_requests_ = 0;

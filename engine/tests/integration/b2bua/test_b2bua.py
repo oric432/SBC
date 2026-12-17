@@ -102,6 +102,42 @@ def _make_rtp_probe_pcap(source: Path, destination: Path, ssrc: int) -> None:
     destination.write_bytes(output)
 
 
+@pytest.mark.parametrize("sbc_engine", [{"logging": {"pjsip_level": "1"}}], indirect=True)
+@pytest.mark.parametrize("missing_header", ["Max-Forwards", "Via", "From", "To", "Call-ID", "CSeq"])
+def test_b2bua_ingress_missing_mandatory_header(sbc_engine, ports, sipp_binary, render_scenario, missing_header):
+    expect_bad_request = missing_header == "Max-Forwards"
+    scenario = render_scenario(
+        "missing_options_header.xml.j2",
+        scenario_name=f"options_without_{missing_header}",
+        missing_header=missing_header,
+        expect_bad_request=expect_bad_request,
+    )
+    log_start = len(sbc_engine.log_lines)
+    process = start_sipp(
+        sipp_binary,
+        scenario,
+        f"{ports.local_ip}:{ports.sbc_port}",
+        ports.local_ip,
+        ports.caller_port,
+        ports.caller_media_port,
+        trace=True,
+    )
+    try:
+        output, _ = process.communicate(timeout=15)
+    finally:
+        stop_sipp(process)
+    trace = scenario.with_suffix(".messages.log").read_text()
+    assert process.returncode == 0, f"{output}\n{trace}\n{sbc_engine.log_tail()}"
+    assert "OPTIONS sip:" in trace
+    if expect_bad_request:
+        assert "SIP/2.0 400 Bad Request" in trace
+        log_message = "Rejecting SIP request missing Max-Forwards header"
+    else:
+        assert not re.search(r"^SIP/2\.0 \d{3}", trace, re.MULTILINE), trace
+        log_message = "Missing required header(s)"
+    assert _wait_for_log(sbc_engine, log_message, log_start), sbc_engine.log_tail()
+
+
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.name)
 def test_b2bua_call(sbc_engine, render_scenario, run_sipp_pair, scenario):
     total_hold_s = sum(scenario.holds_ms) / 1000
