@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <expected>
 #include <iterator>
 #include <string_view>
+#include <utility>
 
 #include "core/settings.hpp"
 #include "core/utils/log.hpp"
@@ -14,6 +16,11 @@ namespace {
 
 constexpr unsigned kMaxRequestHeaders = 64;
 constexpr auto kSourceLimitLogInterval = std::chrono::minutes{1};
+
+struct ValidationError {
+    pjsip_status_code code_;
+    std::string_view message_;
+};
 
 void respond_to_invalid_request(pjsip_endpoint* endpoint, pjsip_rx_data* request, pjsip_status_code code) {
     // PJSIP requires a transport-populated received parameter and forbids responses to ACK.
@@ -29,45 +36,48 @@ void respond_to_invalid_request(pjsip_endpoint* endpoint, pjsip_rx_data* request
     }
 }
 
-bool validate_header_count(const pjsip_rx_data* request) {
+std::expected<void, ValidationError> validate_header_count(const pjsip_rx_data* request) {
     const auto& headers = request->msg_info.msg->hdr;
     unsigned count = 0;
     for (const auto* header = headers.next; header != &headers; header = header->next) {
         if (++count > kMaxRequestHeaders) {
-            Log::sip()->warn("Dropping SIP request exceeding the {} parsed header limit", kMaxRequestHeaders);
-            return false;
+            return std::unexpected(
+                ValidationError{
+                    .code_ = PJSIP_SC_NULL,
+                    .message_ = "Dropping SIP request exceeding the 64 parsed header limit",
+                });
         }
     }
-    return true;
+    return {};
 }
 
-bool validate_singleton_headers(const pjsip_rx_data* request) {
-    constexpr std::array kSingletonNames{
-        "Call-ID",
-        "Content-Disposition",
-        "Content-Length",
-        "Content-Type",
-        "CSeq",
-        "Date",
-        "Expires",
-        "From",
-        "Max-Forwards",
-        "MIME-Version",
-        "Min-Expires",
-        "Organization",
-        "Priority",
-        "Reply-To",
-        "Retry-After",
-        "Server",
-        "Subject",
-        "Timestamp",
-        "To",
-        "User-Agent",
+std::expected<void, ValidationError> validate_singleton_headers(const pjsip_rx_data* request) {
+    constexpr std::array kSingletonHeaders{
+        std::pair{"Call-ID", "Dropping SIP request with duplicate Call-ID header"},
+        std::pair{"Content-Disposition", "Dropping SIP request with duplicate Content-Disposition header"},
+        std::pair{"Content-Length", "Dropping SIP request with duplicate Content-Length header"},
+        std::pair{"Content-Type", "Dropping SIP request with duplicate Content-Type header"},
+        std::pair{"CSeq", "Dropping SIP request with duplicate CSeq header"},
+        std::pair{"Date", "Dropping SIP request with duplicate Date header"},
+        std::pair{"Expires", "Dropping SIP request with duplicate Expires header"},
+        std::pair{"From", "Dropping SIP request with duplicate From header"},
+        std::pair{"Max-Forwards", "Dropping SIP request with duplicate Max-Forwards header"},
+        std::pair{"MIME-Version", "Dropping SIP request with duplicate MIME-Version header"},
+        std::pair{"Min-Expires", "Dropping SIP request with duplicate Min-Expires header"},
+        std::pair{"Organization", "Dropping SIP request with duplicate Organization header"},
+        std::pair{"Priority", "Dropping SIP request with duplicate Priority header"},
+        std::pair{"Reply-To", "Dropping SIP request with duplicate Reply-To header"},
+        std::pair{"Retry-After", "Dropping SIP request with duplicate Retry-After header"},
+        std::pair{"Server", "Dropping SIP request with duplicate Server header"},
+        std::pair{"Subject", "Dropping SIP request with duplicate Subject header"},
+        std::pair{"Timestamp", "Dropping SIP request with duplicate Timestamp header"},
+        std::pair{"To", "Dropping SIP request with duplicate To header"},
+        std::pair{"User-Agent", "Dropping SIP request with duplicate User-Agent header"},
     };
     const auto* message = request->msg_info.msg;
     pj_str_t compact_subject{};
     pj_cstr(&compact_subject, "s");
-    for (const auto* name : kSingletonNames) {
+    for (const auto& [name, diagnostic] : kSingletonHeaders) {
         pj_str_t long_name{};
         pj_cstr(&long_name, name);
         // PJSIP canonicalizes compact names for typed headers, while Subject is generic.
@@ -76,100 +86,125 @@ bool validate_singleton_headers(const pjsip_rx_data* request) {
             static_cast<const pjsip_hdr*>(pjsip_msg_find_hdr_by_names(message, &long_name, short_name, nullptr));
         if (first != nullptr && first->next != &message->hdr &&
             pjsip_msg_find_hdr_by_names(message, &long_name, short_name, first->next) != nullptr) {
-            Log::sip()->warn("Dropping SIP request with duplicate {} header", name);
-            return false;
+            return std::unexpected(
+                ValidationError{
+                    .code_ = PJSIP_SC_NULL,
+                    .message_ = diagnostic,
+                });
         }
     }
-    return true;
+    return {};
 }
 
-bool validate_mandatory_headers(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
+std::expected<void, ValidationError> validate_mandatory_headers(const pjsip_rx_data* request) {
     const auto& info = request->msg_info;
+    if (info.via == nullptr) {
+        return std::unexpected(
+            ValidationError{
+                .code_ = PJSIP_SC_NULL,
+                .message_ = "Rejecting SIP request missing Via header",
+            });
+    }
     const std::array missing_response_headers{
-        info.via == nullptr ? "Via" : nullptr,
-        info.from == nullptr ? "From" : nullptr,
-        info.to == nullptr ? "To" : nullptr,
-        info.cid == nullptr || info.cid->id.slen == 0 ? "Call-ID" : nullptr,
-        info.cseq == nullptr ? "CSeq" : nullptr,
+        info.from == nullptr ? "Rejecting SIP request missing From header" : nullptr,
+        info.to == nullptr ? "Rejecting SIP request missing To header" : nullptr,
+        info.cid == nullptr || info.cid->id.slen == 0 ? "Rejecting SIP request missing Call-ID header" : nullptr,
+        info.cseq == nullptr ? "Rejecting SIP request missing CSeq header" : nullptr,
     };
-    bool can_reply = true;
-    for (const auto* header : missing_response_headers) {
-        if (header != nullptr) {
-            Log::sip()->warn("Rejecting SIP request missing {} header", header);
-            can_reply = false;
+    for (const auto* diagnostic : missing_response_headers) {
+        if (diagnostic != nullptr) {
+            return std::unexpected(
+                ValidationError{
+                    .code_ = PJSIP_SC_NULL,
+                    .message_ = diagnostic,
+                });
         }
     }
 
-    const bool usable_via = info.via != nullptr && info.via->transport.slen > 0 && info.via->sent_by.host.slen > 0;
-    if (info.via != nullptr && !usable_via) {
-        Log::sip()->warn("Rejecting SIP request with unusable Via header");
+    if (info.via->transport.slen <= 0 || info.via->sent_by.host.slen <= 0) {
+        return std::unexpected(
+            ValidationError{
+                .code_ = PJSIP_SC_NULL,
+                .message_ = "Rejecting SIP request with unusable Via header",
+            });
     }
-    if (info.max_fwd != nullptr) {
-        return can_reply && usable_via;
+    if (info.max_fwd == nullptr) {
+        return std::unexpected(
+            ValidationError{
+                .code_ = PJSIP_SC_BAD_REQUEST,
+                .message_ = "Rejecting SIP request missing Max-Forwards header",
+            });
     }
-
-    Log::sip()->warn("Rejecting SIP request missing Max-Forwards header");
-    if (can_reply && usable_via) {
-        respond_to_invalid_request(endpoint, request, PJSIP_SC_BAD_REQUEST);
-    }
-    return false;
+    return {};
 }
 
-bool validate_cseq(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
+std::expected<void, ValidationError> validate_cseq(const pjsip_rx_data* request) {
     const auto& cseq = *request->msg_info.cseq;
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
     const auto& method = request->msg_info.msg->line.req.method;
     if (pjsip_method_cmp(&cseq.method, &method) != 0) {
-        Log::sip()->warn("Rejecting SIP request with CSeq method mismatch");
-        respond_to_invalid_request(endpoint, request, PJSIP_SC_BAD_REQUEST);
-        return false;
+        return std::unexpected(
+            ValidationError{
+                .code_ = PJSIP_SC_BAD_REQUEST,
+                .message_ = "Rejecting SIP request with CSeq method mismatch",
+            });
     }
-    return true;
+    return {};
 }
 
-bool validate_request_uri(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
+std::expected<void, ValidationError> validate_request_uri(const pjsip_rx_data* request) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
     const auto* uri = request->msg_info.msg->line.req.uri;
     if (uri == nullptr) {
-        Log::sip()->warn("Rejecting SIP request with missing Request-URI");
-        respond_to_invalid_request(endpoint, request, PJSIP_SC_BAD_REQUEST);
-        return false;
+        return std::unexpected(
+            ValidationError{
+                .code_ = PJSIP_SC_BAD_REQUEST,
+                .message_ = "Rejecting SIP request with missing Request-URI",
+            });
     }
     if (!PJSIP_URI_SCHEME_IS_SIP(uri) && !PJSIP_URI_SCHEME_IS_SIPS(uri)) {
-        Log::sip()->warn("Rejecting SIP request with unsupported Request-URI scheme");
-        respond_to_invalid_request(endpoint, request, PJSIP_SC_UNSUPPORTED_URI_SCHEME);
-        return false;
+        return std::unexpected(
+            ValidationError{
+                .code_ = PJSIP_SC_UNSUPPORTED_URI_SCHEME,
+                .message_ = "Rejecting SIP request with unsupported Request-URI scheme",
+            });
     }
 
     const auto* sip_uri = static_cast<const pjsip_sip_uri*>(pjsip_uri_get_uri(uri));
     const auto& host = sip_uri->host;
     if (host.slen <= 0 || host.ptr == nullptr) {
-        Log::sip()->warn("Rejecting SIP request with missing Request-URI host");
-        respond_to_invalid_request(endpoint, request, PJSIP_SC_BAD_REQUEST);
-        return false;
+        return std::unexpected(
+            ValidationError{
+                .code_ = PJSIP_SC_BAD_REQUEST,
+                .message_ = "Rejecting SIP request with missing Request-URI host",
+            });
     }
 
     // PJSIP strips brackets from IPv6 references without checking the address.
     const std::string_view host_view(host.ptr, static_cast<std::size_t>(host.slen));
     pj_in6_addr address{};
     if (host_view.contains(':') && pj_inet_pton(pj_AF_INET6(), &host, &address) != PJ_SUCCESS) {
-        Log::sip()->warn("Rejecting SIP request with malformed Request-URI IPv6 address");
-        respond_to_invalid_request(endpoint, request, PJSIP_SC_BAD_REQUEST);
-        return false;
+        return std::unexpected(
+            ValidationError{
+                .code_ = PJSIP_SC_BAD_REQUEST,
+                .message_ = "Rejecting SIP request with malformed Request-URI IPv6 address",
+            });
     }
-    return true;
+    return {};
 }
 
-bool validate_max_forwards(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
+std::expected<void, ValidationError> validate_max_forwards(const pjsip_rx_data* request) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
     const auto method = request->msg_info.msg->line.req.method.id;
     if (request->msg_info.max_fwd->ivalue != 0 || method == PJSIP_OPTIONS_METHOD) {
-        return true;
+        return {};
     }
 
-    Log::sip()->warn("Rejecting SIP request with exhausted Max-Forwards");
-    respond_to_invalid_request(endpoint, request, PJSIP_SC_TOO_MANY_HOPS);
-    return false;
+    return std::unexpected(
+        ValidationError{
+            .code_ = PJSIP_SC_TOO_MANY_HOPS,
+            .message_ = "Rejecting SIP request with exhausted Max-Forwards",
+        });
 }
 
 SourceRateLimiter::Limits source_limits_for(const SipSourceRateLimitMethodSettings& settings) {
@@ -208,9 +243,26 @@ SipIngressHandler::SipIngressHandler(pjsip_endpoint* endpoint, const SipSourceRa
     , next_source_limit_log_(std::chrono::steady_clock::now() + kSourceLimitLogInterval) {}
 
 bool SipIngressHandler::validate_request(pjsip_rx_data* request) const {
-    return validate_header_count(request) && validate_singleton_headers(request) &&
-           validate_mandatory_headers(endpoint_, request) && validate_cseq(endpoint_, request) &&
-           validate_request_uri(endpoint_, request) && validate_max_forwards(endpoint_, request);
+    constexpr std::array kValidators{
+        validate_header_count,
+        validate_singleton_headers,
+        validate_mandatory_headers,
+        validate_cseq,
+        validate_request_uri,
+        validate_max_forwards,
+    };
+    return std::ranges::all_of(kValidators, [&](const auto validate) {
+        const auto result = validate(request);
+        if (result) {
+            return true;
+        }
+        const auto& [code, message] = result.error();
+        Log::sip()->warn("{}", message);
+        if (code != PJSIP_SC_NULL) {
+            respond_to_invalid_request(endpoint_, request, code);
+        }
+        return false;
+    });
 }
 
 pj_bool_t SipIngressHandler::on_rx_request(pjsip_rx_data* request) {
