@@ -12,6 +12,7 @@ namespace SbcEngine {
 
 namespace {
 
+constexpr unsigned kMaxRequestHeaders = 64;
 constexpr auto kSourceLimitLogInterval = std::chrono::minutes{1};
 
 void respond_to_invalid_request(pjsip_endpoint* endpoint, pjsip_rx_data* request, pjsip_status_code code) {
@@ -26,6 +27,18 @@ void respond_to_invalid_request(pjsip_endpoint* endpoint, pjsip_rx_data* request
     if (status != PJ_SUCCESS) {
         Log::sip()->warn("Failed to send SIP {} response ({})", static_cast<int>(code), status);
     }
+}
+
+bool validate_header_count(const pjsip_rx_data* request) {
+    const auto& headers = request->msg_info.msg->hdr;
+    unsigned count = 0;
+    for (const auto* header = headers.next; header != &headers; header = header->next) {
+        if (++count > kMaxRequestHeaders) {
+            Log::sip()->warn("Dropping SIP request exceeding the {} parsed header limit", kMaxRequestHeaders);
+            return false;
+        }
+    }
+    return true;
 }
 
 bool validate_mandatory_headers(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
@@ -106,8 +119,8 @@ bool validate_max_forwards(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
 }
 
 bool validate_request(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
-    return validate_mandatory_headers(endpoint, request) && validate_request_uri(endpoint, request) &&
-           validate_max_forwards(endpoint, request);
+    return validate_header_count(request) && validate_mandatory_headers(endpoint, request) &&
+           validate_request_uri(endpoint, request) && validate_max_forwards(endpoint, request);
 }
 
 SourceRateLimiter::Limits source_limits_for(const SipSourceRateLimitMethodSettings& settings) {

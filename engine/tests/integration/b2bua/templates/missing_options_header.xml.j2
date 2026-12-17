@@ -12,6 +12,7 @@
   <send><![CDATA[
       {{ method }} {{ request_uri }} SIP/2.0
 {% for name, value in headers.items() if name != missing_header %}      {{ name }}: {{ value }}
+{% endfor %}{% for _ in range(extra_headers | default(0)) %}      X-Test: a
 {% endfor %}      Content-Length: 0
 
   ]]></send>

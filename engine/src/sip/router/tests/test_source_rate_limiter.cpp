@@ -272,6 +272,44 @@ TEST_CASE("SIP ingress consumes requests that cannot be answered", "[sip][ingres
     }
 }
 
+TEST_CASE("SIP ingress enforces the parsed request header limit", "[sip][ingress]") {
+    const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
+    PjsipStack stack;
+    REQUIRE(stack.init(config));
+
+    constexpr unsigned kPoolSize = 4096;
+    auto pool = std::unique_ptr<pj_pool_t, decltype(&pj_pool_release)>(
+        pjsip_endpt_create_pool(stack.endpt(), "header-limit-test", kPoolSize, kPoolSize),
+        &pj_pool_release);
+    REQUIRE(pool != nullptr);
+
+    std::string wire = "OPTIONS sip:bob@127.0.0.1 SIP/2.0\r\n"
+                       "Via: SIP/2.0/UDP 127.0.0.1;branch=z9hG4bK-test\r\n"
+                       "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
+                       "To: <sip:bob@127.0.0.1>\r\n"
+                       "Call-ID: header-limit-test\r\n"
+                       "CSeq: 1 OPTIONS\r\n"
+                       "Max-Forwards: 70\r\n"
+                       "Content-Length: 0\r\n";
+    constexpr unsigned kBaseHeaderCount = 7;
+    constexpr unsigned kHeaderLimit = 64;
+    for (unsigned count = kBaseHeaderCount; count < kHeaderLimit; ++count) {
+        wire += "X-Test: a\r\n";
+    }
+
+    auto at_limit = wire + "\r\n";
+    pjsip_rx_data allowed{};
+    allowed.tp_info.pool = pool.get();
+    REQUIRE(pjsip_parse_rdata(at_limit.data(), at_limit.size(), &allowed) != nullptr);
+    CHECK(stack.ingress_handler().on_rx_request(stack.endpt(), &allowed) == PJ_FALSE);
+
+    wire += "X-Test: a\r\n\r\n";
+    pjsip_rx_data over_limit{};
+    over_limit.tp_info.pool = pool.get();
+    REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &over_limit) != nullptr);
+    CHECK(stack.ingress_handler().on_rx_request(stack.endpt(), &over_limit) == PJ_TRUE);
+}
+
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
 TEST_CASE("SIP ingress rejections do not create transactions or calls", "[sip][ingress][rate-limiter]") {
     constexpr int kRetryAfter = 7;

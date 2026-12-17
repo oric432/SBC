@@ -166,6 +166,44 @@ def test_b2bua_ingress_request_validation(
         assert _wait_for_log(sbc_engine, log_message, log_start), sbc_engine.log_tail()
 
 
+def test_b2bua_ingress_drops_request_over_header_limit(sbc_engine, ports, sipp_binary, render_scenario):
+    scenario = render_scenario(
+        "missing_options_header.xml.j2",
+        scenario_name="ingress_header_limit",
+        method="OPTIONS",
+        max_forwards=70,
+        request_uri="sip:sbc@127.0.0.1",
+        missing_header=None,
+        expected_status=None,
+        extra_headers=58,
+    )
+    log_start = len(sbc_engine.log_lines)
+    process = start_sipp(
+        sipp_binary,
+        scenario,
+        f"{ports.local_ip}:{ports.sbc_port}",
+        ports.local_ip,
+        ports.caller_port,
+        ports.caller_media_port,
+        trace=True,
+    )
+    try:
+        output, _ = process.communicate(timeout=15)
+    finally:
+        stop_sipp(process)
+
+    trace = scenario.with_suffix(".messages.log").read_text()
+    assert process.returncode == 0, f"{output}\n{trace}\n{sbc_engine.log_tail()}"
+    request = re.search(r"^OPTIONS sip:sbc@127\.0\.0\.1 SIP/2\.0\n(?:[^\n]+\n)+\n", trace, re.MULTILINE)
+    assert request is not None, trace
+    lines = request[0].splitlines()
+    assert len(lines[1:-1]) == 65
+    # Restore CRLFs to measure the on-wire size against PJSIP_MAX_PKT_LEN.
+    assert len("\r\n".join(lines).encode("ascii")) + 2 < 4000
+    assert not re.search(r"^SIP/2\.0 ", trace, re.MULTILINE), trace
+    assert _wait_for_log(sbc_engine, "exceeding the 64 parsed header limit", log_start), sbc_engine.log_tail()
+
+
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.name)
 def test_b2bua_call(sbc_engine, render_scenario, run_sipp_pair, scenario):
     total_hold_s = sum(scenario.holds_ms) / 1000
