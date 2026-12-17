@@ -310,6 +310,45 @@ TEST_CASE("SIP ingress enforces the parsed request header limit", "[sip][ingress
     CHECK(stack.ingress_handler().on_rx_request(&over_limit) == PJ_TRUE);
 }
 
+TEST_CASE("SIP ingress rejects duplicate singleton headers and allows repeated Via", "[sip][ingress]") {
+    const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
+    PjsipStack stack;
+    REQUIRE(stack.init(config));
+
+    constexpr unsigned kPoolSize = 4096;
+    auto pool = std::unique_ptr<pj_pool_t, decltype(&pj_pool_release)>(
+        pjsip_endpt_create_pool(stack.endpt(), "singleton-header-test", kPoolSize, kPoolSize),
+        &pj_pool_release);
+    REQUIRE(pool != nullptr);
+
+    constexpr std::string_view kRequest = "OPTIONS sip:bob@127.0.0.1 SIP/2.0\r\n"
+                                          "Via: SIP/2.0/UDP 127.0.0.1;branch=z9hG4bK-test\r\n"
+                                          "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
+                                          "To: <sip:bob@127.0.0.1>\r\n"
+                                          "Call-ID: singleton-header-test\r\n"
+                                          "CSeq: 1 OPTIONS\r\n"
+                                          "Max-Forwards: 70\r\n"
+                                          "Subject: test\r\n"
+                                          "Content-Length: 0\r\n";
+    constexpr std::array kCases{
+        std::pair{"i: other-id", PJ_TRUE},
+        std::pair{"CSeq: 2 OPTIONS", PJ_TRUE},
+        std::pair{"f: <sip:alice@127.0.0.1>;tag=other", PJ_TRUE},
+        std::pair{"t: <sip:bob@127.0.0.1>", PJ_TRUE},
+        std::pair{"Max-Forwards: 69", PJ_TRUE},
+        std::pair{"s: other subject", PJ_TRUE},
+        std::pair{"v: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-proxy", PJ_FALSE},
+    };
+    for (const auto& [extra_header, expected] : kCases) {
+        CAPTURE(extra_header);
+        auto wire = std::format("{}{}\r\n\r\n", kRequest, extra_header);
+        pjsip_rx_data request{};
+        request.tp_info.pool = pool.get();
+        REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &request) != nullptr);
+        CHECK(stack.ingress_handler().on_rx_request(&request) == expected);
+    }
+}
+
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
 TEST_CASE("SIP ingress validates CSeq before transaction lookup", "[sip][ingress]") {
     const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};

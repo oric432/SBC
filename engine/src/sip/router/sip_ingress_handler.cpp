@@ -41,6 +41,48 @@ bool validate_header_count(const pjsip_rx_data* request) {
     return true;
 }
 
+bool validate_singleton_headers(const pjsip_rx_data* request) {
+    constexpr std::array kSingletonNames{
+        "Call-ID",
+        "Content-Disposition",
+        "Content-Length",
+        "Content-Type",
+        "CSeq",
+        "Date",
+        "Expires",
+        "From",
+        "Max-Forwards",
+        "MIME-Version",
+        "Min-Expires",
+        "Organization",
+        "Priority",
+        "Reply-To",
+        "Retry-After",
+        "Server",
+        "Subject",
+        "Timestamp",
+        "To",
+        "User-Agent",
+    };
+    const auto* message = request->msg_info.msg;
+    pj_str_t compact_subject{};
+    pj_cstr(&compact_subject, "s");
+    for (const auto* name : kSingletonNames) {
+        pj_str_t long_name{};
+        pj_cstr(&long_name, name);
+        // PJSIP canonicalizes compact names for typed headers, while Subject is generic.
+        const auto* short_name = std::string_view{name} == "Subject" ? &compact_subject : &long_name;
+        const auto* first =
+            static_cast<const pjsip_hdr*>(pjsip_msg_find_hdr_by_names(message, &long_name, short_name, nullptr));
+        if (first != nullptr && first->next != &message->hdr &&
+            pjsip_msg_find_hdr_by_names(message, &long_name, short_name, first->next) != nullptr) {
+            Log::sip()->warn("Dropping SIP request with duplicate {} header", name);
+            return false;
+        }
+    }
+    return true;
+}
+
 bool validate_mandatory_headers(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
     const auto& info = request->msg_info;
     const std::array missing_response_headers{
@@ -166,9 +208,9 @@ SipIngressHandler::SipIngressHandler(pjsip_endpoint* endpoint, const SipSourceRa
     , next_source_limit_log_(std::chrono::steady_clock::now() + kSourceLimitLogInterval) {}
 
 bool SipIngressHandler::validate_request(pjsip_rx_data* request) const {
-    return validate_header_count(request) && validate_mandatory_headers(endpoint_, request) &&
-           validate_cseq(endpoint_, request) && validate_request_uri(endpoint_, request) &&
-           validate_max_forwards(endpoint_, request);
+    return validate_header_count(request) && validate_singleton_headers(request) &&
+           validate_mandatory_headers(endpoint_, request) && validate_cseq(endpoint_, request) &&
+           validate_request_uri(endpoint_, request) && validate_max_forwards(endpoint_, request);
 }
 
 pj_bool_t SipIngressHandler::on_rx_request(pjsip_rx_data* request) {

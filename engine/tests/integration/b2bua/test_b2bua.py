@@ -182,6 +182,51 @@ def test_b2bua_ingress_request_validation(
         assert _wait_for_log(sbc_engine, log_message, log_start), sbc_engine.log_tail()
 
 
+@pytest.mark.parametrize(
+    ("additional_header", "duplicate"),
+    [
+        pytest.param("i: other-id", "Call-ID", id="call-id"),
+        pytest.param("CSeq: 2 OPTIONS", "CSeq", id="cseq"),
+        pytest.param("f: <sip:other@127.0.0.1>;tag=other", "From", id="from"),
+        pytest.param("t: <sip:other@127.0.0.1>", "To", id="to"),
+        pytest.param("v: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-proxy", None, id="repeated-via"),
+    ],
+)
+def test_b2bua_ingress_singleton_headers(
+    sbc_engine, ports, sipp_binary, render_scenario, additional_header, duplicate,
+):
+    scenario = render_scenario(
+        "missing_options_header.xml.j2",
+        scenario_name="ingress_singleton_headers",
+        method="OPTIONS",
+        max_forwards=70,
+        request_uri="sip:sbc@127.0.0.1",
+        missing_header=None,
+        expected_status=None if duplicate else 200,
+        additional_header=additional_header,
+    )
+    log_start = len(sbc_engine.log_lines)
+    process = start_sipp(
+        sipp_binary,
+        scenario,
+        f"{ports.local_ip}:{ports.sbc_port}",
+        ports.local_ip,
+        ports.caller_port,
+        ports.caller_media_port,
+        trace=True,
+    )
+    try:
+        output, _ = process.communicate(timeout=15)
+    finally:
+        stop_sipp(process)
+    trace = scenario.with_suffix(".messages.log").read_text()
+    assert process.returncode == 0, f"{output}\n{trace}\n{sbc_engine.log_tail()}"
+    assert additional_header in trace
+    assert re.findall(r"^SIP/2\.0 (\d{3})", trace, re.MULTILINE) == ([] if duplicate else ["200"]), trace
+    if duplicate:
+        assert _wait_for_log(sbc_engine, f"duplicate {duplicate} header", log_start), sbc_engine.log_tail()
+
+
 def test_b2bua_ingress_drops_request_over_header_limit(sbc_engine, ports, sipp_binary, render_scenario):
     scenario = render_scenario(
         "missing_options_header.xml.j2",
