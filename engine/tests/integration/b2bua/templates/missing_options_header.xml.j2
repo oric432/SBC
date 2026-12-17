@@ -10,13 +10,13 @@
 <!DOCTYPE scenario SYSTEM "sipp.dtd">
 <scenario name="{{ scenario_name }}">
   <send><![CDATA[
-      OPTIONS sip:[service]@[remote_ip]:[remote_port] SIP/2.0
+      OPTIONS {{ request_uri }} SIP/2.0
 {% for name, value in headers.items() if name != missing_header %}      {{ name }}: {{ value }}
 {% endfor %}      Content-Length: 0
 
   ]]></send>
-{% if expect_bad_request %}
-  <recv response="400" timeout="2000"/>
+{% if expected_status is not none %}
+  <recv response="{{ expected_status }}" timeout="2000"/>
 {% else %}
   <pause milliseconds="500"/>
 {% endif %}

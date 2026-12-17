@@ -273,7 +273,7 @@ TEST_CASE("SIP ingress consumes requests that cannot be answered", "[sip][ingres
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
-TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][rate-limiter]") {
+TEST_CASE("SIP ingress rejections do not create transactions or calls", "[sip][ingress][rate-limiter]") {
     constexpr int kRetryAfter = 7;
     constexpr int kHardBurst = 3;
     const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
@@ -332,12 +332,14 @@ TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][
     REQUIRE(pjsip_transport_dec_ref(transport) == PJ_SUCCESS);
     context.config_.sip_port_ = sip_port;
 
-    const auto send_invite = [&](std::string_view call_id, std::string_view max_forwards = "Max-Forwards: 70\r\n") {
+    const auto send_invite = [&](std::string_view call_id,
+                                 std::string_view uri = "sip:bob@127.0.0.1",
+                                 std::string_view max_forwards = "Max-Forwards: 70\r\n") {
         constexpr std::string_view kOffer =
             "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
             "m=audio 4000 RTP/AVP 0\r\n";
         const auto request = std::format(
-            "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n"
+            "INVITE {} SIP/2.0\r\n"
             "Via: SIP/2.0/UDP 127.0.0.1:{};branch=z9hG4bK-{};rport\r\n"
             "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
             "To: <sip:bob@127.0.0.1>\r\n"
@@ -346,6 +348,7 @@ TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][
             "Contact: <sip:alice@127.0.0.1:{}>\r\n"
             "{}"
             "Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{}",
+            uri,
             peer_port,
             call_id,
             call_id,
@@ -372,8 +375,12 @@ TEST_CASE("Source limit rejections do not create transactions or calls", "[sip][
         return std::string(packet.data(), size);
     };
 
-    send_invite("missing-max-forwards", "");
+    send_invite("missing-max-forwards", "sip:bob@127.0.0.1", "");
     CHECK(receive_response().starts_with("SIP/2.0 400 "));
+    send_invite("malformed-uri", "sip:bob@[2001:::1]");
+    CHECK(receive_response().starts_with("SIP/2.0 400 "));
+    send_invite("unsupported-uri", "tel:+15550100");
+    CHECK(receive_response().starts_with("SIP/2.0 416 "));
     CHECK(transaction_dispatches == 0);
     CHECK(pjsip_tsx_layer_get_tsx_count() == 0);
     CHECK(calls.started_ == 0);

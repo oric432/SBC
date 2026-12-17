@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <string_view>
 
 #include "core/settings.hpp"
 #include "core/utils/log.hpp"
@@ -12,6 +13,20 @@ namespace SbcEngine {
 namespace {
 
 constexpr auto kSourceLimitLogInterval = std::chrono::minutes{1};
+
+void respond_to_invalid_request(pjsip_endpoint* endpoint, pjsip_rx_data* request, pjsip_status_code code) {
+    // PJSIP requires a transport-populated received parameter and forbids responses to ACK.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
+    const auto method = request->msg_info.msg->line.req.method.id;
+    if (request->msg_info.via->recvd_param.slen == 0 || request->tp_info.transport == nullptr ||
+        method == PJSIP_ACK_METHOD) {
+        return;
+    }
+    const auto status = pjsip_endpt_respond_stateless(endpoint, request, code, nullptr, nullptr, nullptr);
+    if (status != PJ_SUCCESS) {
+        Log::sip()->warn("Failed to send SIP {} response ({})", static_cast<int>(code), status);
+    }
+}
 
 bool validate_mandatory_headers(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
     const auto& info = request->msg_info;
@@ -39,22 +54,47 @@ bool validate_mandatory_headers(pjsip_endpoint* endpoint, pjsip_rx_data* request
     }
 
     Log::sip()->warn("Rejecting SIP request missing Max-Forwards header");
-    // PJSIP requires a transport-populated received parameter and forbids responses to ACK.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
-    const auto method = info.msg->line.req.method.id;
-    if (can_reply && usable_via && info.via->recvd_param.slen > 0 && request->tp_info.transport != nullptr &&
-        method != PJSIP_ACK_METHOD) {
-        const auto status =
-            pjsip_endpt_respond_stateless(endpoint, request, PJSIP_SC_BAD_REQUEST, nullptr, nullptr, nullptr);
-        if (status != PJ_SUCCESS) {
-            Log::sip()->warn("Failed to send SIP 400 response ({})", status);
-        }
+    if (can_reply && usable_via) {
+        respond_to_invalid_request(endpoint, request, PJSIP_SC_BAD_REQUEST);
     }
     return false;
 }
 
+bool validate_request_uri(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
+    const auto* uri = request->msg_info.msg->line.req.uri;
+    if (uri == nullptr) {
+        Log::sip()->warn("Rejecting SIP request with missing Request-URI");
+        respond_to_invalid_request(endpoint, request, PJSIP_SC_BAD_REQUEST);
+        return false;
+    }
+    if (!PJSIP_URI_SCHEME_IS_SIP(uri) && !PJSIP_URI_SCHEME_IS_SIPS(uri)) {
+        Log::sip()->warn("Rejecting SIP request with unsupported Request-URI scheme");
+        respond_to_invalid_request(endpoint, request, PJSIP_SC_UNSUPPORTED_URI_SCHEME);
+        return false;
+    }
+
+    const auto* sip_uri = static_cast<const pjsip_sip_uri*>(pjsip_uri_get_uri(uri));
+    const auto& host = sip_uri->host;
+    if (host.slen <= 0 || host.ptr == nullptr) {
+        Log::sip()->warn("Rejecting SIP request with missing Request-URI host");
+        respond_to_invalid_request(endpoint, request, PJSIP_SC_BAD_REQUEST);
+        return false;
+    }
+
+    // PJSIP strips brackets from IPv6 references without checking the address.
+    const std::string_view host_view(host.ptr, static_cast<std::size_t>(host.slen));
+    pj_in6_addr address{};
+    if (host_view.contains(':') && pj_inet_pton(pj_AF_INET6(), &host, &address) != PJ_SUCCESS) {
+        Log::sip()->warn("Rejecting SIP request with malformed Request-URI IPv6 address");
+        respond_to_invalid_request(endpoint, request, PJSIP_SC_BAD_REQUEST);
+        return false;
+    }
+    return true;
+}
+
 bool validate_request(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
-    return validate_mandatory_headers(endpoint, request);
+    return validate_mandatory_headers(endpoint, request) && validate_request_uri(endpoint, request);
 }
 
 SourceRateLimiter::Limits source_limits_for(const SipSourceRateLimitMethodSettings& settings) {
