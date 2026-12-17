@@ -2132,8 +2132,13 @@ class _RawUas:
         self._sock.bind(("127.0.0.1", port))
         self._sock.settimeout(0.2)
         self._stop = threading.Event()
+        self._dialogs_closed = threading.Event()
+        self._dialogs_closed.set()
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
+
+    def wait_for_dialogs_closed(self, timeout_s: float = 5.0) -> bool:
+        return self._dialogs_closed.wait(timeout_s)
 
     def stop(self) -> None:
         self._stop.set()
@@ -2141,6 +2146,7 @@ class _RawUas:
         self._sock.close()
 
     def _serve(self) -> None:
+        active_calls = set()
         while not self._stop.is_set():
             try:
                 data, peer = self._sock.recvfrom(65535)
@@ -2149,9 +2155,15 @@ class _RawUas:
             request = data.decode(errors="replace")
             method = request.split(" ", 1)[0]
             if method == "INVITE":
+                if self._status == 200:
+                    active_calls.add(_header_value(request, "Call-ID"))
+                    self._dialogs_closed.clear()
                 self._sock.sendto(self._reply(request, self._status), peer)
             elif method == "BYE":
                 self._sock.sendto(self._reply(request, 200), peer)
+                active_calls.discard(_header_value(request, "Call-ID"))
+                if not active_calls:
+                    self._dialogs_closed.set()
 
     def _reply(self, request: str, status: int) -> bytes:
         to_line = _header_line(request, "To")
@@ -2274,13 +2286,16 @@ def _run_transfer_chain(sbc_engine, ports) -> _TransferChain:
         assert second.invite(41002).startswith("SIP/2.0 200")
         first.reinvite_offerless_answering(second.relay_port)
         second.reinvite_offerless_answering(first.relay_port)
-        return _TransferChain(log_start, first.call_id, second.call_id)
     finally:
         first.bye()
         second.bye()
         first.close()
         second.close()
+        dialogs_closed = uas.wait_for_dialogs_closed()
         uas.stop()
+
+    assert dialogs_closed, f"callee did not receive BYE for both dialogs:\n{sbc_engine.log_tail()}"
+    return _TransferChain(log_start, first.call_id, second.call_id)
 
 
 def _has_peer_update(events, call_id: str, peer_call_id: str) -> bool:

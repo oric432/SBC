@@ -98,6 +98,7 @@
   <send retrans="500"><![CDATA[
       NOTIFY [$refer_contact] SIP/2.0
       Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      Max-Forwards: 70
       From: [$refer_to]
       To: [$refer_from]
       Call-ID: [$outgoing_call_id]
