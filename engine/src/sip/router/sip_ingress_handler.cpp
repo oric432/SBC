@@ -93,8 +93,21 @@ bool validate_request_uri(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
     return true;
 }
 
+bool validate_max_forwards(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
+    const auto method = request->msg_info.msg->line.req.method.id;
+    if (request->msg_info.max_fwd->ivalue != 0 || method == PJSIP_OPTIONS_METHOD) {
+        return true;
+    }
+
+    Log::sip()->warn("Rejecting SIP request with exhausted Max-Forwards");
+    respond_to_invalid_request(endpoint, request, PJSIP_SC_TOO_MANY_HOPS);
+    return false;
+}
+
 bool validate_request(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
-    return validate_mandatory_headers(endpoint, request) && validate_request_uri(endpoint, request);
+    return validate_mandatory_headers(endpoint, request) && validate_request_uri(endpoint, request) &&
+           validate_max_forwards(endpoint, request);
 }
 
 SourceRateLimiter::Limits source_limits_for(const SipSourceRateLimitMethodSettings& settings) {

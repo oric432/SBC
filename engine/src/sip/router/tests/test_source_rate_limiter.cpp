@@ -332,26 +332,29 @@ TEST_CASE("SIP ingress rejections do not create transactions or calls", "[sip][i
     REQUIRE(pjsip_transport_dec_ref(transport) == PJ_SUCCESS);
     context.config_.sip_port_ = sip_port;
 
-    const auto send_invite = [&](std::string_view call_id,
-                                 std::string_view uri = "sip:bob@127.0.0.1",
-                                 std::string_view max_forwards = "Max-Forwards: 70\r\n") {
+    const auto send_request = [&](std::string_view call_id,
+                                  std::string_view uri = "sip:bob@127.0.0.1",
+                                  std::string_view max_forwards = "Max-Forwards: 70\r\n",
+                                  std::string_view method = "INVITE") {
         constexpr std::string_view kOffer =
             "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
             "m=audio 4000 RTP/AVP 0\r\n";
         const auto request = std::format(
-            "INVITE {} SIP/2.0\r\n"
+            "{} {} SIP/2.0\r\n"
             "Via: SIP/2.0/UDP 127.0.0.1:{};branch=z9hG4bK-{};rport\r\n"
             "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
             "To: <sip:bob@127.0.0.1>\r\n"
             "Call-ID: {}\r\n"
-            "CSeq: 1 INVITE\r\n"
+            "CSeq: 1 {}\r\n"
             "Contact: <sip:alice@127.0.0.1:{}>\r\n"
             "{}"
             "Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{}",
+            method,
             uri,
             peer_port,
             call_id,
             call_id,
+            method,
             peer_port,
             max_forwards,
             kOffer.size(),
@@ -375,28 +378,31 @@ TEST_CASE("SIP ingress rejections do not create transactions or calls", "[sip][i
         return std::string(packet.data(), size);
     };
 
-    send_invite("missing-max-forwards", "sip:bob@127.0.0.1", "");
+    send_request("missing-max-forwards", "sip:bob@127.0.0.1", "");
     CHECK(receive_response().starts_with("SIP/2.0 400 "));
-    send_invite("malformed-uri", "sip:bob@[2001:::1]");
+    send_request("malformed-uri", "sip:bob@[2001:::1]");
     CHECK(receive_response().starts_with("SIP/2.0 400 "));
-    send_invite("unsupported-uri", "tel:+15550100");
+    send_request("unsupported-uri", "tel:+15550100");
     CHECK(receive_response().starts_with("SIP/2.0 416 "));
+    constexpr std::string_view kExhaustedHops = "Max-Forwards: 0\r\n";
+    send_request("exhausted-invite", "sip:bob@127.0.0.1", kExhaustedHops);
+    CHECK(receive_response().starts_with("SIP/2.0 483 Too Many Hops"));
     CHECK(transaction_dispatches == 0);
     CHECK(pjsip_tsx_layer_get_tsx_count() == 0);
     CHECK(calls.started_ == 0);
 
-    send_invite("admitted");
+    send_request("admitted", "sip:bob@127.0.0.1", "Max-Forwards: 1\r\n");
     REQUIRE(calls.started_ == 1);
     const auto transaction_count = pjsip_tsx_layer_get_tsx_count();
     REQUIRE(transaction_count > 0);
     REQUIRE(receive_response().starts_with("SIP/2.0 100 "));
     REQUIRE(!receive_response().empty());
 
-    send_invite("admitted");
+    send_request("admitted", "sip:bob@127.0.0.1", "Max-Forwards: 1\r\n");
     REQUIRE(!receive_response().empty());
     REQUIRE(transaction_dispatches == 2);
     for (const auto* call_id : {"throttled-first", "throttled-second"}) {
-        send_invite(call_id);
+        send_request(call_id);
         const auto response = receive_response();
         CHECK(response.starts_with("SIP/2.0 503 "));
         CHECK(response.contains(std::format("Retry-After: {}\r\n", kRetryAfter)));
@@ -405,11 +411,16 @@ TEST_CASE("SIP ingress rejections do not create transactions or calls", "[sip][i
         CHECK(transaction_dispatches == 2);
     }
 
-    send_invite("dropped");
+    send_request("dropped");
     CHECK(receive_response().empty());
     CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
     CHECK(calls.started_ == 1);
     CHECK(transaction_dispatches == 2);
+
+    send_request("exhausted-options", "sip:bob@127.0.0.1", kExhaustedHops, "OPTIONS");
+    CHECK(receive_response().starts_with("SIP/2.0 200 OK"));
+    CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
+    CHECK(calls.started_ == 1);
 
     stack.set_router(nullptr);
     manager.purge_scheduled();

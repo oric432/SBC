@@ -3,20 +3,33 @@
     "From": "<sip:sipp@[local_ip]:[local_port]>;tag=[pid]-[call_number]",
     "To": "<sip:[service]@[remote_ip]:[remote_port]>",
     "Call-ID": "[call_id]",
-    "CSeq": "1 OPTIONS",
-    "Max-Forwards": "70",
+    "CSeq": "1 " ~ method,
+    "Max-Forwards": max_forwards,
 } -%}
 <?xml version="1.0" encoding="ISO-8859-1" ?>
 <!DOCTYPE scenario SYSTEM "sipp.dtd">
 <scenario name="{{ scenario_name }}">
   <send><![CDATA[
-      OPTIONS {{ request_uri }} SIP/2.0
+      {{ method }} {{ request_uri }} SIP/2.0
 {% for name, value in headers.items() if name != missing_header %}      {{ name }}: {{ value }}
 {% endfor %}      Content-Length: 0
 
   ]]></send>
 {% if expected_status is not none %}
   <recv response="{{ expected_status }}" timeout="2000"/>
+{% if method == "INVITE" %}
+  <send><![CDATA[
+      ACK {{ request_uri }} SIP/2.0
+      [last_Via:]
+      [last_From:]
+      [last_To:]
+      [last_Call-ID:]
+      CSeq: 1 ACK
+      Max-Forwards: 70
+      Content-Length: 0
+
+  ]]></send>
+{% endif %}
 {% else %}
   <pause milliseconds="500"/>
 {% endif %}

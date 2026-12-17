@@ -104,25 +104,39 @@ def _make_rtp_probe_pcap(source: Path, destination: Path, ssrc: int) -> None:
 
 @pytest.mark.parametrize("sbc_engine", [{"logging": {"pjsip_level": "2"}}], indirect=True)
 @pytest.mark.parametrize(
-    ("request_uri", "missing_header", "expected_status", "log_message"),
+    ("method", "max_forwards", "request_uri", "missing_header", "expected_status", "log_message"),
     [
-        pytest.param("sip:sbc@127.0.0.1", "Max-Forwards", 400, "missing Max-Forwards header", id="missing-max-forwards"),
+        pytest.param(
+            "OPTIONS", 70, "sip:sbc@127.0.0.1", "Max-Forwards", 400,
+            "missing Max-Forwards header", id="missing-max-forwards",
+        ),
         *[
-            pytest.param("sip:sbc@127.0.0.1", header, None, "Missing required header(s)", id=f"missing-{header}")
+            pytest.param(
+                "OPTIONS", 70, "sip:sbc@127.0.0.1", header, None, "Missing required header(s)", id=f"missing-{header}"
+            )
             for header in ("Via", "From", "To", "Call-ID", "CSeq")
         ],
-        pytest.param("sip:sbc@[2001:::1]", None, 400, "malformed Request-URI IPv6 address", id="malformed-ipv6"),
-        pytest.param("sip:", None, None, "Dropping ", id="parser-rejects-malformed-uri"),
-        pytest.param("tel:+15550100", None, 416, "unsupported Request-URI scheme", id="unsupported-scheme"),
-        pytest.param("sips:sbc@[2001:db8::1]", None, 200, None, id="supported-sips-ipv6"),
+        pytest.param(
+            "OPTIONS", 70, "sip:sbc@[2001:::1]", None, 400, "malformed Request-URI IPv6 address", id="malformed-ipv6"
+        ),
+        pytest.param("OPTIONS", 70, "sip:", None, None, "Dropping ", id="parser-rejects-malformed-uri"),
+        pytest.param("OPTIONS", 70, "tel:+15550100", None, 416, "unsupported Request-URI scheme", id="unsupported-scheme"),
+        pytest.param("OPTIONS", 70, "sips:sbc@[2001:db8::1]", None, 200, None, id="supported-sips-ipv6"),
+        pytest.param(
+            "INVITE", 0, "sip:sbc@127.0.0.1", None, 483, "exhausted Max-Forwards", id="exhausted-invite"
+        ),
+        pytest.param("OPTIONS", 0, "sip:sbc@127.0.0.1", None, 200, None, id="exhausted-options"),
     ],
 )
 def test_b2bua_ingress_request_validation(
-    sbc_engine, ports, sipp_binary, render_scenario, request_uri, missing_header, expected_status, log_message
+    sbc_engine, ports, sipp_binary, render_scenario, method, max_forwards,
+    request_uri, missing_header, expected_status, log_message,
 ):
     scenario = render_scenario(
         "missing_options_header.xml.j2",
-        scenario_name="options_ingress_validation",
+        scenario_name="ingress_validation",
+        method=method,
+        max_forwards=max_forwards,
         request_uri=request_uri.replace("[", r"\x5b"),
         missing_header=missing_header,
         expected_status=expected_status,
@@ -143,9 +157,11 @@ def test_b2bua_ingress_request_validation(
         stop_sipp(process)
     trace = scenario.with_suffix(".messages.log").read_text()
     assert process.returncode == 0, f"{output}\n{trace}\n{sbc_engine.log_tail()}"
-    assert f"OPTIONS {request_uri} SIP/2.0" in trace
+    assert f"{method} {request_uri} SIP/2.0" in trace
     responses = re.findall(r"^SIP/2\.0 (\d{3})", trace, re.MULTILINE)
     assert responses == ([] if expected_status is None else [str(expected_status)]), trace
+    if expected_status == 483:
+        assert "SIP/2.0 483 Too Many Hops" in trace
     if log_message is not None:
         assert _wait_for_log(sbc_engine, log_message, log_start), sbc_engine.log_tail()
 
