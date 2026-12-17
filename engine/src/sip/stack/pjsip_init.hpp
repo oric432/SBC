@@ -100,7 +100,7 @@ private:
     MessageRouter* router_ = nullptr;
     pjsip_module module_{};
     pjsip_module source_limit_module_{};
-    SipIngressHandler ingress_handler_{SipSourceRateLimitSettings{}};
+    SipIngressHandler ingress_handler_{nullptr, SipSourceRateLimitSettings{}};
 };
 
 } // namespace SbcEngine

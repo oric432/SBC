@@ -14,15 +14,18 @@ struct SipSourceRateLimitSettings;
 // Validates and rate-limits SIP requests before transaction dispatch.
 class SipIngressHandler {
 public:
-    explicit SipIngressHandler(const SipSourceRateLimitSettings& settings);
+    SipIngressHandler(pjsip_endpoint* endpoint, const SipSourceRateLimitSettings& settings);
 
     // PJ_TRUE consumes the request. PJ_FALSE lets PJSIP continue dispatching it.
-    [[nodiscard]] pj_bool_t on_rx_request(pjsip_endpoint* endpoint, pjsip_rx_data* request);
+    [[nodiscard]] pj_bool_t on_rx_request(pjsip_rx_data* request);
     // Poll from the SIP event loop so pending counts are reported even when traffic stops.
     void log_source_limit_counts();
 
 private:
-    [[nodiscard]] pj_bool_t apply_source_limit(pjsip_endpoint* endpoint, pjsip_rx_data* request);
+    [[nodiscard]] bool validate_request(pjsip_rx_data* request) const;
+    [[nodiscard]] pj_bool_t apply_source_limit(pjsip_rx_data* request);
+
+    pjsip_endpoint* endpoint_;
 
     SourceRateLimiter source_limiter_;
     int retry_after_s_;

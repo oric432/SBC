@@ -34,8 +34,7 @@ MessageRouter* active_router() {
 }
 
 pj_bool_t on_rx_source_limit(pjsip_rx_data* request) {
-    return g_active_stack != nullptr ? g_active_stack->ingress_handler().on_rx_request(g_active_stack->endpt(), request)
-                                     : PJ_FALSE;
+    return g_active_stack != nullptr ? g_active_stack->ingress_handler().on_rx_request(request) : PJ_FALSE;
 }
 
 // Application module: forwards requests to the router, which decides whether
@@ -260,8 +259,6 @@ VoidResult PjsipStack::init(const PjsipConfig& config, const SipSourceRateLimitS
         return std::unexpected(pj_error("pjsip_endpt_add_capability failed", status));
     }
 
-    ingress_handler_ = SipIngressHandler(source_limits);
-
     static std::string source_module_name = "mod-sbc-source-limit";
     pj_bzero(&source_limit_module_, sizeof(source_limit_module_));
     source_limit_module_ = {};
@@ -275,6 +272,7 @@ VoidResult PjsipStack::init(const PjsipConfig& config, const SipSourceRateLimitS
         return std::unexpected(pj_error("source limit module registration failed", status));
     }
 
+    ingress_handler_ = SipIngressHandler(endpt_, source_limits);
     initialized_ = true;
     g_active_stack = this;
     Log::sip()->info("PJSIP stack initialized, listening on {}:{}", config.bind_ip_, config.sip_port_);
@@ -336,11 +334,11 @@ void PjsipStack::shutdown() {
         g_active_stack = nullptr;
     }
 
+    ingress_handler_ = SipIngressHandler(nullptr, SipSourceRateLimitSettings{});
     if (endpt_ != nullptr) {
         pjsip_endpt_destroy(endpt_);
         endpt_ = nullptr;
     }
-    ingress_handler_ = SipIngressHandler(SipSourceRateLimitSettings{});
     pj_caching_pool_destroy(&caching_pool_);
     pj_shutdown();
 

@@ -263,11 +263,11 @@ TEST_CASE("SIP ingress consumes requests that cannot be answered", "[sip][ingres
         pjsip_rx_data request{};
         request.tp_info.pool = pool.get();
         REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &request) != nullptr);
-        CHECK(stack.ingress_handler().on_rx_request(stack.endpt(), &request) == PJ_TRUE);
+        CHECK(stack.ingress_handler().on_rx_request(&request) == PJ_TRUE);
 
         if (omitted.starts_with("Via:")) {
             request.msg_info.via = pjsip_via_hdr_create(pool.get());
-            CHECK(stack.ingress_handler().on_rx_request(stack.endpt(), &request) == PJ_TRUE);
+            CHECK(stack.ingress_handler().on_rx_request(&request) == PJ_TRUE);
         }
     }
 }
@@ -301,13 +301,13 @@ TEST_CASE("SIP ingress enforces the parsed request header limit", "[sip][ingress
     pjsip_rx_data allowed{};
     allowed.tp_info.pool = pool.get();
     REQUIRE(pjsip_parse_rdata(at_limit.data(), at_limit.size(), &allowed) != nullptr);
-    CHECK(stack.ingress_handler().on_rx_request(stack.endpt(), &allowed) == PJ_FALSE);
+    CHECK(stack.ingress_handler().on_rx_request(&allowed) == PJ_FALSE);
 
     wire += "X-Test: a\r\n\r\n";
     pjsip_rx_data over_limit{};
     over_limit.tp_info.pool = pool.get();
     REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &over_limit) != nullptr);
-    CHECK(stack.ingress_handler().on_rx_request(stack.endpt(), &over_limit) == PJ_TRUE);
+    CHECK(stack.ingress_handler().on_rx_request(&over_limit) == PJ_TRUE);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches

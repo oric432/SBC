@@ -118,11 +118,6 @@ bool validate_max_forwards(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
     return false;
 }
 
-bool validate_request(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
-    return validate_header_count(request) && validate_mandatory_headers(endpoint, request) &&
-           validate_request_uri(endpoint, request) && validate_max_forwards(endpoint, request);
-}
-
 SourceRateLimiter::Limits source_limits_for(const SipSourceRateLimitMethodSettings& settings) {
     return {
         .burst_capacity_ = static_cast<std::size_t>(std::max(0, settings.burst_capacity)),
@@ -147,8 +142,9 @@ bool has_server_transaction(const pjsip_rx_data* request) {
 
 } // namespace
 
-SipIngressHandler::SipIngressHandler(const SipSourceRateLimitSettings& settings)
-    : source_limiter_(
+SipIngressHandler::SipIngressHandler(pjsip_endpoint* endpoint, const SipSourceRateLimitSettings& settings)
+    : endpoint_(endpoint)
+    , source_limiter_(
           SourceRateLimiter::Config{
               .invite_ = source_limits_for(settings.invite),
               .register_ = source_limits_for(settings.registration),
@@ -157,14 +153,19 @@ SipIngressHandler::SipIngressHandler(const SipSourceRateLimitSettings& settings)
     , retry_after_s_(std::max(0, settings.retry_after_s))
     , next_source_limit_log_(std::chrono::steady_clock::now() + kSourceLimitLogInterval) {}
 
-pj_bool_t SipIngressHandler::on_rx_request(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
-    if (!validate_request(endpoint, request)) {
-        return PJ_TRUE;
-    }
-    return apply_source_limit(endpoint, request);
+bool SipIngressHandler::validate_request(pjsip_rx_data* request) const {
+    return validate_header_count(request) && validate_mandatory_headers(endpoint_, request) &&
+           validate_request_uri(endpoint_, request) && validate_max_forwards(endpoint_, request);
 }
 
-pj_bool_t SipIngressHandler::apply_source_limit(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
+pj_bool_t SipIngressHandler::on_rx_request(pjsip_rx_data* request) {
+    if (!validate_request(request)) {
+        return PJ_TRUE;
+    }
+    return apply_source_limit(request);
+}
+
+pj_bool_t SipIngressHandler::apply_source_limit(pjsip_rx_data* request) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
     const auto method = request->msg_info.msg->line.req.method.id;
     if (method != PJSIP_INVITE_METHOD && method != PJSIP_REGISTER_METHOD) {
@@ -187,7 +188,7 @@ pj_bool_t SipIngressHandler::apply_source_limit(pjsip_endpoint* endpoint, pjsip_
         pjsip_hdr headers{};
         pj_list_init(&headers);
         pj_list_push_back(&headers, pjsip_retry_after_hdr_create(request->tp_info.pool, retry_after_s_));
-        pjsip_endpt_respond_stateless(endpoint, request, PJSIP_SC_SERVICE_UNAVAILABLE, nullptr, &headers, nullptr);
+        pjsip_endpt_respond_stateless(endpoint_, request, PJSIP_SC_SERVICE_UNAVAILABLE, nullptr, &headers, nullptr);
         return PJ_TRUE;
     }
     case SourceRateLimiter::Decision::kDrop: ++dropped_requests_; return PJ_TRUE;
