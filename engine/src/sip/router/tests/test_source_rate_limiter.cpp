@@ -311,6 +311,53 @@ TEST_CASE("SIP ingress enforces the parsed request header limit", "[sip][ingress
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("SIP ingress validates CSeq before transaction lookup", "[sip][ingress]") {
+    const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
+    PjsipStack stack;
+    REQUIRE(stack.init(config, {.exempt_cidrs = {"127.0.0.1/32"}}));
+
+    constexpr unsigned kPoolSize = 4096;
+    auto pool = std::unique_ptr<pj_pool_t, decltype(&pj_pool_release)>(
+        pjsip_endpt_create_pool(stack.endpt(), "cseq-test", kPoolSize, kPoolSize),
+        &pj_pool_release);
+    REQUIRE(pool != nullptr);
+
+    std::string wire = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n"
+                       "Via: SIP/2.0/UDP 127.0.0.1;branch=z9hG4bK-cseq\r\n"
+                       "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
+                       "To: <sip:bob@127.0.0.1>\r\n"
+                       "Call-ID: cseq-test\r\n"
+                       "CSeq: 2147483647 INVITE\r\n"
+                       "Max-Forwards: 70\r\n"
+                       "Content-Length: 0\r\n\r\n";
+
+    pjsip_rx_data request{};
+    request.tp_info.pool = pool.get();
+    std::ranges::copy("127.0.0.1", std::data(request.pkt_info.src_name));
+    REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &request) != nullptr);
+    auto* cseq = request.msg_info.cseq;
+    REQUIRE(cseq != nullptr);
+
+    // Building a transaction lookup key allocates from the receive pool.
+    const auto before_lookup = pj_pool_get_used_size(pool.get());
+    CHECK(stack.ingress_handler().on_rx_request(&request) == PJ_FALSE);
+    REQUIRE(pj_pool_get_used_size(pool.get()) > before_lookup);
+
+    const auto before_rejection = pj_pool_get_used_size(pool.get());
+    pjsip_method_set(&cseq->method, PJSIP_OPTIONS_METHOD);
+    CHECK(stack.ingress_handler().on_rx_request(&request) == PJ_TRUE);
+    CHECK(pj_pool_get_used_size(pool.get()) == before_rejection);
+
+    constexpr std::string_view kMaxSequence = "2147483647";
+    auto overflow_wire = wire;
+    overflow_wire.replace(overflow_wire.find(kMaxSequence), kMaxSequence.size(), "2147483648");
+    pjsip_rx_data overflow{};
+    overflow.tp_info.pool = pool.get();
+    pj_list_init(&overflow.msg_info.parse_err);
+    CHECK(pjsip_parse_rdata(overflow_wire.data(), overflow_wire.size(), &overflow) == nullptr);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
 TEST_CASE("SIP ingress rejections do not create transactions or calls", "[sip][ingress][rate-limiter]") {
     constexpr int kRetryAfter = 7;
     constexpr int kHardBurst = 3;

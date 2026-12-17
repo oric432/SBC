@@ -3,13 +3,14 @@
     "From": "<sip:sipp@[local_ip]:[local_port]>;tag=[pid]-[call_number]",
     "To": "<sip:[service]@[remote_ip]:[remote_port]>",
     "Call-ID": "[call_id]",
-    "CSeq": "1 " ~ method,
+    "CSeq": cseq | default("1 " ~ method),
     "Max-Forwards": max_forwards,
 } -%}
+{% set match_via_branch = expected_status is not none and headers["CSeq"].split()[-1] != method -%}
 <?xml version="1.0" encoding="ISO-8859-1" ?>
 <!DOCTYPE scenario SYSTEM "sipp.dtd">
 <scenario name="{{ scenario_name }}">
-  <send><![CDATA[
+  <send{% if match_via_branch %} start_txn="request"{% endif %}><![CDATA[
       {{ method }} {{ request_uri }} SIP/2.0
 {% for name, value in headers.items() if name != missing_header %}      {{ name }}: {{ value }}
 {% endfor %}{% for _ in range(extra_headers | default(0)) %}      X-Test: a
@@ -17,7 +18,7 @@
 
   ]]></send>
 {% if expected_status is not none %}
-  <recv response="{{ expected_status }}" timeout="2000"/>
+  <recv response="{{ expected_status }}"{% if match_via_branch %} response_txn="request"{% endif %} timeout="2000"/>
 {% if method == "INVITE" %}
   <send><![CDATA[
       ACK {{ request_uri }} SIP/2.0

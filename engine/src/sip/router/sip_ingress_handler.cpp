@@ -73,6 +73,18 @@ bool validate_mandatory_headers(pjsip_endpoint* endpoint, pjsip_rx_data* request
     return false;
 }
 
+bool validate_cseq(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
+    const auto& cseq = *request->msg_info.cseq;
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
+    const auto& method = request->msg_info.msg->line.req.method;
+    if (pjsip_method_cmp(&cseq.method, &method) != 0) {
+        Log::sip()->warn("Rejecting SIP request with CSeq method mismatch");
+        respond_to_invalid_request(endpoint, request, PJSIP_SC_BAD_REQUEST);
+        return false;
+    }
+    return true;
+}
+
 bool validate_request_uri(pjsip_endpoint* endpoint, pjsip_rx_data* request) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
     const auto* uri = request->msg_info.msg->line.req.uri;
@@ -155,7 +167,8 @@ SipIngressHandler::SipIngressHandler(pjsip_endpoint* endpoint, const SipSourceRa
 
 bool SipIngressHandler::validate_request(pjsip_rx_data* request) const {
     return validate_header_count(request) && validate_mandatory_headers(endpoint_, request) &&
-           validate_request_uri(endpoint_, request) && validate_max_forwards(endpoint_, request);
+           validate_cseq(endpoint_, request) && validate_request_uri(endpoint_, request) &&
+           validate_max_forwards(endpoint_, request);
 }
 
 pj_bool_t SipIngressHandler::on_rx_request(pjsip_rx_data* request) {

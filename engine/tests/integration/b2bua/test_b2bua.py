@@ -104,33 +104,46 @@ def _make_rtp_probe_pcap(source: Path, destination: Path, ssrc: int) -> None:
 
 @pytest.mark.parametrize("sbc_engine", [{"logging": {"pjsip_level": "2"}}], indirect=True)
 @pytest.mark.parametrize(
-    ("method", "max_forwards", "request_uri", "missing_header", "expected_status", "log_message"),
+    ("method", "max_forwards", "request_uri", "missing_header", "expected_status", "log_message", "cseq"),
     [
         pytest.param(
             "OPTIONS", 70, "sip:sbc@127.0.0.1", "Max-Forwards", 400,
-            "missing Max-Forwards header", id="missing-max-forwards",
+            "missing Max-Forwards header", "1 OPTIONS", id="missing-max-forwards",
         ),
         *[
             pytest.param(
-                "OPTIONS", 70, "sip:sbc@127.0.0.1", header, None, "Missing required header(s)", id=f"missing-{header}"
+                "OPTIONS", 70, "sip:sbc@127.0.0.1", header, None, "Missing required header(s)", "1 OPTIONS",
+                id=f"missing-{header}",
             )
             for header in ("Via", "From", "To", "Call-ID", "CSeq")
         ],
         pytest.param(
-            "OPTIONS", 70, "sip:sbc@[2001:::1]", None, 400, "malformed Request-URI IPv6 address", id="malformed-ipv6"
+            "OPTIONS", 70, "sip:sbc@[2001:::1]", None, 400, "malformed Request-URI IPv6 address", "1 OPTIONS",
+            id="malformed-ipv6",
         ),
-        pytest.param("OPTIONS", 70, "sip:", None, None, "Dropping ", id="parser-rejects-malformed-uri"),
-        pytest.param("OPTIONS", 70, "tel:+15550100", None, 416, "unsupported Request-URI scheme", id="unsupported-scheme"),
-        pytest.param("OPTIONS", 70, "sips:sbc@[2001:db8::1]", None, 200, None, id="supported-sips-ipv6"),
+        pytest.param("OPTIONS", 70, "sip:", None, None, "Dropping ", "1 OPTIONS", id="parser-rejects-malformed-uri"),
         pytest.param(
-            "INVITE", 0, "sip:sbc@127.0.0.1", None, 483, "exhausted Max-Forwards", id="exhausted-invite"
+            "OPTIONS", 70, "tel:+15550100", None, 416, "unsupported Request-URI scheme", "1 OPTIONS",
+            id="unsupported-scheme",
         ),
-        pytest.param("OPTIONS", 0, "sip:sbc@127.0.0.1", None, 200, None, id="exhausted-options"),
+        pytest.param("OPTIONS", 70, "sips:sbc@[2001:db8::1]", None, 200, None, "1 OPTIONS", id="supported-sips-ipv6"),
+        pytest.param(
+            "INVITE", 0, "sip:sbc@127.0.0.1", None, 483, "exhausted Max-Forwards", "1 INVITE", id="exhausted-invite"
+        ),
+        pytest.param("OPTIONS", 0, "sip:sbc@127.0.0.1", None, 200, None, "1 OPTIONS", id="exhausted-options"),
+        pytest.param(
+            "OPTIONS", 70, "sip:sbc@127.0.0.1", None, 400, "CSeq method mismatch", "1 REGISTER",
+            id="cseq-method-mismatch",
+        ),
+        pytest.param(
+            "OPTIONS", 70, "sip:sbc@127.0.0.1", None, None, "Dropping ", "2147483648 OPTIONS",
+            id="cseq-out-of-range",
+        ),
     ],
 )
 def test_b2bua_ingress_request_validation(
     sbc_engine, ports, sipp_binary, render_scenario, method, max_forwards,
-    request_uri, missing_header, expected_status, log_message,
+    request_uri, missing_header, expected_status, log_message, cseq,
 ):
     scenario = render_scenario(
         "missing_options_header.xml.j2",
@@ -140,6 +153,7 @@ def test_b2bua_ingress_request_validation(
         request_uri=request_uri.replace("[", r"\x5b"),
         missing_header=missing_header,
         expected_status=expected_status,
+        cseq=cseq,
     )
     log_start = len(sbc_engine.log_lines)
     process = start_sipp(
@@ -158,6 +172,8 @@ def test_b2bua_ingress_request_validation(
     trace = scenario.with_suffix(".messages.log").read_text()
     assert process.returncode == 0, f"{output}\n{trace}\n{sbc_engine.log_tail()}"
     assert f"{method} {request_uri} SIP/2.0" in trace
+    if missing_header != "CSeq":
+        assert f"CSeq: {cseq}" in trace
     responses = re.findall(r"^SIP/2\.0 (\d{3})", trace, re.MULTILINE)
     assert responses == ([] if expected_status is None else [str(expected_status)]), trace
     if expected_status == 483:
