@@ -154,7 +154,8 @@ struct IngressTest {
         boost::asio::ip::udp::socket& sender,
         std::string_view call_id,
         std::string_view to_user,
-        std::string_view authorization) {
+        std::string_view authorization,
+        std::string_view max_forwards = "Max-Forwards: 70\r\n") {
         const auto source = sender.local_endpoint();
         const auto request = std::format(
             "REGISTER sip:127.0.0.1 SIP/2.0\r\n"
@@ -163,13 +164,14 @@ struct IngressTest {
             "To: <sip:{}@127.0.0.1>\r\n"
             "Call-ID: {}\r\n"
             "CSeq: 1 REGISTER\r\n"
-            "Max-Forwards: 70\r\n"
+            "{}"
             "{}Content-Length: 0\r\n\r\n",
             source.address().to_string(),
             source.port(),
             call_id,
             to_user,
             call_id,
+            max_forwards,
             authorization);
         send_request(sender, request);
     }
@@ -727,7 +729,7 @@ TEST_CASE_METHOD(
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
 TEST_CASE_METHOD(
     IngressTest,
-    "Ingress drops REGISTERs for a locked account before rate limiting",
+    "Ingress drops REGISTERs for a locked account before validation and rate limiting",
     "[sip][rate-limiter]") {
     const auto initial_transaction_count = pjsip_tsx_layer_get_tsx_count();
     constexpr int kFailuresUntilAccountLockout = 5;
@@ -737,6 +739,10 @@ TEST_CASE_METHOD(
     }
 
     send_register(peer_, "locked-digest", "alice", kBadDigest);
+    CHECK(receive_response(peer_).empty());
+    send_register(peer_, "locked-digest-missing-max-forwards", "alice", kBadDigest, "");
+    CHECK(receive_response(peer_).empty());
+    send_register(peer_, "locked-digest-exhausted-hops", "alice", kBadDigest, "Max-Forwards: 0\r\n");
     CHECK(receive_response(peer_).empty());
     send_register(peer_, "challenge-after-account-lockout", "alice", {});
     CHECK(receive_response(peer_).starts_with("SIP/2.0 401 "));
@@ -779,10 +785,18 @@ TEST_CASE_METHOD(IngressTest, "Ingress drops all REGISTERs from a locked IP", "[
     CHECK(receive_response(ip_lockout_peer).empty());
     send_register(ip_lockout_peer, "digest-blocked-by-ip", "bob", kBadDigest);
     CHECK(receive_response(ip_lockout_peer).empty());
+    send_register(ip_lockout_peer, "missing-max-forwards-blocked-by-ip", "bob", {}, "");
+    CHECK(receive_response(ip_lockout_peer).empty());
+    send_register(ip_lockout_peer, "exhausted-hops-blocked-by-ip", "bob", {}, "Max-Forwards: 0\r\n");
+    CHECK(receive_response(ip_lockout_peer).empty());
     CHECK(transaction_dispatches_ == dispatches_before_locked_registers);
 
     boost::asio::ip::udp::socket other_peer(io_context_, {boost::asio::ip::make_address_v4("127.0.0.2"), 0});
     other_peer.non_blocking(true);
+    send_register(other_peer, "missing-max-forwards-from-unlocked-ip", "bob", {}, "");
+    CHECK(receive_response(other_peer).starts_with("SIP/2.0 400 "));
+    send_register(other_peer, "exhausted-hops-from-unlocked-ip", "bob", {}, "Max-Forwards: 0\r\n");
+    CHECK(receive_response(other_peer).starts_with("SIP/2.0 483 "));
     send_register(other_peer, "challenge-from-unlocked-ip", "bob", {});
     CHECK(receive_response(other_peer).starts_with("SIP/2.0 401 "));
     CHECK(pjsip_tsx_layer_get_tsx_count() == initial_transaction_count);
