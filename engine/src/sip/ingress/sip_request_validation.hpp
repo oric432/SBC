@@ -12,11 +12,14 @@ struct ValidationError {
     std::string message_;
 };
 
-std::expected<void, ValidationError> validate_header_count(const pjsip_rx_data* request);
-std::expected<void, ValidationError> validate_singleton_headers(const pjsip_rx_data* request);
-std::expected<void, ValidationError> validate_mandatory_headers(const pjsip_rx_data* request);
-std::expected<void, ValidationError> validate_cseq(const pjsip_rx_data* request);
-std::expected<void, ValidationError> validate_request_uri(const pjsip_rx_data* request);
-std::expected<void, ValidationError> validate_max_forwards(const pjsip_rx_data* request);
+using ValidationResult = std::expected<void, ValidationError>;
+
+ValidationResult validate_message_size(const pjsip_rx_data* request);
+ValidationResult validate_header_count(const pjsip_rx_data* request);
+ValidationResult validate_singleton_headers(const pjsip_rx_data* request);
+ValidationResult validate_mandatory_headers(const pjsip_rx_data* request);
+ValidationResult validate_cseq(const pjsip_rx_data* request);
+ValidationResult validate_request_uri(const pjsip_rx_data* request);
+ValidationResult validate_max_forwards(const pjsip_rx_data* request);
 
 } // namespace SbcEngine

@@ -579,6 +579,58 @@ TEST_CASE("SIP ingress validates CSeq before transaction lookup", "[sip][ingress
     CHECK(pjsip_parse_rdata(overflow_wire.data(), overflow_wire.size(), &overflow) == nullptr);
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE_METHOD(IngressTest, "SIP ingress enforces the inbound message byte limit", "[sip][ingress]") {
+    constexpr std::size_t kLimit = 1500;
+    const auto logger = Log::sip();
+    constexpr std::size_t kLogCapacity = 8;
+    const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(kLogCapacity);
+    logger->sinks().push_back(sink);
+    const auto detach_sink = [&logger](spdlog::sinks::sink*) { logger->sinks().pop_back(); };
+    const std::unique_ptr<spdlog::sinks::sink, decltype(detach_sink)> sink_guard(sink.get(), detach_sink);
+
+    const auto prefix = std::format(
+        "OPTIONS sip:bob@127.0.0.1 SIP/2.0\r\n"
+        "Via: SIP/2.0/UDP 127.0.0.1:{};branch=z9hG4bK-size;rport\r\n"
+        "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
+        "To: <sip:bob@127.0.0.1>\r\n"
+        "Call-ID: size-test\r\n"
+        "CSeq: 1 OPTIONS\r\n"
+        "Max-Forwards: 70\r\n"
+        "Content-Length: 0\r\nX-Padding: ",
+        peer_.local_endpoint().port());
+    const auto make_message = [&](std::size_t size) {
+        return prefix + std::string(size - prefix.size() - 4, 'a') + "\r\n\r\n";
+    };
+    send_request(peer_, make_message(kLimit + 1));
+    CHECK(transaction_dispatches_ == 0);
+    CHECK(pjsip_tsx_layer_get_tsx_count() == 0);
+    CHECK(receive_response(peer_).empty());
+    const auto logs = sink->last_formatted();
+    REQUIRE(logs.size() == 1);
+    CHECK(logs.back().contains("exceeding the 1500-byte limit (1501 bytes)"));
+
+    send_request(peer_, make_message(kLimit - 1));
+    send_request(peer_, make_message(kLimit));
+    CHECK(transaction_dispatches_ == 2);
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
+}
+
+TEST_CASE_METHOD(IngressTest, "Oversized INVITE is dropped before transaction dispatch", "[sip][ingress]") {
+    constexpr std::size_t kPaddingBytes = 1500;
+    const auto headers = "Max-Forwards: 70\r\nX-Padding: " + std::string(kPaddingBytes, 'a') + "\r\n";
+    send_invite("oversized", "sip:bob@127.0.0.1", headers);
+    CHECK(receive_response(peer_).empty());
+    CHECK(transaction_dispatches_ == 0);
+    CHECK(pjsip_tsx_layer_get_tsx_count() == 0);
+    CHECK(calls_.started_ == 0);
+
+    send_invite("normal");
+    CHECK(transaction_dispatches_ == 1);
+    CHECK(calls_.started_ == 1);
+}
+
 TEST_CASE_METHOD(IngressTest, "PJSIP logs messages dropped before SIP ingress", "[sip][ingress]") {
     REQUIRE(pj_log_get_level() == 0);
     const auto logger = Log::sip();

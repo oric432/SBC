@@ -10,11 +10,26 @@ namespace SbcEngine {
 
 namespace {
 
+constexpr int kMaxInboundMessageBytes = 1500;
 constexpr unsigned kMaxRequestHeaders = 64;
 
 } // namespace
 
-std::expected<void, ValidationError> validate_header_count(const pjsip_rx_data* request) {
+ValidationResult validate_message_size(const pjsip_rx_data* request) {
+    if (request->msg_info.len > kMaxInboundMessageBytes) {
+        return std::unexpected(
+            ValidationError{
+                .code_ = PJSIP_SC_NULL,
+                .message_ = std::format(
+                    "Dropping SIP request exceeding the {}-byte limit ({} bytes)",
+                    kMaxInboundMessageBytes,
+                    request->msg_info.len),
+            });
+    }
+    return {};
+}
+
+ValidationResult validate_header_count(const pjsip_rx_data* request) {
     const auto& headers = request->msg_info.msg->hdr;
     unsigned count = 0;
     for (const auto* header = headers.next; header != &headers; header = header->next) {
@@ -29,7 +44,7 @@ std::expected<void, ValidationError> validate_header_count(const pjsip_rx_data* 
     return {};
 }
 
-std::expected<void, ValidationError> validate_singleton_headers(const pjsip_rx_data* request) {
+ValidationResult validate_singleton_headers(const pjsip_rx_data* request) {
     constexpr std::array kSingletonHeaders{
         std::pair{"Call-ID", "i"},
         std::pair{"Content-Disposition", ""},
@@ -72,7 +87,7 @@ std::expected<void, ValidationError> validate_singleton_headers(const pjsip_rx_d
     return {};
 }
 
-std::expected<void, ValidationError> validate_mandatory_headers(const pjsip_rx_data* request) {
+ValidationResult validate_mandatory_headers(const pjsip_rx_data* request) {
     const auto& info = request->msg_info;
     if (info.via == nullptr) {
         return std::unexpected(
@@ -114,7 +129,7 @@ std::expected<void, ValidationError> validate_mandatory_headers(const pjsip_rx_d
     return {};
 }
 
-std::expected<void, ValidationError> validate_cseq(const pjsip_rx_data* request) {
+ValidationResult validate_cseq(const pjsip_rx_data* request) {
     const auto& cseq = *request->msg_info.cseq;
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
     const auto& method = request->msg_info.msg->line.req.method;
@@ -128,7 +143,7 @@ std::expected<void, ValidationError> validate_cseq(const pjsip_rx_data* request)
     return {};
 }
 
-std::expected<void, ValidationError> validate_request_uri(const pjsip_rx_data* request) {
+ValidationResult validate_request_uri(const pjsip_rx_data* request) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
     const auto* uri = request->msg_info.msg->line.req.uri;
     if (uri == nullptr) {
@@ -169,7 +184,7 @@ std::expected<void, ValidationError> validate_request_uri(const pjsip_rx_data* r
     return {};
 }
 
-std::expected<void, ValidationError> validate_max_forwards(const pjsip_rx_data* request) {
+ValidationResult validate_max_forwards(const pjsip_rx_data* request) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
     const auto method = request->msg_info.msg->line.req.method.id;
     if (request->msg_info.max_fwd->ivalue != 0 || method == PJSIP_OPTIONS_METHOD) {

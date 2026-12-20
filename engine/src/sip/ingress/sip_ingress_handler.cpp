@@ -66,6 +66,7 @@ SipIngressHandler::SipIngressHandler(pjsip_endpoint* endpoint, const SipSourceRa
 
 bool SipIngressHandler::validate_request(pjsip_rx_data* request) const {
     constexpr std::array kValidators{
+        validate_message_size,
         validate_header_count,
         validate_singleton_headers,
         validate_mandatory_headers,
