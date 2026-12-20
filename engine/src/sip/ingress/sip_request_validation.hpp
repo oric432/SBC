@@ -1,7 +1,7 @@
 #pragma once
 
 #include <expected>
-#include <string_view>
+#include <string>
 
 #include <pjsip.h>
 
@@ -9,7 +9,7 @@ namespace SbcEngine {
 
 struct ValidationError {
     pjsip_status_code code_;
-    std::string_view message_;
+    std::string message_;
 };
 
 std::expected<void, ValidationError> validate_header_count(const pjsip_rx_data* request);

@@ -17,6 +17,7 @@
 #include "core/utils/log.hpp"
 #include "sip/call/call_manager.hpp"
 #include "sip/call/i_call_event_sink.hpp"
+#include "sip/ingress/sip_request_validation.hpp"
 #include "sip/registrar/users_store.hpp"
 #include "sip/router/message_router.hpp"
 
@@ -482,6 +483,7 @@ TEST_CASE("SIP ingress enforces the parsed request header limit", "[sip][ingress
     CHECK(stack.ingress_handler().on_rx_request(&over_limit) == PJ_TRUE);
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
 TEST_CASE("SIP ingress rejects duplicate singleton headers and allows repeated Via", "[sip][ingress]") {
     const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
     PjsipStack stack;
@@ -503,21 +505,30 @@ TEST_CASE("SIP ingress rejects duplicate singleton headers and allows repeated V
                                           "Subject: test\r\n"
                                           "Content-Length: 0\r\n";
     constexpr std::array kCases{
-        std::pair{"i: other-id", PJ_TRUE},
-        std::pair{"CSeq: 2 OPTIONS", PJ_TRUE},
-        std::pair{"f: <sip:alice@127.0.0.1>;tag=other", PJ_TRUE},
-        std::pair{"t: <sip:bob@127.0.0.1>", PJ_TRUE},
-        std::pair{"Max-Forwards: 69", PJ_TRUE},
-        std::pair{"s: other subject", PJ_TRUE},
-        std::pair{"v: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-proxy", PJ_FALSE},
+        std::pair{"i: other-id", "Call-ID"},
+        std::pair{"CSeq: 2 OPTIONS", "CSeq"},
+        std::pair{"f: <sip:alice@127.0.0.1>;tag=other", "From"},
+        std::pair{"t: <sip:bob@127.0.0.1>", "To"},
+        std::pair{"Max-Forwards: 69", "Max-Forwards"},
+        std::pair{"s: other subject", "Subject"},
+        std::pair{"Subject: other subject", "Subject"},
+        std::pair{"l: 0", "Content-Length"},
+        std::pair{"v: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-proxy", ""},
     };
-    for (const auto& [extra_header, expected] : kCases) {
+    for (const auto& [extra_header, duplicate_name] : kCases) {
         CAPTURE(extra_header);
         auto wire = std::format("{}{}\r\n\r\n", kRequest, extra_header);
         pjsip_rx_data request{};
         request.tp_info.pool = pool.get();
         REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &request) != nullptr);
-        CHECK(stack.ingress_handler().on_rx_request(&request) == expected);
+        const auto duplicate = std::string_view{duplicate_name};
+        const auto result = validate_singleton_headers(&request);
+        REQUIRE(result.has_value() == duplicate.empty());
+        if (!result) {
+            CHECK(result.error().code_ == PJSIP_SC_NULL);
+            CHECK(result.error().message_ == std::format("Dropping SIP request with duplicate {} header", duplicate));
+        }
+        CHECK(stack.ingress_handler().on_rx_request(&request) == (duplicate.empty() ? PJ_FALSE : PJ_TRUE));
     }
 }
 

@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstddef>
+#include <format>
+#include <string_view>
 #include <utility>
 
 namespace SbcEngine {
@@ -29,43 +31,41 @@ std::expected<void, ValidationError> validate_header_count(const pjsip_rx_data* 
 
 std::expected<void, ValidationError> validate_singleton_headers(const pjsip_rx_data* request) {
     constexpr std::array kSingletonHeaders{
-        std::pair{"Call-ID", "Dropping SIP request with duplicate Call-ID header"},
-        std::pair{"Content-Disposition", "Dropping SIP request with duplicate Content-Disposition header"},
-        std::pair{"Content-Length", "Dropping SIP request with duplicate Content-Length header"},
-        std::pair{"Content-Type", "Dropping SIP request with duplicate Content-Type header"},
-        std::pair{"CSeq", "Dropping SIP request with duplicate CSeq header"},
-        std::pair{"Date", "Dropping SIP request with duplicate Date header"},
-        std::pair{"Expires", "Dropping SIP request with duplicate Expires header"},
-        std::pair{"From", "Dropping SIP request with duplicate From header"},
-        std::pair{"Max-Forwards", "Dropping SIP request with duplicate Max-Forwards header"},
-        std::pair{"MIME-Version", "Dropping SIP request with duplicate MIME-Version header"},
-        std::pair{"Min-Expires", "Dropping SIP request with duplicate Min-Expires header"},
-        std::pair{"Organization", "Dropping SIP request with duplicate Organization header"},
-        std::pair{"Priority", "Dropping SIP request with duplicate Priority header"},
-        std::pair{"Reply-To", "Dropping SIP request with duplicate Reply-To header"},
-        std::pair{"Retry-After", "Dropping SIP request with duplicate Retry-After header"},
-        std::pair{"Server", "Dropping SIP request with duplicate Server header"},
-        std::pair{"Subject", "Dropping SIP request with duplicate Subject header"},
-        std::pair{"Timestamp", "Dropping SIP request with duplicate Timestamp header"},
-        std::pair{"To", "Dropping SIP request with duplicate To header"},
-        std::pair{"User-Agent", "Dropping SIP request with duplicate User-Agent header"},
+        std::pair{"Call-ID", "i"},
+        std::pair{"Content-Disposition", ""},
+        std::pair{"Content-Length", "l"},
+        std::pair{"Content-Type", "c"},
+        std::pair{"CSeq", ""},
+        std::pair{"Date", ""},
+        std::pair{"Expires", ""},
+        std::pair{"From", "f"},
+        std::pair{"Max-Forwards", ""},
+        std::pair{"MIME-Version", ""},
+        std::pair{"Min-Expires", ""},
+        std::pair{"Organization", ""},
+        std::pair{"Priority", ""},
+        std::pair{"Reply-To", ""},
+        std::pair{"Retry-After", ""},
+        std::pair{"Server", ""},
+        std::pair{"Subject", "s"},
+        std::pair{"Timestamp", ""},
+        std::pair{"To", "t"},
+        std::pair{"User-Agent", ""},
     };
     const auto* message = request->msg_info.msg;
-    pj_str_t compact_subject{};
-    pj_cstr(&compact_subject, "s");
-    for (const auto& [name, diagnostic] : kSingletonHeaders) {
+    for (const auto& [name, compact_name] : kSingletonHeaders) {
         pj_str_t long_name{};
         pj_cstr(&long_name, name);
-        // PJSIP canonicalizes compact names for typed headers, while Subject is generic.
-        const auto* short_name = std::string_view{name} == "Subject" ? &compact_subject : &long_name;
+        pj_str_t short_name{};
+        pj_cstr(&short_name, compact_name);
         const auto* first =
-            static_cast<const pjsip_hdr*>(pjsip_msg_find_hdr_by_names(message, &long_name, short_name, nullptr));
+            static_cast<const pjsip_hdr*>(pjsip_msg_find_hdr_by_names(message, &long_name, &short_name, nullptr));
         if (first != nullptr && first->next != &message->hdr &&
-            pjsip_msg_find_hdr_by_names(message, &long_name, short_name, first->next) != nullptr) {
+            pjsip_msg_find_hdr_by_names(message, &long_name, &short_name, first->next) != nullptr) {
             return std::unexpected(
                 ValidationError{
                     .code_ = PJSIP_SC_NULL,
-                    .message_ = diagnostic,
+                    .message_ = std::format("Dropping SIP request with duplicate {} header", name),
                 });
         }
     }
