@@ -191,11 +191,11 @@ def _assert_ingress_recovery(sbc_engine, render_scenario, run_sipp_pair, log_sta
     ],
 )
 def test_b2bua_ingress_request_validation(
-    sbc_engine, ports, sipp_binary, render_scenario, method, max_forwards,
+    sbc_engine, render_scenario, run_sipp_client, method, max_forwards,
     request_uri, missing_header, expected_status, log_message, cseq, run_sipp_pair,
 ):
     scenario = render_scenario(
-        "missing_options_header.xml.j2",
+        "ingress_validation.xml.j2",
         scenario_name="ingress_validation",
         method=method,
         max_forwards=max_forwards,
@@ -205,21 +205,8 @@ def test_b2bua_ingress_request_validation(
         cseq=cseq,
     )
     log_start = len(sbc_engine.log_lines)
-    process = start_sipp(
-        sipp_binary,
-        scenario,
-        f"{ports.local_ip}:{ports.sbc_port}",
-        ports.local_ip,
-        ports.caller_port,
-        ports.caller_media_port,
-        trace=True,
-    )
-    try:
-        output, _ = process.communicate(timeout=15)
-    finally:
-        stop_sipp(process)
-    trace = scenario.with_suffix(".messages.log").read_text()
-    assert process.returncode == 0, f"{output}\n{trace}\n{sbc_engine.log_tail()}"
+    trace = run_sipp_client(scenario, trace=True)
+    assert trace is not None
     assert f"{method} {request_uri} SIP/2.0" in trace
     if missing_header != "CSeq":
         assert f"CSeq: {cseq}" in trace
@@ -250,10 +237,10 @@ def test_b2bua_ingress_request_validation(
     ],
 )
 def test_b2bua_ingress_singleton_headers(
-    sbc_engine, ports, sipp_binary, render_scenario, method, additional_header, duplicate, run_sipp_pair,
+    sbc_engine, render_scenario, run_sipp_client, method, additional_header, duplicate, run_sipp_pair,
 ):
     scenario = render_scenario(
-        "missing_options_header.xml.j2",
+        "ingress_validation.xml.j2",
         scenario_name="ingress_singleton_headers",
         method=method,
         max_forwards=70,
@@ -263,21 +250,8 @@ def test_b2bua_ingress_singleton_headers(
         additional_header=additional_header,
     )
     log_start = len(sbc_engine.log_lines)
-    process = start_sipp(
-        sipp_binary,
-        scenario,
-        f"{ports.local_ip}:{ports.sbc_port}",
-        ports.local_ip,
-        ports.caller_port,
-        ports.caller_media_port,
-        trace=True,
-    )
-    try:
-        output, _ = process.communicate(timeout=15)
-    finally:
-        stop_sipp(process)
-    trace = scenario.with_suffix(".messages.log").read_text()
-    assert process.returncode == 0, f"{output}\n{trace}\n{sbc_engine.log_tail()}"
+    trace = run_sipp_client(scenario, trace=True)
+    assert trace is not None
     assert additional_header in trace
     assert re.findall(r"^SIP/2\.0 (\d{3})", trace, re.MULTILINE) == ([] if duplicate else ["200"]), trace
     if duplicate:
@@ -288,10 +262,10 @@ def test_b2bua_ingress_singleton_headers(
 @pytest.mark.parametrize("sbc_engine", [_INGRESS_VALIDATION_SETTINGS], indirect=True)
 @pytest.mark.parametrize("method,extra_headers", [("OPTIONS", 58), ("INVITE", 56)])
 def test_b2bua_ingress_drops_request_over_header_limit(
-    sbc_engine, ports, sipp_binary, render_scenario, run_sipp_pair, method, extra_headers,
+    sbc_engine, render_scenario, run_sipp_client, run_sipp_pair, method, extra_headers,
 ):
     scenario = render_scenario(
-        "missing_options_header.xml.j2",
+        "ingress_validation.xml.j2",
         scenario_name="ingress_header_limit",
         method=method,
         max_forwards=70,
@@ -301,22 +275,8 @@ def test_b2bua_ingress_drops_request_over_header_limit(
         extra_headers=extra_headers,
     )
     log_start = len(sbc_engine.log_lines)
-    process = start_sipp(
-        sipp_binary,
-        scenario,
-        f"{ports.local_ip}:{ports.sbc_port}",
-        ports.local_ip,
-        ports.caller_port,
-        ports.caller_media_port,
-        trace=True,
-    )
-    try:
-        output, _ = process.communicate(timeout=15)
-    finally:
-        stop_sipp(process)
-
-    trace = scenario.with_suffix(".messages.log").read_text()
-    assert process.returncode == 0, f"{output}\n{trace}\n{sbc_engine.log_tail()}"
+    trace = run_sipp_client(scenario, trace=True)
+    assert trace is not None
     request = re.search(rf"^{method} sip:sbc@127\.0\.0\.1 SIP/2\.0\n(?:[^\n]+\n)+\n", trace, re.MULTILINE)
     assert request is not None, trace
     lines = request[0].splitlines()

@@ -319,9 +319,10 @@ def _communicate_sipp(
     *,
     trace: bool,
     caller_output: str = "",
+    timeout: int = 60,
 ) -> str:
     try:
-        output, _ = process.communicate(timeout=60)
+        output, _ = process.communicate(timeout=timeout)
         return output
     except subprocess.TimeoutExpired:
         stop_sipp(process)
@@ -525,8 +526,8 @@ def run_sipp_callee(sipp_binary: Path, sbc_engine, ports: Ports):
 
 
 @pytest.fixture
-def run_sipp_client(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[[Path], None]:
-    def _run(scenario: Path) -> None:
+def run_sipp_client(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., str | None]:
+    def _run(scenario: Path, *, trace: bool = False) -> str | None:
         sbc_engine.log_start = len(sbc_engine.log_lines)
         process = start_sipp(
             sipp_binary,
@@ -535,13 +536,19 @@ def run_sipp_client(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[[Pa
             ports.local_ip,
             ports.caller_port,
             ports.caller_media_port,
+            trace=trace,
         )
         try:
-            output, _ = process.communicate(timeout=15)
+            output = _communicate_sipp(process, scenario, "client", sbc_engine, trace=trace, timeout=15)
         finally:
             stop_sipp(process)
         if process.returncode != 0:
-            pytest.fail(f"client sipp failed ({process.returncode}):\n{output}\nSbcEngine log:\n{sbc_engine.log_tail()}")
+            client_trace = _sipp_trace(scenario, "client") if trace else ""
+            pytest.fail(
+                f"client sipp failed ({process.returncode}):\n{output}{client_trace}"
+                f"\nSbcEngine log:\n{sbc_engine.log_tail()}"
+            )
+        return scenario.with_suffix(".messages.log").read_text() if trace else None
 
     return _run
 
