@@ -288,6 +288,41 @@ def test_b2bua_ingress_drops_request_over_header_limit(
     _assert_ingress_recovery(sbc_engine, render_scenario, run_sipp_pair, log_start)
 
 
+@pytest.mark.parametrize("sbc_engine", [_INGRESS_VALIDATION_SETTINGS], indirect=True)
+@pytest.mark.parametrize(
+    "method,request_uri", [("OPTIONS", "sip:sbc@127.0.0.1"), ("INVITE", "sip:service@127.0.0.1")]
+)
+def test_b2bua_ingress_drops_oversized_request(
+    sbc_engine, render_scenario, run_sipp_client, run_sipp_pair, method, request_uri,
+):
+    padding = "X-Padding: " + "a" * 1500
+    scenario = render_scenario(
+        "ingress_validation.xml.j2",
+        scenario_name="ingress_oversized_request",
+        method=method,
+        max_forwards=70,
+        request_uri=request_uri,
+        missing_header=None,
+        expected_status=None,
+        additional_header=padding,
+    )
+    log_start = len(sbc_engine.log_lines)
+    trace = run_sipp_client(scenario, trace=True)
+    assert trace is not None
+    assert f"{method} {request_uri} SIP/2.0" in trace
+    assert padding in trace
+    sent_sizes = re.findall(r"^UDP message sent \[(\d+)\] bytes:", trace, re.MULTILINE)
+    assert len(sent_sizes) == 1, trace
+    size = int(sent_sizes[0])
+    assert 1500 < size < 4000, trace
+    assert not re.search(r"^SIP/2\.0 ", trace, re.MULTILINE), trace
+    assert _wait_for_log(
+        sbc_engine, f"Dropping SIP request exceeding the 1500-byte limit ({size} bytes)", log_start
+    ), sbc_engine.log_tail()
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+    _assert_ingress_recovery(sbc_engine, render_scenario, run_sipp_pair, log_start)
+
+
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.name)
 def test_b2bua_call(sbc_engine, render_scenario, run_sipp_pair, scenario):
     total_hold_s = sum(scenario.holds_ms) / 1000
