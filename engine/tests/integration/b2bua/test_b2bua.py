@@ -123,7 +123,7 @@ def _assert_ingress_recovery(sbc_engine, render_scenario, run_sipp_pair, log_sta
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
-@pytest.mark.parametrize("sbc_engine", [_INGRESS_VALIDATION_SETTINGS], indirect=True)
+@pytest.mark.parametrize("sbc_engine", [_INGRESS_VALIDATION_SETTINGS], indirect=True, scope="function")
 @pytest.mark.parametrize(
     ("method", "max_forwards", "request_uri", "missing_header", "expected_status", "log_message", "cseq"),
     [
@@ -236,7 +236,7 @@ def test_b2bua_ingress_request_validation(
         _assert_ingress_recovery(sbc_engine, render_scenario, run_sipp_pair, log_start)
 
 
-@pytest.mark.parametrize("sbc_engine", [_INGRESS_VALIDATION_SETTINGS], indirect=True)
+@pytest.mark.parametrize("sbc_engine", [_INGRESS_VALIDATION_SETTINGS], indirect=True, scope="function")
 @pytest.mark.parametrize(
     ("method", "additional_header", "duplicate"),
     [
@@ -276,7 +276,7 @@ def test_b2bua_ingress_singleton_headers(
         _assert_ingress_recovery(sbc_engine, render_scenario, run_sipp_pair, log_start)
 
 
-@pytest.mark.parametrize("sbc_engine", [_INGRESS_VALIDATION_SETTINGS], indirect=True)
+@pytest.mark.parametrize("sbc_engine", [_INGRESS_VALIDATION_SETTINGS], indirect=True, scope="function")
 @pytest.mark.parametrize("method,extra_headers", [("OPTIONS", 58), ("INVITE", 56)])
 def test_b2bua_ingress_drops_request_over_header_limit(
     sbc_engine, render_scenario, run_sipp_client, run_sipp_pair, method, extra_headers,
@@ -305,7 +305,7 @@ def test_b2bua_ingress_drops_request_over_header_limit(
     _assert_ingress_recovery(sbc_engine, render_scenario, run_sipp_pair, log_start)
 
 
-@pytest.mark.parametrize("sbc_engine", [_INGRESS_VALIDATION_SETTINGS], indirect=True)
+@pytest.mark.parametrize("sbc_engine", [_INGRESS_VALIDATION_SETTINGS], indirect=True, scope="function")
 @pytest.mark.parametrize(
     "method,request_uri", [("OPTIONS", "sip:sbc@127.0.0.1"), ("INVITE", "sip:service@127.0.0.1")]
 )

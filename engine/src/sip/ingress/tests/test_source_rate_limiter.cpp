@@ -195,6 +195,10 @@ struct IngressTest {
     boost::asio::ip::udp::socket peer_;
     CallStartCounter calls_;
 
+    void poll_ingress_logs(std::chrono::steady_clock::time_point now) {
+        stack_.ingress_handler().log_ingress_counts(now);
+    }
+
     void send_request(boost::asio::ip::udp::socket& sender, const std::string& request) {
         REQUIRE(
             sender.send_to(boost::asio::buffer(request), {boost::asio::ip::address_v4::loopback(), sip_port_}) ==
@@ -633,7 +637,8 @@ TEST_CASE_METHOD(IngressTest, "Oversized INVITE is dropped before transaction di
     CHECK(calls_.started_ == 1);
 }
 
-TEST_CASE_METHOD(IngressTest, "PJSIP logs messages dropped before SIP ingress", "[sip][ingress]") {
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE_METHOD(IngressTest, "SIP ingress bounds rejection logging and reports counts", "[sip][ingress]") {
     REQUIRE(pj_log_get_level() == 0);
     const auto logger = Log::sip();
     constexpr std::size_t kLogCapacity = 8;
@@ -650,12 +655,32 @@ TEST_CASE_METHOD(IngressTest, "PJSIP logs messages dropped before SIP ingress", 
     send_request(peer_, "\r\nOPTIONS sip:bob@127.0.0.1 SIP/2.0\r\n" + headers);
     send_request(peer_, "Invalid SIP start line\r\n" + headers);
 
+    constexpr int kFloodCount = 20;
+    for (int attempt = 0; attempt < kFloodCount; ++attempt) {
+        send_request(peer_, "Invalid SIP start line\r\n" + headers);
+        send_invite("invalid", "sip:bob@127.0.0.1", "");
+        CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    poll_ingress_logs(now);
     const auto logs = sink->last_formatted();
     REQUIRE(logs.size() == 2);
     CHECK(logs.at(0).contains("Missing required header(s)"));
-    CHECK(logs.at(1).contains("Invalid message/syntax error"));
+    CHECK(logs.at(1).contains("missing Max-Forwards"));
     CHECK(transaction_dispatches_ == 0);
     CHECK(receive_response(peer_).empty());
+
+    const auto next_window = now + 1min;
+    poll_ingress_logs(next_window);
+    REQUIRE(sink->last_formatted().size() == 3);
+    CHECK(sink->last_formatted().back().contains("validation=20, parser=22, failed responses=0"));
+
+    poll_ingress_logs(next_window + 1min);
+    CHECK(sink->last_formatted().size() == 3);
+    send_request(peer_, "Invalid SIP start line\r\n" + headers);
+    REQUIRE(sink->last_formatted().size() == 4);
+    CHECK(sink->last_formatted().back().contains("Invalid message/syntax error"));
 }
 
 TEST_CASE_METHOD(IngressTest, "SIP ingress validates Max-Forwards without integer overflow", "[sip][ingress]") {

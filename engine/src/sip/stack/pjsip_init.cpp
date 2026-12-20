@@ -38,15 +38,11 @@ pj_bool_t on_rx_ingress(pjsip_rx_data* request) {
                                      : PJ_FALSE;
 }
 
+// NOLINTNEXTLINE(misc-const-correctness) — PJSIP callback signature
 void on_rx_dropped(pjsip_tp_dropped_data* data) {
-    if (data->status == PJ_EIGNORED) {
-        return;
+    if (g_active_stack != nullptr) {
+        g_active_stack->ingress_handler().on_rx_dropped(*data);
     }
-    Log::sip()->warn(
-        "Dropping SIP message rejected by PJSIP ({} bytes): {} ({})",
-        data->len,
-        pj_status_str(data->status),
-        data->status);
 }
 
 // Application module: forwards requests to the router, which decides whether
@@ -328,7 +324,7 @@ void PjsipStack::run() {
         if (router_ != nullptr) {
             router_->process_pending_media_events();
         }
-        ingress_handler_.log_source_limit_counts();
+        ingress_handler_.log_ingress_counts();
     }
 }
 

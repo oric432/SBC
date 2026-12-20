@@ -6,6 +6,7 @@
 
 #include "core/settings.hpp"
 #include "core/utils/log.hpp"
+#include "net/pj_status_error.hpp"
 #include "sip/router/message_router.hpp"
 #include "sip/ingress/sip_request_validation.hpp"
 
@@ -13,20 +14,18 @@ namespace SbcEngine {
 
 namespace {
 
-constexpr auto kSourceLimitLogInterval = std::chrono::minutes{1};
+// Log the first rejection in each category for immediate diagnostics and summarize repeats at the interval boundary.
+constexpr auto kIngressLogInterval = std::chrono::minutes{1};
 
-void respond_to_invalid_request(pjsip_endpoint* endpoint, pjsip_rx_data* request, pjsip_status_code code) {
+pj_status_t respond_to_invalid_request(pjsip_endpoint* endpoint, pjsip_rx_data* request, pjsip_status_code code) {
     // PJSIP requires a transport-populated received parameter and forbids responses to ACK.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
     const auto method = request->msg_info.msg->line.req.method.id;
     if (request->msg_info.via->recvd_param.slen == 0 || request->tp_info.transport == nullptr ||
         method == PJSIP_ACK_METHOD) {
-        return;
+        return PJ_SUCCESS;
     }
-    const auto status = pjsip_endpt_respond_stateless(endpoint, request, code, nullptr, nullptr, nullptr);
-    if (status != PJ_SUCCESS) {
-        Log::sip()->warn("Failed to send SIP {} response ({})", static_cast<int>(code), status);
-    }
+    return pjsip_endpt_respond_stateless(endpoint, request, code, nullptr, nullptr, nullptr);
 }
 
 SourceRateLimiter::Limits source_limits_for(const SipSourceRateLimitMethodSettings& settings) {
@@ -62,9 +61,9 @@ SipIngressHandler::SipIngressHandler(pjsip_endpoint* endpoint, const SipSourceRa
               .exempt_cidrs_ = settings.exempt_cidrs,
           })
     , retry_after_s_(std::max(0, settings.retry_after_s))
-    , next_source_limit_log_(std::chrono::steady_clock::now() + kSourceLimitLogInterval) {}
+    , next_ingress_log_(std::chrono::steady_clock::now() + kIngressLogInterval) {}
 
-bool SipIngressHandler::validate_request(pjsip_rx_data* request) const {
+bool SipIngressHandler::validate_request(pjsip_rx_data* request) {
     constexpr std::array kValidators{
         validate_message_size,
         validate_header_count,
@@ -80,9 +79,14 @@ bool SipIngressHandler::validate_request(pjsip_rx_data* request) const {
             return true;
         }
         const auto& [code, message] = result.error();
-        Log::sip()->warn("{}", message);
+        if (++rejected_requests_ == 1) {
+            Log::sip()->warn("{}", message);
+        }
         if (code != PJSIP_SC_NULL) {
-            respond_to_invalid_request(endpoint_, request, code);
+            const auto status = respond_to_invalid_request(endpoint_, request, code);
+            if (status != PJ_SUCCESS && ++failed_responses_ == 1) {
+                Log::sip()->warn("Failed to send SIP {} response ({})", static_cast<int>(code), status);
+            }
         }
         return false;
     });
@@ -129,12 +133,31 @@ pj_bool_t SipIngressHandler::apply_source_limit(pjsip_rx_data* request) {
     return PJ_TRUE;
 }
 
-void SipIngressHandler::log_source_limit_counts() {
-    const auto now = std::chrono::steady_clock::now();
-    if (now < next_source_limit_log_) {
+void SipIngressHandler::on_rx_dropped(const pjsip_tp_dropped_data& data) {
+    if (data.status != PJ_EIGNORED && ++parser_drops_ == 1) {
+        Log::sip()->warn(
+            "Dropping SIP message rejected by PJSIP ({} bytes): {} ({})",
+            data.len,
+            pj_status_str(data.status),
+            data.status);
+    }
+}
+
+void SipIngressHandler::log_ingress_counts(std::chrono::steady_clock::time_point now) {
+    if (now < next_ingress_log_) {
         return;
     }
-    next_source_limit_log_ = now + kSourceLimitLogInterval;
+    next_ingress_log_ = now + kIngressLogInterval;
+    if (rejected_requests_ > 1 || parser_drops_ > 1 || failed_responses_ > 1) {
+        Log::sip()->warn(
+            "SIP ingress rejections: validation={}, parser={}, failed responses={}",
+            rejected_requests_,
+            parser_drops_,
+            failed_responses_);
+    }
+    rejected_requests_ = 0;
+    parser_drops_ = 0;
+    failed_responses_ = 0;
     if (throttled_requests_ != 0 || dropped_requests_ != 0) {
         Log::sip()->warn("SIP source limits: throttled={}, dropped={}", throttled_requests_, dropped_requests_);
         throttled_requests_ = 0;
