@@ -23,6 +23,7 @@ from .scenarios import SCENARIOS
 
 _log = logging.getLogger("integration.b2bua")
 
+_INGRESS_VALIDATION_SETTINGS = {"logging": {"level": "trace", "pjsip_level": "2"}}
 _HOLD_TIMEOUT_SETTINGS = {"sip": {"max_hold_duration_s": 5}, "logging": {"level": "trace"}}
 _ISOLATION_SETTINGS = {
     "sip.source_rate_limit": {"retry_after_s": 7, "exempt_cidrs": []},
@@ -103,7 +104,26 @@ def _make_rtp_probe_pcap(source: Path, destination: Path, ssrc: int) -> None:
     destination.write_bytes(output)
 
 
-@pytest.mark.parametrize("sbc_engine", [{"logging": {"pjsip_level": "2"}}], indirect=True)
+def _assert_ingress_recovery(sbc_engine, render_scenario, run_sipp_pair, log_start):
+    assert sbc_engine.process is not None
+    assert sbc_engine.process.poll() is None, sbc_engine.log_tail()
+    assert not any("] invite: " in line for line in sbc_engine.log_lines[log_start:]), sbc_engine.log_tail()
+
+    caller = render_scenario("caller.xml.j2", scenario_name="after_ingress_rejection", holds_ms=[])
+    callee = render_scenario("callee.xml.j2", scenario_name="after_ingress_rejection", timed_probes=[])
+    run_sipp_pair(caller, callee, trace=True)
+
+    call_id = _header_value(caller.with_suffix(".messages.log").read_text(), "Call-ID")
+    assert _wait_for_log(sbc_engine, f"[{call_id}] CallSession destroyed, releasing pool", log_start), sbc_engine.log_tail()
+    lines = sbc_engine.log_lines[log_start:]
+    assert sum("] invite: " in line for line in lines) == 1, sbc_engine.log_tail()
+    assert any(f"[{call_id}] invite: " in line for line in lines), sbc_engine.log_tail()
+    assert sum("CallSession destroyed, releasing pool" in line for line in lines) == 1, sbc_engine.log_tail()
+    assert sbc_engine.process.poll() is None, sbc_engine.log_tail()
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+@pytest.mark.parametrize("sbc_engine", [_INGRESS_VALIDATION_SETTINGS], indirect=True)
 @pytest.mark.parametrize(
     ("method", "max_forwards", "request_uri", "missing_header", "expected_status", "log_message", "cseq"),
     [
@@ -140,11 +160,39 @@ def _make_rtp_probe_pcap(source: Path, destination: Path, ssrc: int) -> None:
             "OPTIONS", 70, "sip:sbc@127.0.0.1", None, None, "Dropping ", "2147483648 OPTIONS",
             id="cseq-out-of-range",
         ),
+        pytest.param(
+            "INVITE", 70, "sip:service@127.0.0.1", "Max-Forwards", 400,
+            "missing Max-Forwards header", "1 INVITE", id="invite-missing-max-forwards",
+        ),
+        *[
+            pytest.param(
+                "INVITE", 70, "sip:service@127.0.0.1", header, None, "Missing required header(s)", "1 INVITE",
+                id=f"invite-missing-{header}",
+            )
+            for header in ("Via", "From", "To", "Call-ID", "CSeq")
+        ],
+        pytest.param(
+            "INVITE", 70, "sip:service@[2001:::1]", None, 400, "malformed Request-URI IPv6 address", "1 INVITE",
+            id="invite-malformed-ipv6",
+        ),
+        pytest.param("INVITE", 70, "sip:", None, None, "Dropping ", "1 INVITE", id="invite-malformed-uri"),
+        pytest.param(
+            "INVITE", 70, "tel:+15550100", None, 416, "unsupported Request-URI scheme", "1 INVITE",
+            id="invite-unsupported-scheme",
+        ),
+        pytest.param(
+            "INVITE", 70, "sip:service@127.0.0.1", None, 400, "CSeq method mismatch", "1 REGISTER",
+            id="invite-cseq-method-mismatch",
+        ),
+        pytest.param(
+            "INVITE", 70, "sip:service@127.0.0.1", None, None, "Dropping ", "2147483648 INVITE",
+            id="invite-cseq-out-of-range",
+        ),
     ],
 )
 def test_b2bua_ingress_request_validation(
     sbc_engine, ports, sipp_binary, render_scenario, method, max_forwards,
-    request_uri, missing_header, expected_status, log_message, cseq,
+    request_uri, missing_header, expected_status, log_message, cseq, run_sipp_pair,
 ):
     scenario = render_scenario(
         "missing_options_header.xml.j2",
@@ -181,25 +229,33 @@ def test_b2bua_ingress_request_validation(
         assert "SIP/2.0 483 Too Many Hops" in trace
     if log_message is not None:
         assert _wait_for_log(sbc_engine, log_message, log_start), sbc_engine.log_tail()
+        _assert_ingress_recovery(sbc_engine, render_scenario, run_sipp_pair, log_start)
 
 
+@pytest.mark.parametrize("sbc_engine", [_INGRESS_VALIDATION_SETTINGS], indirect=True)
 @pytest.mark.parametrize(
-    ("additional_header", "duplicate"),
+    ("method", "additional_header", "duplicate"),
     [
-        pytest.param("i: other-id", "Call-ID", id="call-id"),
-        pytest.param("CSeq: 2 OPTIONS", "CSeq", id="cseq"),
-        pytest.param("f: <sip:other@127.0.0.1>;tag=other", "From", id="from"),
-        pytest.param("t: <sip:other@127.0.0.1>", "To", id="to"),
-        pytest.param("v: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-proxy", None, id="repeated-via"),
+        *[
+            pytest.param(method, header, duplicate, id=f"{method.lower()}-{duplicate.lower()}")
+            for method in ("OPTIONS", "INVITE")
+            for header, duplicate in (
+                ("i: other-id", "Call-ID"),
+                (f"CSeq: 2 {method}", "CSeq"),
+                ("f: <sip:other@127.0.0.1>;tag=other", "From"),
+                ("t: <sip:other@127.0.0.1>", "To"),
+            )
+        ],
+        pytest.param("OPTIONS", "v: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-proxy", None, id="repeated-via"),
     ],
 )
 def test_b2bua_ingress_singleton_headers(
-    sbc_engine, ports, sipp_binary, render_scenario, additional_header, duplicate,
+    sbc_engine, ports, sipp_binary, render_scenario, method, additional_header, duplicate, run_sipp_pair,
 ):
     scenario = render_scenario(
         "missing_options_header.xml.j2",
         scenario_name="ingress_singleton_headers",
-        method="OPTIONS",
+        method=method,
         max_forwards=70,
         request_uri="sip:sbc@127.0.0.1",
         missing_header=None,
@@ -226,18 +282,23 @@ def test_b2bua_ingress_singleton_headers(
     assert re.findall(r"^SIP/2\.0 (\d{3})", trace, re.MULTILINE) == ([] if duplicate else ["200"]), trace
     if duplicate:
         assert _wait_for_log(sbc_engine, f"duplicate {duplicate} header", log_start), sbc_engine.log_tail()
+        _assert_ingress_recovery(sbc_engine, render_scenario, run_sipp_pair, log_start)
 
 
-def test_b2bua_ingress_drops_request_over_header_limit(sbc_engine, ports, sipp_binary, render_scenario):
+@pytest.mark.parametrize("sbc_engine", [_INGRESS_VALIDATION_SETTINGS], indirect=True)
+@pytest.mark.parametrize("method,extra_headers", [("OPTIONS", 58), ("INVITE", 56)])
+def test_b2bua_ingress_drops_request_over_header_limit(
+    sbc_engine, ports, sipp_binary, render_scenario, run_sipp_pair, method, extra_headers,
+):
     scenario = render_scenario(
         "missing_options_header.xml.j2",
         scenario_name="ingress_header_limit",
-        method="OPTIONS",
+        method=method,
         max_forwards=70,
         request_uri="sip:sbc@127.0.0.1",
         missing_header=None,
         expected_status=None,
-        extra_headers=58,
+        extra_headers=extra_headers,
     )
     log_start = len(sbc_engine.log_lines)
     process = start_sipp(
@@ -256,7 +317,7 @@ def test_b2bua_ingress_drops_request_over_header_limit(sbc_engine, ports, sipp_b
 
     trace = scenario.with_suffix(".messages.log").read_text()
     assert process.returncode == 0, f"{output}\n{trace}\n{sbc_engine.log_tail()}"
-    request = re.search(r"^OPTIONS sip:sbc@127\.0\.0\.1 SIP/2\.0\n(?:[^\n]+\n)+\n", trace, re.MULTILINE)
+    request = re.search(rf"^{method} sip:sbc@127\.0\.0\.1 SIP/2\.0\n(?:[^\n]+\n)+\n", trace, re.MULTILINE)
     assert request is not None, trace
     lines = request[0].splitlines()
     assert len(lines[1:-1]) == 65
@@ -264,6 +325,7 @@ def test_b2bua_ingress_drops_request_over_header_limit(sbc_engine, ports, sipp_b
     assert len("\r\n".join(lines).encode("ascii")) + 2 < 4000
     assert not re.search(r"^SIP/2\.0 ", trace, re.MULTILINE), trace
     assert _wait_for_log(sbc_engine, "exceeding the 64 parsed header limit", log_start), sbc_engine.log_tail()
+    _assert_ingress_recovery(sbc_engine, render_scenario, run_sipp_pair, log_start)
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.name)
