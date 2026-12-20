@@ -16,6 +16,7 @@ add_library(sip STATIC
     call/offer_answer_actions.cpp
     router/message_router.cpp
     router/sip_ingress_handler.cpp
+    router/sip_request_validation.cpp
     router/sip_request_actions.cpp
     router/extract_utils.cpp
     router/source_rate_limiter.cpp
