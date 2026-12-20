@@ -171,14 +171,25 @@ ValidationResult validate_request_uri(const pjsip_rx_data* request) {
             });
     }
 
-    // PJSIP strips brackets from IPv6 references without checking the address.
     const std::string_view host_view(host.ptr, static_cast<std::size_t>(host.slen));
-    pj_in6_addr address{};
-    if (host_view.contains(':') && pj_inet_pton(pj_AF_INET6(), &host, &address) != PJ_SUCCESS) {
+    // PJSIP's parsed host points immediately after the opening bracket in the receive buffer.
+    const bool bracketed = host.ptr[-1] == '['; // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    pj_in6_addr ipv6_address{};
+    if ((bracketed || host_view.contains(':')) && pj_inet_pton(pj_AF_INET6(), &host, &ipv6_address) != PJ_SUCCESS) {
         return std::unexpected(
             ValidationError{
                 .code_ = PJSIP_SC_BAD_REQUEST,
                 .message_ = "Rejecting SIP request with malformed Request-URI IPv6 address",
+            });
+    }
+
+    pj_in_addr ipv4_address{};
+    if (host_view.contains('.') && host_view.find_first_not_of("0123456789.") == std::string_view::npos &&
+        pj_inet_pton(pj_AF_INET(), &host, &ipv4_address) != PJ_SUCCESS) {
+        return std::unexpected(
+            ValidationError{
+                .code_ = PJSIP_SC_BAD_REQUEST,
+                .message_ = "Rejecting SIP request with malformed Request-URI IPv4 address",
             });
     }
     return {};

@@ -142,6 +142,23 @@ def _assert_ingress_recovery(sbc_engine, render_scenario, run_sipp_pair, log_sta
             "OPTIONS", 70, "sip:sbc@[2001:::1]", None, 400, "malformed Request-URI IPv6 address", "1 OPTIONS",
             id="malformed-ipv6",
         ),
+        *[
+            pytest.param(
+                "OPTIONS", 70, uri, None, 400, "malformed Request-URI IPv6 address", "1 OPTIONS", id=case,
+            )
+            for uri, case in (
+                ("sip:bob@[not-an-ip]", "bracketed-hostname"),
+                ("sip:bob@[1234]", "bracketed-number"),
+                ("sip:bob@[192.0.2.1]", "bracketed-ipv4"),
+            )
+        ],
+        pytest.param(
+            "OPTIONS", 70, "sip:bob@999.999.999.999", None, 400, "malformed Request-URI IPv4 address", "1 OPTIONS",
+            id="malformed-ipv4",
+        ),
+        pytest.param("OPTIONS", 70, "sip:bob@192.0.2.1:5060", None, 200, None, "1 OPTIONS", id="valid-ipv4"),
+        pytest.param("OPTIONS", 70, "sip:bob@123.example.com", None, 200, None, "1 OPTIONS", id="valid-hostname"),
+        pytest.param("OPTIONS", 70, "sip:[::1]:5060", None, 200, None, "1 OPTIONS", id="valid-host-only-ipv6"),
         pytest.param("OPTIONS", 70, "sip:", None, None, "Dropping ", "1 OPTIONS", id="parser-rejects-malformed-uri"),
         pytest.param(
             "OPTIONS", 70, "tel:+15550100", None, 416, "unsupported Request-URI scheme", "1 OPTIONS",
