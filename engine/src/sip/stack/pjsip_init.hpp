@@ -99,7 +99,7 @@ private:
     pjsip_endpoint* endpt_ = nullptr;
     MessageRouter* router_ = nullptr;
     pjsip_module module_{};
-    pjsip_module source_limit_module_{};
+    pjsip_module ingress_module_{};
     SipIngressHandler ingress_handler_{nullptr, SipSourceRateLimitSettings{}};
 };
 

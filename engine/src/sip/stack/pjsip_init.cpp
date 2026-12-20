@@ -33,7 +33,7 @@ MessageRouter* active_router() {
     return g_active_stack != nullptr ? g_active_stack->router() : nullptr;
 }
 
-pj_bool_t on_rx_source_limit(pjsip_rx_data* request) {
+pj_bool_t on_rx_ingress(pjsip_rx_data* request) {
     return g_active_stack != nullptr ? g_active_stack->ingress_handler().on_rx_request(request, active_router())
                                      : PJ_FALSE;
 }
@@ -276,17 +276,16 @@ VoidResult PjsipStack::init(const PjsipConfig& config, const SipSourceRateLimitS
         return std::unexpected(pj_error("pjsip_endpt_add_capability failed", status));
     }
 
-    static std::string source_module_name = "mod-sbc-source-limit";
-    pj_bzero(&source_limit_module_, sizeof(source_limit_module_));
-    source_limit_module_ = {};
-    source_limit_module_.name = pj_str(source_module_name.data());
-    source_limit_module_.id = -1;
+    static std::string ingress_module_name = "mod-sbc-ingress";
+    pj_bzero(&ingress_module_, sizeof(ingress_module_));
+    ingress_module_.name = pj_str(ingress_module_name.data());
+    ingress_module_.id = -1;
     // PJSIP dispatches in ascending priority order so the guard can reject requests before transaction processing.
-    source_limit_module_.priority = PJSIP_MOD_PRIORITY_TSX_LAYER - 1;
-    source_limit_module_.on_rx_request = &on_rx_source_limit;
-    status = pjsip_endpt_register_module(endpt_, &source_limit_module_);
+    ingress_module_.priority = PJSIP_MOD_PRIORITY_TSX_LAYER - 1;
+    ingress_module_.on_rx_request = &on_rx_ingress;
+    status = pjsip_endpt_register_module(endpt_, &ingress_module_);
     if (status != PJ_SUCCESS) {
-        return std::unexpected(pj_error("source limit module registration failed", status));
+        return std::unexpected(pj_error("ingress module registration failed", status));
     }
 
     ingress_handler_ = SipIngressHandler(endpt_, source_limits);
