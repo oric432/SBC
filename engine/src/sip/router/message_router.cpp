@@ -19,6 +19,12 @@ void reject_reinvite(pjsip_inv_session* inv, pjsip_rx_data* rdata, int status_co
 }
 
 } // namespace
+bool MessageRouter::is_register_locked_out(const pjsip_rx_data* request) const {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
+    return request->msg_info.msg->line.req.method.id == PJSIP_REGISTER_METHOD &&
+           registrar_actions_.is_locked_out(request);
+}
+
 bool MessageRouter::on_rx_request(pjsip_rx_data* request) {
     const std::string method = extract_method(request);
     const pjsip_dialog* dialog = pjsip_rdata_get_dlg(request);
@@ -203,6 +209,8 @@ void MessageRouter::process_pending_media_events() {
 
     call_manager_->process_pending_replacements();
     call_manager_->purge_scheduled();
+    // Authentication state must expire even when binding sweeps are disabled.
+    registrar_actions_.sweep_authentication(std::chrono::steady_clock::now());
     registrar_actions_.process_pending_binding_sweep();
 }
 } // namespace SbcEngine

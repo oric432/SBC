@@ -16,6 +16,7 @@ build-backend = "setuptools.build_meta"
 packages = []
 
 [tool.pytest.ini_options]
+addopts = "-m 'not slow'"
 testpaths = ["integration"]
 log_cli = true
 log_cli_level = "INFO"

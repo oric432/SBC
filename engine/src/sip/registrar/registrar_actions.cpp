@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "net/rtp/rtp_inactivity_timer.hpp"
-#include "sip/router/extract_utils.hpp"
 #include "core/utils/log.hpp"
 
 namespace SbcEngine {
@@ -17,32 +16,6 @@ namespace {
 
 std::string to_std_string(const pj_str_t& str) {
     return {str.ptr, static_cast<std::size_t>(str.slen)};
-}
-
-// PJSIP's lookup2 callback has no user-data slot, so -- like g_active_stack
-// in pjsip_init.cpp -- the one UsersStore this process ever has lives here.
-// Set once, by the one RegistrarActions MessageRouter ever constructs.
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) -- see above
-UsersStore* g_users_store = nullptr;
-
-pj_status_t lookup_credential(pj_pool_t* pool, const pjsip_auth_lookup_cred_param* param, pjsip_cred_info* cred_info) {
-    const std::string username = to_std_string(param->acc_name);
-    const std::string realm = to_std_string(param->realm);
-
-    const auto user = g_users_store->find(username, realm);
-    if (!user) {
-        return PJSIP_EAUTHACCNOTFOUND;
-    }
-
-    pj_bzero(cred_info, sizeof(*cred_info));
-    pj_strdup2(pool, &cred_info->realm, realm.c_str());
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast) — PJSIP C API (pj_str never mutates the buffer)
-    cred_info->scheme = pj_str(const_cast<char*>("Digest"));
-    pj_strdup2(pool, &cred_info->username, username.c_str());
-    cred_info->data_type = PJSIP_CRED_DATA_DIGEST;
-    pj_strdup2(pool, &cred_info->data, user->ha1.c_str());
-    cred_info->algorithm_type = PJSIP_AUTH_ALGORITHM_MD5;
-    return PJ_SUCCESS;
 }
 
 pjsip_uri* parse_uri(pj_pool_t* pool, const std::string& uri_str) {
@@ -98,138 +71,18 @@ RegistrarActions::RegistrarActions(
     BindingStore* binding_store,
     RegistrarConfig* config)
     : ctx_(ctx)
-    , users_store_(users_store)
+    , authenticator_(ctx, users_store)
     , binding_store_(binding_store)
-    , config_(config) {
-    g_users_store = users_store;
-}
+    , config_(config) {}
 
 void RegistrarActions::handle(pjsip_rx_data* rdata) {
-    const auto realm = local_domain(rdata);
-    if (!realm) {
-        respond(rdata, PJSIP_SC_NOT_FOUND);
-        return;
+    if (const auto aor = authenticator_.authenticate(rdata)) {
+        process_registration(rdata, *aor);
     }
-
-    int status_code = PJSIP_SC_OK;
-    const pj_status_t status = verify(rdata, *realm, &status_code);
-    if (status == PJ_SUCCESS) {
-        const auto* to_uri = static_cast<pjsip_sip_uri*>(pjsip_uri_get_uri(rdata->msg_info.to->uri));
-        const std::string to_user = to_std_string(to_uri->user);
-        // A valid digest response only proves the requester knows some
-        // account's credentials in this realm -- without this check, that
-        // account could register any other local user's AOR to its own
-        // source address and hijack that user's inbound calls.
-        const auto authenticated_user = authenticated_username(rdata);
-        if (!authenticated_user || *authenticated_user != to_user) {
-            respond(rdata, PJSIP_SC_FORBIDDEN);
-            return;
-        }
-        process_registration(rdata, *realm, to_user);
-        return;
-    }
-    if (status == PJSIP_EAUTHNOAUTH) {
-        send_challenge(rdata, *realm);
-        return;
-    }
-    // pjsip_auth_srv_verify() always sets status_code to a 4xx for every
-    // other failure it can return, but the algorithm-unsupported path
-    // (PJSIP_EINVALIDALGORITHM) leaves it at the 200 it initializes to --
-    // never let that fall through as a success-shaped status code.
-    respond(rdata, status_code >= PJSIP_SC_BAD_REQUEST ? status_code : PJSIP_SC_FORBIDDEN);
 }
 
-std::optional<std::string> RegistrarActions::local_domain(pjsip_rx_data* rdata) const {
-    const auto* to_uri = static_cast<pjsip_uri*>(pjsip_uri_get_uri(rdata->msg_info.to->uri));
-    if (!PJSIP_URI_SCHEME_IS_SIP(to_uri)) {
-        return std::nullopt;
-    }
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast) — PJSIP C API
-    std::string host = to_std_string(reinterpret_cast<const pjsip_sip_uri*>(to_uri)->host);
-    if (!users_store_->is_local_domain(host)) {
-        return std::nullopt;
-    }
-    return host;
-}
-
-std::optional<std::string> RegistrarActions::authenticated_username(pjsip_rx_data* rdata) {
-    const auto* auth_hdr =
-        static_cast<pjsip_authorization_hdr*>(pjsip_msg_find_hdr(rdata->msg_info.msg, PJSIP_H_AUTHORIZATION, nullptr));
-    if (auth_hdr == nullptr) {
-        return std::nullopt;
-    }
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP C API
-    return to_std_string(auth_hdr->credential.digest.username);
-}
-
-pj_status_t RegistrarActions::verify(pjsip_rx_data* rdata, const std::string& realm, int* status_code) {
-    pjsip_auth_srv auth_srv;
-    pjsip_auth_srv_init_param init_param;
-    pj_bzero(&init_param, sizeof(init_param));
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast) — PJSIP C API (pj_str never mutates the buffer)
-    const pj_str_t realm_str = pj_str(const_cast<char*>(realm.c_str()));
-    init_param.realm = &realm_str;
-    init_param.lookup2 = &lookup_credential;
-    init_param.options = 0;
-
-    if (pjsip_auth_srv_init2(rdata->tp_info.pool, &auth_srv, &init_param) != PJ_SUCCESS) {
-        *status_code = PJSIP_SC_INTERNAL_SERVER_ERROR;
-        return PJSIP_EAUTHACCNOTFOUND;
-    }
-
-    *status_code = PJSIP_SC_OK;
-    return pjsip_auth_srv_verify(&auth_srv, rdata, status_code);
-}
-
-void RegistrarActions::send_challenge(pjsip_rx_data* rdata, const std::string& realm) {
-    if (ctx_ == nullptr || ctx_->endpt_ == nullptr) {
-        Log::sip()->error("send_challenge: no endpoint");
-        return;
-    }
-
-    pjsip_tx_data* tdata = nullptr;
-    const pj_status_t create_status =
-        pjsip_endpt_create_response(ctx_->endpt_, rdata, PJSIP_SC_UNAUTHORIZED, nullptr, &tdata);
-    if (create_status != PJ_SUCCESS) {
-        Log::sip()->error("send_challenge: pjsip_endpt_create_response failed ({})", create_status);
-        return;
-    }
-
-    pjsip_auth_srv auth_srv;
-    pjsip_auth_srv_init_param init_param;
-    pj_bzero(&init_param, sizeof(init_param));
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast) — PJSIP C API (pj_str never mutates the buffer)
-    const pj_str_t realm_str = pj_str(const_cast<char*>(realm.c_str()));
-    init_param.realm = &realm_str;
-    init_param.lookup2 = &lookup_credential;
-    init_param.options = 0;
-    // No qop: unqualified digest is valid per RFC 2617 and every target
-    // client here (Cisco desk phones, SIPp) supports it -- one less moving
-    // part than negotiating qop=auth.
-    const pj_status_t init_status = pjsip_auth_srv_init2(tdata->pool, &auth_srv, &init_param);
-    if (init_status != PJ_SUCCESS) {
-        Log::sip()->error("send_challenge: pjsip_auth_srv_init2 failed ({})", init_status);
-        pjsip_tx_data_dec_ref(tdata);
-        return;
-    }
-    pjsip_auth_srv_challenge(&auth_srv, nullptr, nullptr, nullptr, PJ_FALSE, tdata);
-
-    pjsip_response_addr res_addr;
-    const pj_status_t addr_status = pjsip_get_response_addr(tdata->pool, rdata, &res_addr);
-    if (addr_status != PJ_SUCCESS) {
-        Log::sip()->error("send_challenge: pjsip_get_response_addr failed ({})", addr_status);
-        pjsip_tx_data_dec_ref(tdata);
-        return;
-    }
-    pjsip_endpt_send_response(ctx_->endpt_, &res_addr, tdata, nullptr, nullptr);
-}
-
-void RegistrarActions::process_registration(
-    pjsip_rx_data* rdata,
-    const std::string& realm,
-    const std::string& to_user) {
+void RegistrarActions::process_registration(pjsip_rx_data* rdata, const std::string& aor) {
     const pjsip_msg* msg = rdata->msg_info.msg;
-    const std::string aor = make_aor(to_user, realm);
     const auto user_agent = extract_user_agent(msg);
 
     const auto* expires_hdr = static_cast<pjsip_expires_hdr*>(pjsip_msg_find_hdr(msg, PJSIP_H_EXPIRES, nullptr));
@@ -500,6 +353,10 @@ void RegistrarActions::stop_binding_sweep_timer() {
         binding_sweep_timer_->stop();
         binding_sweep_timer_.reset();
     }
+}
+
+void RegistrarActions::sweep_authentication(std::chrono::steady_clock::time_point now) {
+    authenticator_.sweep(now);
 }
 
 void RegistrarActions::process_pending_binding_sweep() {

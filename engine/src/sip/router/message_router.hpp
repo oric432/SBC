@@ -32,6 +32,8 @@ public:
     // once ControlPlaneClient is.
     void set_registration_sink(IRegistrationSink* sink) { registrar_actions_.set_registration_sink(sink); }
 
+    void set_register_lockouts(const RegistrarSettings& settings) { registrar_actions_.set_lockouts(settings); }
+
     // Pass-throughs: see RegistrarActions::start_binding_sweep_timer's doc comment.
     void start_binding_sweep_timer(
         const boost::asio::any_io_executor& executor,
@@ -40,6 +42,7 @@ public:
     }
     void stop_binding_sweep_timer() { registrar_actions_.stop_binding_sweep_timer(); }
 
+    [[nodiscard]] bool is_register_locked_out(const pjsip_rx_data* request) const;
     [[nodiscard]] bool on_rx_request(pjsip_rx_data* request);
     void on_rx_refer(pjsip_rx_data* request);
     pj_status_t on_rx_reinvite(pjsip_inv_session* inv, const pjmedia_sdp_session* offer, pjsip_rx_data* rdata);

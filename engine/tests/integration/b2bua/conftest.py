@@ -90,6 +90,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "slow: waits for SIPp receive timeouts or production-duration timers")
     config.addinivalue_line(
         "markers",
         "requires_backend: requires a real control-plane Backend instead of the websocket stub",
@@ -128,8 +129,22 @@ def other_registered_user(registered_user: SipUserFixture) -> SipUserFixture:
 
 
 @pytest.fixture(scope="session")
-def sip_users(request, registered_user: SipUserFixture, other_registered_user: SipUserFixture) -> list[SipUserFixture]:
-    users = [registered_user, other_registered_user]
+def register_lockout_users(registered_user, other_registered_user):
+    return [
+        registered_user,
+        other_registered_user,
+        *(SipUserFixture(f"lockout-user-{index}", registered_user.realm, "lockout-secret") for index in range(1, 5)),
+    ]
+
+
+@pytest.fixture(scope="session")
+def register_probe_user(registered_user):
+    return SipUserFixture("lockout-probe", registered_user.realm, "probe-secret")
+
+
+@pytest.fixture(scope="session")
+def sip_users(request, register_lockout_users, register_probe_user) -> list[SipUserFixture]:
+    users = [*register_lockout_users, register_probe_user]
     if request.config.getoption("--demo"):
         _provision_sip_users(request.config.getoption("--live-backend-url"), users)
     return users
@@ -239,9 +254,9 @@ def _jinja_env() -> Environment:
 
 @pytest.fixture
 def render_scenario(_jinja_env: Environment, tmp_path: Path) -> Callable[..., Path]:
-    def _render(template_name: str, *, pcap: str = "g711a", **params: object) -> Path:
+    def _render(template_name: str, *, pcap: str = "g711a", filename: str | None = None, **params: object) -> Path:
         rendered = _jinja_env.get_template(template_name).render(pcap_path=PCAP_PATHS[pcap], **params)
-        out_path = tmp_path / template_name.removesuffix(".j2")
+        out_path = tmp_path / (filename or template_name.removesuffix(".j2"))
         out_path.write_text(rendered)
         return out_path
 
@@ -262,6 +277,7 @@ def start_sipp(
     calls: int = 1,
     rate: int | None = None,
     action_log: Path | None = None,
+    retransmit: bool = True,
 ):
     args = [str(sipp_binary), "-sf", str(scenario)]
     if target is not None:
@@ -269,6 +285,8 @@ def start_sipp(
     args += ["-i", local_ip, "-p", str(local_port), "-mp", str(media_port), "-m", str(calls), "-nostdin"]
     if rate is not None:
         args += ["-r", str(rate), "-l", str(calls), "-bind_local"]
+    if not retransmit:
+        args.append("-nr")
     if action_log is not None:
         args += ["-trace_logs", "-log_file", str(action_log)]
     if ignore_unexpected:
@@ -628,23 +646,32 @@ def run_sipp_register(
     own expected final status (see expected_status), so a clean SIPp exit
     *is* the assertion, exactly like run_sipp_pair."""
 
-    def _run(scenario: Path, *, calls: int = 1, rate: int | None = None, action_log: Path | None = None) -> None:
+    def _run(
+        scenario: Path,
+        *,
+        calls: int = 1,
+        rate: int = 2,
+        action_log: Path | None = None,
+        source_ip: str | None = None,
+        source_port: int | None = None,
+        message_file: Path | None = None,
+        retransmit: bool = True,
+    ) -> None:
         process = start_sipp(
             sipp_binary,
             scenario,
             f"{ports.local_ip}:{ports.sbc_port}",
-            ports.local_ip,
-            ports.register_port,
+            source_ip if source_ip is not None else ports.local_ip,
+            source_port if source_port is not None else ports.register_port,
             ports.caller_media_port,
+            message_file,
             calls=calls,
             rate=rate,
             action_log=action_log,
+            retransmit=retransmit,
         )
-        try:
-            output, _ = process.communicate(timeout=15)
-        finally:
-            stop_sipp(process)
+        output = _communicate_sipp(process, scenario, "register", sbc_engine, trace=False)
         if process.returncode != 0:
-            pytest.fail(f"register sipp failed ({process.returncode}):\n{output}")
+            pytest.fail(f"register sipp failed ({process.returncode}):\n{output}\n{sbc_engine.log_tail()}")
 
     return _run
