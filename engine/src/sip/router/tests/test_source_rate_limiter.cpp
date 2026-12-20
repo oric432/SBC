@@ -12,7 +12,9 @@
 #include <boost/asio/ip/udp.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/sinks/ringbuffer_sink.h>
 
+#include "core/utils/log.hpp"
 #include "sip/call/call_manager.hpp"
 #include "sip/call/i_call_event_sink.hpp"
 #include "sip/registrar/users_store.hpp"
@@ -190,7 +192,6 @@ struct IngressTest {
     boost::asio::ip::udp::socket peer_;
     CallStartCounter calls_;
 
-private:
     void send_request(boost::asio::ip::udp::socket& sender, const std::string& request) {
         REQUIRE(
             sender.send_to(boost::asio::buffer(request), {boost::asio::ip::address_v4::loopback(), sip_port_}) ==
@@ -201,6 +202,7 @@ private:
         REQUIRE(events > 0);
     }
 
+private:
     std::string observer_name_ = "mod-test-transaction-observer";
     pjsip_module transaction_observer_{};
     PjsipStack stack_;
@@ -564,6 +566,31 @@ TEST_CASE("SIP ingress validates CSeq before transaction lookup", "[sip][ingress
     overflow.tp_info.pool = pool.get();
     pj_list_init(&overflow.msg_info.parse_err);
     CHECK(pjsip_parse_rdata(overflow_wire.data(), overflow_wire.size(), &overflow) == nullptr);
+}
+
+TEST_CASE_METHOD(IngressTest, "PJSIP logs messages dropped before SIP ingress", "[sip][ingress]") {
+    REQUIRE(pj_log_get_level() == 0);
+    const auto logger = Log::sip();
+    constexpr std::size_t kLogCapacity = 8;
+    const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(kLogCapacity);
+    logger->sinks().push_back(sink);
+    const auto detach_sink = [&logger](spdlog::sinks::sink*) { logger->sinks().pop_back(); };
+    const std::unique_ptr<spdlog::sinks::sink, decltype(detach_sink)> sink_guard(sink.get(), detach_sink);
+
+    const std::string headers = "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
+                                "To: <sip:bob@127.0.0.1>\r\n"
+                                "Call-ID: malformed-test\r\n"
+                                "CSeq: 1 OPTIONS\r\n"
+                                "Content-Length: 0\r\n\r\n";
+    send_request(peer_, "\r\nOPTIONS sip:bob@127.0.0.1 SIP/2.0\r\n" + headers);
+    send_request(peer_, "Invalid SIP start line\r\n" + headers);
+
+    const auto logs = sink->last_formatted();
+    REQUIRE(logs.size() == 2);
+    CHECK(logs.at(0).contains("Missing required header(s)"));
+    CHECK(logs.at(1).contains("Invalid message/syntax error"));
+    CHECK(transaction_dispatches_ == 0);
+    CHECK(receive_response(peer_).empty());
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches

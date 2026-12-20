@@ -38,6 +38,17 @@ pj_bool_t on_rx_source_limit(pjsip_rx_data* request) {
                                      : PJ_FALSE;
 }
 
+void on_rx_dropped(pjsip_tp_dropped_data* data) {
+    if (data->status == PJ_EIGNORED) {
+        return;
+    }
+    Log::sip()->warn(
+        "Dropping SIP message rejected by PJSIP ({} bytes): {} ({})",
+        data->len,
+        pj_status_str(data->status),
+        data->status);
+}
+
 // Application module: forwards requests to the router, which decides whether
 // this module owns them.
 pj_bool_t on_rx_request(pjsip_rx_data* rdata) {
@@ -164,6 +175,11 @@ VoidResult PjsipStack::init(const PjsipConfig& config, const SipSourceRateLimitS
     status = pjsip_endpt_create(&caching_pool_.factory, "sbc", &endpt_);
     if (status != PJ_SUCCESS) {
         return std::unexpected(pj_error("pjsip_endpt_create failed", status));
+    }
+
+    status = pjsip_tpmgr_set_drop_data_cb(pjsip_endpt_get_tpmgr(endpt_), &on_rx_dropped);
+    if (status != PJ_SUCCESS) {
+        return std::unexpected(pj_error("pjsip_tpmgr_set_drop_data_cb failed", status));
     }
 
     if (auto res = start_transport(config); !res) {
