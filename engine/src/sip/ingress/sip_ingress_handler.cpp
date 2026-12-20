@@ -7,7 +7,7 @@
 #include "core/settings.hpp"
 #include "core/utils/log.hpp"
 #include "sip/router/message_router.hpp"
-#include "sip/router/sip_request_validation.hpp"
+#include "sip/ingress/sip_request_validation.hpp"
 
 namespace SbcEngine {
 

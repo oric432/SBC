@@ -5,7 +5,7 @@
 
 #include <pjsip.h>
 
-#include "sip/router/source_rate_limiter.hpp"
+#include "sip/ingress/source_rate_limiter.hpp"
 
 namespace SbcEngine {
 

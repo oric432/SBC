@@ -8,7 +8,7 @@
 
 #include "core/settings.hpp"
 #include "core/utils/error.hpp"
-#include "sip/router/sip_ingress_handler.hpp"
+#include "sip/ingress/sip_ingress_handler.hpp"
 
 namespace SbcEngine {
 
