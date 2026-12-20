@@ -34,7 +34,8 @@ MessageRouter* active_router() {
 }
 
 pj_bool_t on_rx_source_limit(pjsip_rx_data* request) {
-    return g_active_stack != nullptr ? g_active_stack->ingress_handler().on_rx_request(request) : PJ_FALSE;
+    return g_active_stack != nullptr ? g_active_stack->ingress_handler().on_rx_request(request, active_router())
+                                     : PJ_FALSE;
 }
 
 // Application module: forwards requests to the router, which decides whether

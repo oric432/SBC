@@ -9,6 +9,7 @@
 
 #include "core/settings.hpp"
 #include "core/utils/log.hpp"
+#include "sip/router/message_router.hpp"
 
 namespace SbcEngine {
 
@@ -265,8 +266,11 @@ bool SipIngressHandler::validate_request(pjsip_rx_data* request) const {
     });
 }
 
-pj_bool_t SipIngressHandler::on_rx_request(pjsip_rx_data* request) {
+pj_bool_t SipIngressHandler::on_rx_request(pjsip_rx_data* request, const MessageRouter* router) {
     if (!validate_request(request)) {
+        return PJ_TRUE;
+    }
+    if (router != nullptr && router->is_register_locked_out(request)) {
         return PJ_TRUE;
     }
     return apply_source_limit(request);

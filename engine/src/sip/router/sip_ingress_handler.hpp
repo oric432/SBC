@@ -10,6 +10,7 @@
 namespace SbcEngine {
 
 struct SipSourceRateLimitSettings;
+class MessageRouter;
 
 // Validates and rate-limits SIP requests before transaction dispatch.
 class SipIngressHandler {
@@ -17,7 +18,7 @@ public:
     SipIngressHandler(pjsip_endpoint* endpoint, const SipSourceRateLimitSettings& settings);
 
     // PJ_TRUE consumes the request. PJ_FALSE lets PJSIP continue dispatching it.
-    [[nodiscard]] pj_bool_t on_rx_request(pjsip_rx_data* request);
+    [[nodiscard]] pj_bool_t on_rx_request(pjsip_rx_data* request, const MessageRouter* router = nullptr);
     // Poll from the SIP event loop so pending counts are reported even when traffic stops.
     void log_source_limit_counts();
 
