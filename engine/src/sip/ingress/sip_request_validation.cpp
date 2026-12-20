@@ -196,9 +196,18 @@ ValidationResult validate_request_uri(const pjsip_rx_data* request) {
 }
 
 ValidationResult validate_max_forwards(const pjsip_rx_data* request) {
+    constexpr unsigned kMaxForwards = 255;
+    const auto hops = request->msg_info.max_fwd->ivalue;
+    if (hops > kMaxForwards) {
+        return std::unexpected(
+            ValidationError{
+                .code_ = PJSIP_SC_BAD_REQUEST,
+                .message_ = "Rejecting SIP request with out-of-range Max-Forwards",
+            });
+    }
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access) — PJSIP receive-request callback
     const auto method = request->msg_info.msg->line.req.method.id;
-    if (request->msg_info.max_fwd->ivalue != 0 || method == PJSIP_OPTIONS_METHOD) {
+    if (hops != 0 || method == PJSIP_OPTIONS_METHOD) {
         return {};
     }
 

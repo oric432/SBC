@@ -656,6 +656,22 @@ TEST_CASE_METHOD(IngressTest, "PJSIP logs messages dropped before SIP ingress", 
     CHECK(receive_response(peer_).empty());
 }
 
+TEST_CASE_METHOD(IngressTest, "SIP ingress validates Max-Forwards without integer overflow", "[sip][ingress]") {
+    for (const auto* value : {"256", "4294967296", "4294967297", "18446744073709551617"}) {
+        CAPTURE(value);
+        send_invite(value, "sip:bob@127.0.0.1", std::format("Max-Forwards: {}\r\n", value), "OPTIONS");
+        CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    }
+    CHECK(transaction_dispatches_ == 0);
+
+    for (const auto* value : {"0", "1", "255", "000000000000000000000255"}) {
+        CAPTURE(value);
+        send_invite(value, "sip:bob@127.0.0.1", std::format("Max-Forwards: {}\r\n", value), "OPTIONS");
+        CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
+    }
+    CHECK(transaction_dispatches_ == 4);
+}
+
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
 TEST_CASE_METHOD(
     IngressTest,
