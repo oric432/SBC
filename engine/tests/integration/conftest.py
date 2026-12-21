@@ -486,6 +486,8 @@ def sbc_engine(
     }
     for section, overrides in settings_overrides.items():
         settings.setdefault(section, {}).update(overrides)
+    # SIPp counts auto-answered OPTIONS against its incoming call limit.
+    settings.setdefault("sip.health_probe", {"interval_s": 86400})
     (work_dir / "settings.toml").write_text(
         "\n".join(
             f"[{section}]\n" + "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items())
