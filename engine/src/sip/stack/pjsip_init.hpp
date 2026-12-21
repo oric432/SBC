@@ -35,6 +35,7 @@ struct PjsipConfig {
     int invite_timeout_ms_ = kDefaultInviteTimeoutMs;
     int rtp_inactivity_timeout_s_ = kDefaultRtpInactivityTimeoutSeconds;
     int max_hold_duration_s_ = kDefaultMaxHoldDurationSeconds;
+    SipHealthProbeSettings health_probe_{};
 
     // "<sip:{identity_user_}@{local_ip_}:{sip_port_}>" — the SBC's own reachable
     // address, used as Contact/From on legs it originates or answers.
@@ -103,6 +104,7 @@ private:
     MessageRouter* router_ = nullptr;
     pjsip_module module_{};
     pjsip_module source_limit_module_{};
+    SipHealthProbeSettings health_probe_{};
     OptionsProbe options_probe_;
     SipIngressHandler ingress_handler_{SipSourceRateLimitSettings{}};
 };

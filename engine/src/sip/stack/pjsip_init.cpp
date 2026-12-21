@@ -283,6 +283,7 @@ VoidResult PjsipStack::init(const PjsipConfig& config, const SipSourceRateLimitS
         return std::unexpected(pj_error("source limit module registration failed", status));
     }
 
+    health_probe_ = config.health_probe_;
     options_probe_.init(endpt_, &module_, config.own_contact_uri());
     initialized_ = true;
     g_active_stack = this;
@@ -316,9 +317,15 @@ void PjsipStack::run(RoutesStore& routes) {
     if (!initialized_) {
         return;
     }
-    TargetHealthMonitor monitor(routes, [this](const SipTarget& target, std::function<void(bool)> completion) {
-        options_probe_.send(target, std::move(completion));
-    });
+    TargetHealthMonitor monitor(
+        routes,
+        [this,
+         timeout =
+             std::chrono::milliseconds{
+                 health_probe_.timeout_ms > 0 ? health_probe_.timeout_ms : SettingsDefaults::kHealthProbeTimeoutMs}](
+            const SipTarget& target,
+            std::function<void(bool)> completion) { options_probe_.send(target, std::move(completion), timeout); },
+        health_probe_);
     running_ = true;
     while (running_) {
         monitor.poll();

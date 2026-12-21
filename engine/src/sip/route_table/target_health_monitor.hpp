@@ -13,7 +13,7 @@ public:
     TargetHealthMonitor(
         RoutesStore& routes,
         std::function<void(const SipTarget&, std::function<void(bool)>)> send,
-        std::chrono::milliseconds interval = kTargetProbeInterval,
+        const SipHealthProbeSettings& settings,
         std::function<std::chrono::steady_clock::time_point()> now = std::chrono::steady_clock::now);
     ~TargetHealthMonitor() = default;
 

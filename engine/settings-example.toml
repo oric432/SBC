@@ -26,6 +26,12 @@ rtp_inactivity_timeout_s = 60
 # End a call after this many consecutive seconds on hold.
 max_hold_duration_s = 0  # 0 disables the hold limit
 
+[sip.health_probe]
+interval_s = 30
+timeout_ms = 5000
+failure_threshold = 3
+success_threshold = 2
+
 [sip.source_rate_limit]
 # Retry-After duration in seconds for throttled requests.
 retry_after_s = 1

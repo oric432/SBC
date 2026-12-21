@@ -2777,3 +2777,66 @@ def test_route_target_health_monitor(sbc_engine, ports, routes_stub_server, init
         routes_stub_server.set_routes(initial_routes)
         for endpoint in (peer, registered, replacement, caller):
             endpoint.close()
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize(
+    "sbc_engine",
+    [{"sip.health_probe": {"interval_s": 2, "timeout_ms": 750, "failure_threshold": 1, "success_threshold": 3}}],
+    indirect=True, scope="function",
+)
+def test_health_probe_custom_settings(sbc_engine, ports, routes_stub_server, initial_routes):
+    peer = _RawSipPeer(ports.sbc_port)
+    target = RouteTarget("sip", "127.0.0.1", peer._port)
+    seen = set()
+    health = f"SIP target 127.0.0.1:{peer._port} health "
+
+    def next_probe():
+        probe = peer._receive(
+            lambda message: _sip_method(message) == "OPTIONS" and _header_value(message, "Call-ID") not in seen,
+            timeout_s=4,
+        )
+        seen.add(_header_value(probe.text, "Call-ID"))
+        return probe
+
+    try:
+        start = len(sbc_engine.log_lines)
+        routes_stub_server.push_routes([RouteRule("probe", "service", 20, (target,))])
+        assert _wait_for_log(sbc_engine, "applied routing table", start)
+        next_probe()
+        first_time = time.monotonic()
+        assert _wait_for_log(sbc_engine, health + "unknown -> down", start, timeout_s=1.5)
+        assert 0.5 <= time.monotonic() - first_time <= 1.5
+
+        second = next_probe()
+        assert 1.7 <= time.monotonic() - first_time <= 2.7
+        peer.reply(second, 200, to_tag="probe")
+        peer.reply(next_probe(), 503, to_tag="probe")
+        third_success = next_probe()
+        assert not any(health + "down -> up" in line for line in sbc_engine.log_lines[start:])
+        peer.reply(third_success, 200, to_tag="probe")
+        assert _wait_for_log(sbc_engine, health + "down -> up", start)
+    finally:
+        routes_stub_server.set_routes(initial_routes)
+        peer.close()
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize(
+    "sbc_engine", [{"sip.health_probe": {"interval_s": 1, "timeout_ms": 0, "failure_threshold": 1}}],
+    indirect=True, scope="function",
+)
+def test_health_probe_default_timeout(sbc_engine, ports, routes_stub_server, initial_routes):
+    peer = _RawSipPeer(ports.sbc_port)
+    try:
+        start = len(sbc_engine.log_lines)
+        target = RouteTarget("sip", "127.0.0.1", peer._port)
+        routes_stub_server.push_routes([RouteRule("probe", "service", 20, (target,))])
+        assert _wait_for_log(sbc_engine, "applied routing table", start)
+        peer.request("OPTIONS")
+        first_time = time.monotonic()
+        health = f"SIP target 127.0.0.1:{peer._port} health unknown -> down"
+        assert _wait_for_log(sbc_engine, health, start, timeout_s=7)
+        assert 4.5 <= time.monotonic() - first_time <= 7
+    finally:
+        routes_stub_server.set_routes(initial_routes)
+        peer.close()

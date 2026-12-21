@@ -8,6 +8,9 @@
 #include <vector>
 
 #include <glaze/glaze.hpp>
+#include <glaze/toml/read.hpp>
+
+#include "core/settings.hpp"
 
 #include "sip/route_table/dial_pattern.hpp"
 #include "sip/route_table/routes_store.hpp"
@@ -205,6 +208,87 @@ TEST_CASE("RoutesStore refreshes SIP targets for each valid snapshot", "[routes_
     CHECK(routes.sip_targets() == std::unordered_set<SipTarget, SipTargetHash>{});
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
+TEST_CASE("Health probe settings default for existing TOML files", "[target_health][settings]") {
+    Settings settings;
+    const std::string_view toml = GENERATE("", "[sip]\nport = 5070\n", "[sip.health_probe]\ninterval_s = 30\n");
+    if (!toml.empty()) {
+        REQUIRE_FALSE(glz::read_toml(settings, toml));
+    }
+    const auto& probe = settings.sip.health_probe;
+    CHECK(probe.interval_s == 30);
+    CHECK(probe.timeout_ms == 5000);
+    CHECK(probe.failure_threshold == 3);
+    CHECK(probe.success_threshold == 2);
+}
+
+TEST_CASE("Health probe settings accept custom TOML values", "[target_health][settings]") {
+    Settings settings;
+    const std::string_view toml = R"(
+[sip.health_probe]
+interval_s = 2
+timeout_ms = 750
+failure_threshold = 1
+success_threshold = 4
+)";
+    REQUIRE_FALSE(glz::read_toml(settings, toml));
+    const auto& probe = settings.sip.health_probe;
+    CHECK(probe.interval_s == 2);
+    CHECK(probe.timeout_ms == 750);
+    CHECK(probe.failure_threshold == 1);
+    CHECK(probe.success_threshold == 4);
+}
+
+TEST_CASE("TargetHealthTracker uses default thresholds for nonpositive settings", "[target_health]") {
+    const int invalid = GENERATE(0, -1);
+    TargetHealthTracker tracker(SipHealthProbeSettings{.failure_threshold = invalid, .success_threshold = invalid});
+    const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
+    REQUIRE(tracker.discover_target(target));
+    REQUIRE(tracker.record_probe_result(target, false));
+    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kUnknown);
+    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
+    REQUIRE(tracker.record_probe_result(target, true));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
+    REQUIRE(tracker.record_probe_result(target, true));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kUp);
+}
+
+TEST_CASE("TargetHealthTracker applies custom thresholds", "[target_health]") {
+    TargetHealthTracker tracker(SipHealthProbeSettings{.failure_threshold = 1, .success_threshold = 3});
+    const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
+    REQUIRE(tracker.discover_target(target));
+    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
+    REQUIRE(tracker.record_probe_result(target, true));
+    REQUIRE(tracker.record_probe_result(target, true));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
+    REQUIRE(tracker.record_probe_result(target, true));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kUp);
+}
+
+TEST_CASE("Health monitoring uses the default interval for nonpositive settings", "[target_health]") {
+    const int invalid = GENERATE(0, -1);
+    RoutesStore routes;
+    REQUIRE(routes.set_snapshot(make_snapshot("default", 1, "192.0.2.1")));
+    std::chrono::steady_clock::time_point now;
+    std::size_t probes = 0;
+    TargetHealthMonitor monitor(
+        routes,
+        [&probes](const SipTarget&, const std::function<void(bool)>&) { ++probes; },
+        SipHealthProbeSettings{.interval_s = invalid},
+        [&now] { return now; });
+    monitor.poll();
+    CHECK(probes == 0);
+    now += std::chrono::seconds{SettingsDefaults::kHealthProbeIntervalSeconds - 1};
+    monitor.poll();
+    CHECK(probes == 0);
+    now += std::chrono::seconds{1};
+    monitor.poll();
+    CHECK(probes == 1);
+}
+
 TEST_CASE("TargetHealthTracker discovers targets in the unknown state", "[target_health]") {
     TargetHealthTracker tracker;
     const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
@@ -307,7 +391,7 @@ struct MonitorFixture {
         [this](const SipTarget& target, std::function<void(bool)> done) {
             probes_.emplace_back(target, std::move(done));
         },
-        kInterval,
+        SipHealthProbeSettings{.interval_s = static_cast<int>(kInterval.count())},
         [this] { return now_; }};
     SipTarget target_{.address_ = "192.0.2.1", .port_ = kTestPort};
 

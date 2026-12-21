@@ -36,6 +36,10 @@ constexpr int kInviteHardBurstCapacity = 40;
 constexpr int kRegistrationBurstCapacity = 10;
 constexpr double kRegistrationRequestsPerSecond = 5.0;
 constexpr int kRegistrationHardBurstCapacity = 20;
+constexpr int kHealthProbeIntervalSeconds = 30;
+constexpr int kHealthProbeTimeoutMs = 5000;
+constexpr int kHealthProbeFailureThreshold = 3;
+constexpr int kHealthProbeSuccessThreshold = 2;
 } // namespace SettingsDefaults
 
 struct LoggingSettings {
@@ -68,6 +72,13 @@ struct SipSourceRateLimitSettings {
     };
 };
 
+struct SipHealthProbeSettings {
+    int interval_s = SettingsDefaults::kHealthProbeIntervalSeconds;
+    int timeout_ms = SettingsDefaults::kHealthProbeTimeoutMs;
+    int failure_threshold = SettingsDefaults::kHealthProbeFailureThreshold;
+    int success_threshold = SettingsDefaults::kHealthProbeSuccessThreshold;
+};
+
 struct SipSettings {
     std::string address = "127.0.0.1";
     // Address advertised in rewritten SDP and Contact headers. Empty (the
@@ -85,6 +96,7 @@ struct SipSettings {
     int rtp_inactivity_timeout_s = SettingsDefaults::kRtpInactivityTimeoutSeconds;
     int max_hold_duration_s = SettingsDefaults::kMaxHoldDurationSeconds;
     SipSourceRateLimitSettings source_rate_limit;
+    SipHealthProbeSettings health_probe;
 };
 
 struct ControlPlaneSettings {

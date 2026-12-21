@@ -89,6 +89,26 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 | `[registrar]` | `max_expires_s` | `120` | Upper bound on a granted registration's expiry; also the default when a REGISTER specifies none. |
 | `[registrar]` | `binding_sweep_interval_s` | `60` | How often to drop registrations that expired without an explicit de-register. `0` disables sweeping. |
 
+## SIP target health monitoring
+
+The engine sends SIP OPTIONS to each distinct SIP route endpoint (address and port).
+Registered-user targets are excluded. Probes are staggered across endpoints, with at
+most one outstanding probe per endpoint. Any final SIP response counts as a success.
+A timeout or transaction failure counts as a failure. Targets start unknown and
+become down or up after the configured number of consecutive failures or successes.
+Opposite results reset the consecutive count. Health transitions are logged.
+
+The optional `[sip.health_probe]` section defaults to the following settings.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `interval_s` | `30` | Seconds between probe starts for an endpoint. |
+| `timeout_ms` | `5000` | Maximum wait for a final response, in milliseconds. A transaction may fail sooner. |
+| `failure_threshold` | `3` | Consecutive failures required to mark an endpoint down. |
+| `success_threshold` | `2` | Consecutive successes required to mark an endpoint up. |
+
+Zero or negative values use their corresponding defaults at runtime. Existing settings files inherit the defaults.
+
 ## REGISTER authentication lockout
 
 The registrar tracks failed REGISTER authentication in a sliding 60-second window.

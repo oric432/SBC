@@ -23,7 +23,7 @@ bool TargetHealthTracker::record_probe_result(const SipTarget& target, bool succ
         if (health.consecutive_successes_ < std::numeric_limits<std::size_t>::max()) {
             ++health.consecutive_successes_;
         }
-        if (health.consecutive_successes_ >= kTargetRecoveryThreshold) {
+        if (health.consecutive_successes_ >= success_threshold_) {
             health.state_ = TargetHealthState::kUp;
         }
     }
@@ -32,7 +32,7 @@ bool TargetHealthTracker::record_probe_result(const SipTarget& target, bool succ
         if (health.consecutive_failures_ < std::numeric_limits<std::size_t>::max()) {
             ++health.consecutive_failures_;
         }
-        if (health.consecutive_failures_ >= kTargetFailureThreshold) {
+        if (health.consecutive_failures_ >= failure_threshold_) {
             health.state_ = TargetHealthState::kDown;
         }
     }

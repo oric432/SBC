@@ -24,12 +24,15 @@ std::string_view health_name(TargetHealthState state) {
 TargetHealthMonitor::TargetHealthMonitor(
     RoutesStore& routes,
     std::function<void(const SipTarget&, std::function<void(bool)>)> send,
-    std::chrono::milliseconds interval,
+    const SipHealthProbeSettings& settings,
     std::function<std::chrono::steady_clock::time_point()> now)
     : routes_(routes)
     , send_(std::move(send))
-    , interval_(interval)
-    , now_(std::move(now)) {}
+    , interval_(
+          std::chrono::seconds{
+              settings.interval_s > 0 ? settings.interval_s : SettingsDefaults::kHealthProbeIntervalSeconds})
+    , now_(std::move(now))
+    , tracker_(settings) {}
 
 void TargetHealthMonitor::synchronize(std::chrono::steady_clock::time_point now) {
     auto snapshot = routes_.sip_targets_snapshot(snapshot_.generation_);
@@ -112,7 +115,7 @@ void TargetHealthMonitor::stop() {
     snapshot_ = {};
     due_.clear();
     pending_.clear();
-    tracker_ = {};
+    tracker_ = TargetHealthTracker{};
 }
 
 std::optional<TargetHealth> TargetHealthMonitor::health(const SipTarget& target) const {
