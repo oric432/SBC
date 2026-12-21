@@ -8,6 +8,8 @@
 #include <string_view>
 #include <utility>
 
+#include <pj/except.h>
+
 namespace SbcEngine {
 
 namespace {
@@ -153,6 +155,26 @@ ValidationResult validate_mandatory_headers(const pjsip_rx_data* request) {
             ValidationError{
                 .code_ = PJSIP_SC_BAD_REQUEST,
                 .message_ = "Rejecting SIP request missing Max-Forwards header",
+            });
+    }
+    return {};
+}
+
+ValidationResult validate_parse_errors(const pjsip_rx_data* request) {
+    if (pj_list_empty(&request->msg_info.parse_err) == 0) {
+        const auto& error = *request->msg_info.parse_err.next;
+        const auto header_name = error.hname.slen > 0 && error.hname.ptr != nullptr
+                                     ? std::string_view(error.hname.ptr, static_cast<std::size_t>(error.hname.slen))
+                                     : std::string_view("unknown");
+        return std::unexpected(
+            ValidationError{
+                .code_ = PJSIP_SC_BAD_REQUEST,
+                .message_ = std::format(
+                    "Rejecting SIP request with recovered parser errors: {} in header '{}' at line {}, column {}",
+                    pj_exception_id_name(error.except_code),
+                    header_name,
+                    error.line,
+                    error.col),
             });
     }
     return {};

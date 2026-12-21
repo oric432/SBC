@@ -69,6 +69,7 @@ bool SipIngressHandler::validate_request(pjsip_rx_data* request) {
         validate_header_count,
         validate_singleton_headers,
         validate_mandatory_headers,
+        validate_parse_errors,
         validate_cseq,
         validate_request_uri,
         validate_max_forwards,

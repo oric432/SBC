@@ -441,6 +441,7 @@ TEST_CASE("SIP ingress consumes requests that cannot be answered", "[sip][ingres
 
         pjsip_rx_data request{};
         request.tp_info.pool = pool.get();
+        pj_list_init(&request.msg_info.parse_err);
         REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &request) != nullptr);
         CHECK(stack.ingress_handler().on_rx_request(&request) == PJ_TRUE);
 
@@ -479,12 +480,14 @@ TEST_CASE("SIP ingress enforces the parsed request header limit", "[sip][ingress
     auto at_limit = wire + "\r\n";
     pjsip_rx_data allowed{};
     allowed.tp_info.pool = pool.get();
+    pj_list_init(&allowed.msg_info.parse_err);
     REQUIRE(pjsip_parse_rdata(at_limit.data(), at_limit.size(), &allowed) != nullptr);
     CHECK(stack.ingress_handler().on_rx_request(&allowed) == PJ_FALSE);
 
     wire += "X-Test: a\r\n\r\n";
     pjsip_rx_data over_limit{};
     over_limit.tp_info.pool = pool.get();
+    pj_list_init(&over_limit.msg_info.parse_err);
     REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &over_limit) != nullptr);
     CHECK(stack.ingress_handler().on_rx_request(&over_limit) == PJ_TRUE);
 }
@@ -526,6 +529,7 @@ TEST_CASE("SIP ingress rejects duplicate singleton headers and allows repeated V
         auto wire = std::format("{}{}\r\n\r\n", kRequest, extra_header);
         pjsip_rx_data request{};
         request.tp_info.pool = pool.get();
+        pj_list_init(&request.msg_info.parse_err);
         REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &request) != nullptr);
         const auto duplicate = std::string_view{duplicate_name};
         const auto result = validate_singleton_headers(&request);
@@ -561,6 +565,7 @@ TEST_CASE("SIP ingress validates CSeq before transaction lookup", "[sip][ingress
 
     pjsip_rx_data request{};
     request.tp_info.pool = pool.get();
+    pj_list_init(&request.msg_info.parse_err);
     std::ranges::copy("127.0.0.1", std::data(request.pkt_info.src_name));
     REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &request) != nullptr);
     auto* cseq = request.msg_info.cseq;
@@ -681,6 +686,29 @@ TEST_CASE_METHOD(IngressTest, "SIP ingress bounds rejection logging and reports 
     send_request(peer_, "Invalid SIP start line\r\n" + headers);
     REQUIRE(sink->last_formatted().size() == 4);
     CHECK(sink->last_formatted().back().contains("Invalid message/syntax error"));
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE_METHOD(IngressTest, "SIP ingress rejects recovered parser errors", "[sip][ingress]") {
+    const auto logger = Log::sip();
+    constexpr std::size_t kLogCapacity = 8;
+    const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(kLogCapacity);
+    logger->sinks().push_back(sink);
+    const auto detach_sink = [&logger](spdlog::sinks::sink*) { logger->sinks().pop_back(); };
+    const std::unique_ptr<spdlog::sinks::sink, decltype(detach_sink)> sink_guard(sink.get(), detach_sink);
+
+    send_invite("malformed-duplicate", "sip:bob@127.0.0.1", "Max-Forwards: 70\r\nMax-Forwards: invalid\r\n", "OPTIONS");
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    send_invite("malformed-expires", "sip:bob@127.0.0.1", "Max-Forwards: 70\r\nExpires: invalid\r\n", "OPTIONS");
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    CHECK(transaction_dispatches_ == 0);
+    const auto logs = sink->last_formatted();
+    REQUIRE(logs.size() == 1);
+    CHECK(logs.back().contains("PJSIP syntax error in header 'Max-Forwards' at line 9, column"));
+
+    send_invite("valid-expires", "sip:bob@127.0.0.1", "Max-Forwards: 70\r\nExpires: 120\r\n", "OPTIONS");
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
+    CHECK(transaction_dispatches_ == 1);
 }
 
 TEST_CASE_METHOD(IngressTest, "SIP ingress validates Max-Forwards without integer overflow", "[sip][ingress]") {
