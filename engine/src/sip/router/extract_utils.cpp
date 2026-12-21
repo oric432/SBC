@@ -34,7 +34,9 @@ bool ascii_iequals(std::string_view lhs, std::string_view rhs) {
     return true;
 }
 
-std::string raw_replaces_value(const pjsip_rx_data* rx_data) {
+} // namespace
+
+std::string extract_raw_header_value(const pjsip_rx_data* rx_data, std::string_view name) {
     if (rx_data == nullptr || rx_data->msg_info.msg_buf == nullptr || rx_data->msg_info.len <= 0) {
         return {};
     }
@@ -44,12 +46,15 @@ std::string raw_replaces_value(const pjsip_rx_data* rx_data) {
     bool found = false;
     bool first_line = true;
     while (!message.empty()) {
-        const std::size_t newline = message.find('\n');
-        std::string_view line = message.substr(0, newline);
-        if (!line.empty() && line.back() == '\r') {
-            line.remove_suffix(1);
+        const std::size_t newline = message.find_first_of("\r\n");
+        const std::string_view line = message.substr(0, newline);
+        message = newline == std::string_view::npos ? std::string_view{} : message.substr(newline);
+        if (message.starts_with("\r\n")) {
+            message.remove_prefix(2);
         }
-        message = newline == std::string_view::npos ? std::string_view{} : message.substr(newline + 1);
+        else if (!message.empty()) {
+            message.remove_prefix(1);
+        }
 
         if (first_line) {
             first_line = false;
@@ -58,9 +63,11 @@ std::string raw_replaces_value(const pjsip_rx_data* rx_data) {
         if (line.empty()) {
             break;
         }
-        if (found && (line.front() == ' ' || line.front() == '\t')) {
-            value.push_back(' ');
-            value.append(trim_lws(line));
+        if (line.front() == ' ' || line.front() == '\t') {
+            if (found) {
+                value.push_back(' ');
+                value.append(trim_lws(line));
+            }
             continue;
         }
         if (found) {
@@ -68,15 +75,13 @@ std::string raw_replaces_value(const pjsip_rx_data* rx_data) {
         }
 
         const std::size_t colon = line.find(':');
-        if (colon != std::string_view::npos && ascii_iequals(trim_lws(line.substr(0, colon)), kReplacesName)) {
+        if (colon != std::string_view::npos && ascii_iequals(trim_lws(line.substr(0, colon)), name)) {
             value.assign(trim_lws(line.substr(colon + 1)));
             found = true;
         }
     }
-    return value;
+    return std::string(trim_lws(value));
 }
-
-} // namespace
 
 std::string extract_source_address(const pjsip_rx_data* rdata) {
     if (rdata == nullptr) {
@@ -104,7 +109,7 @@ bool has_replaces_header(pjsip_rx_data* rx_data) {
 }
 
 bool replaces_has_single_dialog_tags(pjsip_rx_data* rx_data) {
-    const std::string value = raw_replaces_value(rx_data);
+    const std::string value = extract_raw_header_value(rx_data, kReplacesName);
     if (value.empty()) {
         return false;
     }

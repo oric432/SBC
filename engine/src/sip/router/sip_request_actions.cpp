@@ -238,19 +238,6 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
         return nullptr;
     }
 
-    // A missing Max-Forwards header defaults to unlimited (RFC 3261 §16.6.3
-    // treats it as absent-means-70 for proxies); only an explicit exhausted
-    // header must be rejected here. This is what stops a routing loop (e.g.
-    // this engine routing an INVITE back to itself) from spinning forever and
-    // exhausting sockets/ports: each hop's outbound leg carries a decremented
-    // value (see OfferAnswerActions::send_outbound_invite) and eventually lands
-    // back here at zero.
-    if (rx_data->msg_info.max_fwd != nullptr && rx_data->msg_info.max_fwd->ivalue == 0) {
-        Log::sip()->warn("[{}] Max-Forwards exhausted, rejecting to break routing loop", call_id);
-        respond_stateless(rx_data, PJSIP_SC_TOO_MANY_HOPS);
-        return nullptr;
-    }
-
     // This adapter currently supports initial INVITEs carrying an offer.
     if (extract_sdp(rx_data).empty()) {
         respond_stateless(rx_data, PJSIP_SC_BAD_REQUEST);

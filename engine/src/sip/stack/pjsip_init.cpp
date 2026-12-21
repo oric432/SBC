@@ -34,13 +34,16 @@ MessageRouter* active_router() {
     return g_active_stack != nullptr ? g_active_stack->router() : nullptr;
 }
 
-pj_bool_t on_rx_source_limit(pjsip_rx_data* request) {
-    if (const auto* router = active_router(); router != nullptr && router->is_register_locked_out(request)) {
-        // Consume locked REGISTERs before rate-limit accounting or transaction dispatch.
-        return PJ_TRUE;
-    }
-    return g_active_stack != nullptr ? g_active_stack->ingress_handler().on_rx_request(g_active_stack->endpt(), request)
+pj_bool_t on_rx_ingress(pjsip_rx_data* request) {
+    return g_active_stack != nullptr ? g_active_stack->ingress_handler().on_rx_request(request, active_router())
                                      : PJ_FALSE;
+}
+
+// NOLINTNEXTLINE(misc-const-correctness) — PJSIP callback signature
+void on_rx_dropped(pjsip_tp_dropped_data* data) {
+    if (g_active_stack != nullptr) {
+        g_active_stack->ingress_handler().on_rx_dropped(*data);
+    }
 }
 
 // Application module: forwards requests to the router, which decides whether
@@ -174,6 +177,11 @@ VoidResult PjsipStack::init(const PjsipConfig& config, const SipSourceRateLimitS
         return std::unexpected(pj_error("pjsip_endpt_create failed", status));
     }
 
+    status = pjsip_tpmgr_set_drop_data_cb(pjsip_endpt_get_tpmgr(endpt_), &on_rx_dropped);
+    if (status != PJ_SUCCESS) {
+        return std::unexpected(pj_error("pjsip_tpmgr_set_drop_data_cb failed", status));
+    }
+
     if (auto res = start_transport(config); !res) {
         return res;
     }
@@ -268,21 +276,19 @@ VoidResult PjsipStack::init(const PjsipConfig& config, const SipSourceRateLimitS
         return std::unexpected(pj_error("pjsip_endpt_add_capability failed", status));
     }
 
-    ingress_handler_ = SipIngressHandler(source_limits);
-
-    static std::string source_module_name = "mod-sbc-source-limit";
-    pj_bzero(&source_limit_module_, sizeof(source_limit_module_));
-    source_limit_module_ = {};
-    source_limit_module_.name = pj_str(source_module_name.data());
-    source_limit_module_.id = -1;
+    static std::string ingress_module_name = "mod-sbc-ingress";
+    pj_bzero(&ingress_module_, sizeof(ingress_module_));
+    ingress_module_.name = pj_str(ingress_module_name.data());
+    ingress_module_.id = -1;
     // PJSIP dispatches in ascending priority order so the guard can reject requests before transaction processing.
-    source_limit_module_.priority = PJSIP_MOD_PRIORITY_TSX_LAYER - 1;
-    source_limit_module_.on_rx_request = &on_rx_source_limit;
-    status = pjsip_endpt_register_module(endpt_, &source_limit_module_);
+    ingress_module_.priority = PJSIP_MOD_PRIORITY_TSX_LAYER - 1;
+    ingress_module_.on_rx_request = &on_rx_ingress;
+    status = pjsip_endpt_register_module(endpt_, &ingress_module_);
     if (status != PJ_SUCCESS) {
-        return std::unexpected(pj_error("source limit module registration failed", status));
+        return std::unexpected(pj_error("ingress module registration failed", status));
     }
 
+    ingress_handler_ = SipIngressHandler(endpt_, source_limits);
     health_probe_ = config.health_probe_;
     options_probe_.init(endpt_, &module_, config.own_contact_uri());
     initialized_ = true;
@@ -335,7 +341,7 @@ void PjsipStack::run(RoutesStore& routes) {
         if (router_ != nullptr) {
             router_->process_pending_media_events();
         }
-        ingress_handler_.log_source_limit_counts();
+        ingress_handler_.log_ingress_counts();
     }
     monitor.stop();
     options_probe_.shutdown();
@@ -360,11 +366,11 @@ void PjsipStack::shutdown() {
         g_active_stack = nullptr;
     }
 
+    ingress_handler_ = SipIngressHandler(nullptr, SipSourceRateLimitSettings{});
     if (endpt_ != nullptr) {
         pjsip_endpt_destroy(endpt_);
         endpt_ = nullptr;
     }
-    ingress_handler_ = SipIngressHandler(SipSourceRateLimitSettings{});
     pj_caching_pool_destroy(&caching_pool_);
     pj_shutdown();
 

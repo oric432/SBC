@@ -109,6 +109,27 @@ The optional `[sip.health_probe]` section defaults to the following settings.
 
 Zero or negative values use their corresponding defaults at runtime. Existing settings files inherit the defaults.
 
+## SIP source rate limits
+
+SIP ingress applies separate per-IP rate limits to INVITEs without a `To` tag and to REGISTER requests.
+Any INVITE with a nonempty `To` tag bypasses the limiter. Dialog validation happens later.
+Requests that match an existing server transaction also bypass the limiter.
+
+Each method tracks up to 4,096 regular sources plus 10 overflow sources. Overflow sources
+have independent token buckets with the same burst and refill settings as regular sources.
+If all overflow slots are occupied after any sweep, requests from additional new sources
+are silently dropped.
+
+A regular source that exceeds its soft limit receives `503 Service Unavailable` with
+`Retry-After` while its hard budget permits a response. Requests from overflow sources are
+silently dropped when either limit is exhausted.
+
+A bucket can be reclaimed after at least 10 minutes of inactivity, once both token balances
+would be full. While overflow exists, incoming traffic can trigger a sweep at most once per
+second. When regular slots become available, remaining overflow sources are promoted in
+unspecified order, regardless of relative activity. Promoted sources keep their current
+token balances.
+
 ## REGISTER authentication lockout
 
 The registrar tracks failed REGISTER authentication in a sliding 60-second window.

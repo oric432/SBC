@@ -33,9 +33,11 @@ failure_threshold = 3
 success_threshold = 2
 
 [sip.source_rate_limit]
-# Retry-After duration in seconds for throttled requests.
+# Each method can track 10 overflow sources. Additional new sources are silently dropped when those slots are full.
+# Retry-After duration in seconds for rate-limit 503 responses.
 retry_after_s = 1
 # IPv4 CIDRs that bypass INVITE and REGISTER rate limiting, e.g. ["192.0.2.0/24"].
+# Invalid entries and IPv6 CIDRs are ignored with a warning.
 # REGISTER authentication lockouts still apply to these sources.
 exempt_cidrs = []
 
