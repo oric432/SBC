@@ -11,6 +11,7 @@
 
 #include "sip/route_table/dial_pattern.hpp"
 #include "sip/route_table/routes_store.hpp"
+#include "sip/route_table/target_health_tracker.hpp"
 
 namespace SbcEngine {
 
@@ -60,6 +61,14 @@ Protocols::SipRouteSnapshot make_snapshot(std::string table_id, int version, std
                 .codec = std::nullopt}},
         });
     return snapshot;
+}
+
+TargetHealth require_health(const TargetHealthTracker& tracker, const SipTarget& target) {
+    if (const auto health = tracker.health(target)) {
+        return *health;
+    }
+    FAIL("Expected a discovered SIP target");
+    return {};
 }
 
 } // namespace
@@ -193,6 +202,96 @@ TEST_CASE("RoutesStore refreshes SIP targets for each valid snapshot", "[routes_
     const auto result = routes.set_snapshot(std::move(empty));
     REQUIRE(result);
     CHECK(routes.sip_targets() == std::unordered_set<SipTarget, SipTargetHash>{});
+}
+
+TEST_CASE("TargetHealthTracker discovers targets in the unknown state", "[target_health]") {
+    TargetHealthTracker tracker;
+    const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
+    CHECK_FALSE(tracker.health(target).has_value());
+    REQUIRE(tracker.discover_target(target));
+    const auto health = require_health(tracker, target);
+    CHECK(health.state_ == TargetHealthState::kUnknown);
+    CHECK(health.consecutive_successes_ == 0);
+    CHECK(health.consecutive_failures_ == 0);
+}
+
+TEST_CASE("TargetHealthTracker rejects results for undiscovered targets", "[target_health]") {
+    TargetHealthTracker tracker;
+    const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
+    const bool success = GENERATE(true, false);
+    CHECK_FALSE(tracker.record_probe_result(target, success));
+    CHECK_FALSE(tracker.health(target).has_value());
+    REQUIRE(tracker.discover_target(target));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kUnknown);
+}
+
+TEST_CASE("TargetHealthTracker applies hysteresis to established targets", "[target_health]") {
+    TargetHealthTracker tracker;
+    const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
+    REQUIRE(tracker.discover_target(target));
+    REQUIRE(tracker.record_probe_result(target, true));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kUnknown);
+    REQUIRE(tracker.record_probe_result(target, true));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kUp);
+    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kUp);
+    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kUp);
+    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
+    REQUIRE(tracker.record_probe_result(target, true));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
+    REQUIRE(tracker.record_probe_result(target, true));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kUp);
+}
+
+TEST_CASE("TargetHealthTracker marks an unknown target down after three failures", "[target_health]") {
+    TargetHealthTracker tracker;
+    const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
+    REQUIRE(tracker.discover_target(target));
+    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kUnknown);
+    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kUnknown);
+    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
+TEST_CASE("TargetHealthTracker resets consecutive counters after opposite results", "[target_health]") {
+    TargetHealthTracker tracker;
+    const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
+    REQUIRE(tracker.discover_target(target));
+    constexpr std::array kResults{true, false, true, false, true, false};
+    for (const bool success : kResults) {
+        REQUIRE(tracker.record_probe_result(target, success));
+        const auto health = require_health(tracker, target);
+        CHECK(health.state_ == TargetHealthState::kUnknown);
+        CHECK(health.consecutive_successes_ == (success ? std::size_t{1} : std::size_t{0}));
+        CHECK(health.consecutive_failures_ == (success ? std::size_t{0} : std::size_t{1}));
+    }
+}
+
+TEST_CASE("TargetHealthTracker maintains independent endpoint health", "[target_health]") {
+    constexpr int kAlternatePort = 5070;
+    TargetHealthTracker tracker;
+    const SipTarget first{.address_ = "192.0.2.1", .port_ = kTestPort};
+    const SipTarget second{.address_ = "192.0.2.1", .port_ = kAlternatePort};
+    const SipTarget third{.address_ = "192.0.2.2", .port_ = kTestPort};
+    REQUIRE(tracker.discover_target(first));
+    REQUIRE(tracker.discover_target(second));
+    REQUIRE(tracker.discover_target(third));
+    REQUIRE(tracker.record_probe_result(first, true));
+    REQUIRE(tracker.record_probe_result(second, false));
+    REQUIRE(tracker.record_probe_result(first, true));
+    REQUIRE(tracker.record_probe_result(second, false));
+    REQUIRE(tracker.record_probe_result(second, false));
+    CHECK_FALSE(tracker.discover_target(first));
+    CHECK(require_health(tracker, first).state_ == TargetHealthState::kUp);
+    CHECK(require_health(tracker, first).consecutive_successes_ == 2);
+    CHECK(require_health(tracker, second).state_ == TargetHealthState::kDown);
+    CHECK(require_health(tracker, second).consecutive_failures_ == 3);
+    CHECK(require_health(tracker, third).state_ == TargetHealthState::kUnknown);
 }
 
 TEST_CASE("RoutesStore applies the first snapshot unconditionally", "[routes_store]") {
