@@ -5,6 +5,16 @@ Guidance for coding agents (any LLM tool) working in the `engine` component of t
 ## Paths
 - All code for this component resides inside the `engine/` directory (relative to the workspace root). Treat this directory as the root for all engine-related changes.
 
+## External Libraries and Build Directory (MANDATORY)
+
+The `build/` directory is excluded by `.gitignore`. Local changes to dependency code inside it are therefore absent from commits and unavailable to other developers and CI. Fresh builds fetch clean dependencies, which can cause build failures, API/ABI mismatches, and inconsistent behavior between environments. All fixes must be reproducible from the tracked engine source and its declared dependencies.
+
+- NEVER modify third-party library source code, headers, or other dependency files, including vendored, downloaded, installed, and CMake-fetched dependencies.
+- NEVER manually create, modify, or patch code inside `build/` or any other build output directory. Standard build and configuration commands may generate and update build artifacts normally.
+- NEVER inject C or C++ code into external libraries through `CMakeLists.txt`, other CMake scripts, or build hooks. This includes generating replacement source files, patching dependency files during configuration or compilation, and adding injected sources or forced-include headers to dependency targets.
+- Apply fixes in engine-owned source code using the libraries' supported APIs and configuration options. If a fix requires changing a dependency itself, report the blocker to the user.
+- These restrictions apply throughout implementation, compilation, testing, and error resolution, and take precedence over the standard edit/fix workflow.
+
 ## Workflow Tips
 
 ### General Workflow
