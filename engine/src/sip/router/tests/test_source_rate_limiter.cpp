@@ -166,9 +166,9 @@ struct IngressTest {
         send_request(sender, request);
     }
 
-    void start_probe(std::chrono::milliseconds timeout = kTargetProbeTimeout) {
+    void start_probe(std::chrono::milliseconds timeout = kTargetProbeTimeout, std::string address = "127.0.0.1") {
         stack_.options_probe().send(
-            {.address_ = "127.0.0.1", .port_ = peer_.local_endpoint().port()},
+            {.address_ = std::move(address), .port_ = peer_.local_endpoint().port()},
             [this](bool success) { probe_results_.push_back(success); },
             timeout);
     }
@@ -178,6 +178,7 @@ struct IngressTest {
     void poll(std::chrono::milliseconds duration) {
         const auto deadline = std::chrono::steady_clock::now() + duration;
         while (std::chrono::steady_clock::now() < deadline) {
+            stack_.options_probe().poll();
             const pj_time_val timeout{.sec = 0, .msec = 10};
             REQUIRE(pjsip_endpt_handle_events(stack_.endpt(), &timeout) == PJ_SUCCESS);
         }
@@ -608,9 +609,31 @@ TEST_CASE_METHOD(IngressTest, "Outbound OPTIONS reports failed sends once", "[si
 TEST_CASE_METHOD(IngressTest, "Stack shutdown completes pending OPTIONS probes", "[sip][options-probe]") {
     start_probe();
     start_probe();
+    start_probe(kTargetProbeTimeout, "localhost");
     CHECK(probe_results_.empty());
     shutdown_stack();
-    CHECK(probe_results_ == std::vector<bool>{false, false});
+    CHECK(probe_results_ == std::vector<bool>{false, false, false});
+}
+
+TEST_CASE_METHOD(IngressTest, "Hostname OPTIONS resolves asynchronously", "[sip][options-probe]") {
+    start_probe(kTargetProbeTimeout, "localhost");
+    CHECK(receive_response(peer_).empty());
+    send_inbound_options();
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 "));
+    poll(200ms);
+    const auto request = receive_response(peer_);
+    REQUIRE(request.starts_with(std::format("OPTIONS sip:localhost:{} SIP/2.0", peer_.local_endpoint().port())));
+    reply_to_probe(request, "200 OK");
+    CHECK(probe_results_ == std::vector<bool>{true});
+}
+
+TEST_CASE_METHOD(IngressTest, "Hostname OPTIONS includes resolution in its deadline", "[sip][options-probe]") {
+    start_probe(1ms, "localhost");
+    send_inbound_options();
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 "));
+    poll(100ms);
+    CHECK(probe_results_ == std::vector<bool>{false});
+    CHECK(receive_response(peer_).empty());
 }
 
 } // namespace SbcEngine

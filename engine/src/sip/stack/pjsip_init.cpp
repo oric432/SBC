@@ -328,6 +328,7 @@ void PjsipStack::run(RoutesStore& routes) {
         health_probe_);
     running_ = true;
     while (running_) {
+        options_probe_.poll();
         monitor.poll();
         const pj_time_val timeout = {.sec = 0, .msec = kEventPollMs};
         pjsip_endpt_handle_events(endpt_, &timeout);

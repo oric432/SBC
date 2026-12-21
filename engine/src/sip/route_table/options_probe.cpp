@@ -3,11 +3,26 @@
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <span>
 #include <utility>
 
 #include "core/utils/log.hpp"
 
 namespace SbcEngine {
+
+namespace {
+
+void add_address(pjsip_server_addresses& addresses, const boost::asio::ip::udp::endpoint& endpoint) {
+    if (addresses.count == PJSIP_MAX_RESOLVED_ADDRESSES) {
+        return;
+    }
+    auto& entry = std::span{addresses.entry}.at(addresses.count++);
+    entry.type = endpoint.address().is_v4() ? PJSIP_TRANSPORT_UDP : PJSIP_TRANSPORT_UDP6;
+    entry.addr_len = static_cast<int>(endpoint.size());
+    pj_memcpy(&entry.addr, endpoint.data(), endpoint.size());
+}
+
+} // namespace
 
 void OptionsProbe::init(pjsip_endpoint* endpoint, pjsip_module* module, std::string identity) {
     endpoint_ = endpoint;
@@ -20,11 +35,90 @@ void OptionsProbe::send(
     std::function<void(bool)> completion,
     std::chrono::milliseconds timeout) {
     if (endpoint_ == nullptr || target.address_.empty() || target.port_ <= 0 ||
-        std::cmp_greater(target.port_, std::numeric_limits<std::uint16_t>::max()) || timeout <= std::chrono::milliseconds::zero()) {
+        std::cmp_greater(target.port_, std::numeric_limits<std::uint16_t>::max()) ||
+        timeout <= std::chrono::milliseconds::zero()) {
         completion(false);
         return;
     }
 
+    auto host = target.address_;
+    if (host.starts_with('[') && host.ends_with(']')) {
+        host = host.substr(1, host.size() - 2);
+    }
+    boost::system::error_code error;
+    const auto address = boost::asio::ip::make_address(host, error);
+    if (error) {
+        resolve(target, std::move(completion), timeout);
+        return;
+    }
+
+    pjsip_server_addresses addresses{};
+    add_address(addresses, {address, static_cast<unsigned short>(target.port_)});
+    send_resolved(target, addresses, std::move(completion), timeout);
+}
+
+void OptionsProbe::resolve(
+    const SipTarget& target,
+    std::function<void(bool)> completion,
+    std::chrono::milliseconds timeout) {
+    const auto resolution_id = next_resolution_id_++;
+    auto& pending = resolving_
+                        .try_emplace(
+                            resolution_id,
+                            PendingResolution{
+                                .resolver_ = boost::asio::ip::udp::resolver(dns_context_),
+                                .timer_ = boost::asio::steady_timer(dns_context_, timeout),
+                                .completion_ = std::move(completion),
+                            })
+                        .first->second;
+    const auto deadline = pending.timer_.expiry();
+    pending.timer_.async_wait([this, resolution_id](const boost::system::error_code& error) {
+        if (!error) {
+            const auto probe = resolving_.extract(resolution_id);
+            if (!probe.empty()) {
+                probe.mapped().resolver_.cancel();
+                probe.mapped().completion_(false);
+            }
+        }
+    });
+    pending.resolver_.async_resolve(
+        target.address_,
+        std::to_string(target.port_),
+        [this, resolution_id, target, deadline](
+            const boost::system::error_code& error,
+            const boost::asio::ip::udp::resolver::results_type& results) {
+            const auto probe = resolving_.extract(resolution_id);
+            if (probe.empty()) {
+                return;
+            }
+            const auto remaining =
+                std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+            if (error || remaining <= std::chrono::milliseconds::zero()) {
+                probe.mapped().completion_(false);
+                return;
+            }
+            pjsip_server_addresses addresses{};
+            for (const auto& result : results) {
+                add_address(addresses, result.endpoint());
+            }
+            if (addresses.count == 0) {
+                probe.mapped().completion_(false);
+                return;
+            }
+            send_resolved(target, addresses, std::move(probe.mapped().completion_), remaining);
+        });
+}
+
+void OptionsProbe::poll() {
+    dns_context_.restart();
+    dns_context_.poll();
+}
+
+void OptionsProbe::send_resolved(
+    const SipTarget& target,
+    const pjsip_server_addresses& addresses,
+    std::function<void(bool)> completion,
+    std::chrono::milliseconds timeout) {
     auto destination = target.address_.contains(':') && !target.address_.starts_with('[')
                            ? std::format("sip:[{}]:{}", target.address_, target.port_)
                            : std::format("sip:{}:{}", target.address_, target.port_);
@@ -46,6 +140,13 @@ void OptionsProbe::send(
         Log::sip()->warn("OPTIONS request creation failed ({})", status);
         completion(false);
         return;
+    }
+
+    // Supplying the destination addresses bypasses PJSIP's synchronous resolver.
+    request->dest_info.addr = addresses;
+    pj_strdup2(request->pool, &request->dest_info.name, target.address_.c_str());
+    for (auto& entry : std::span{request->dest_info.addr.entry}.first(addresses.count)) {
+        entry.name = request->dest_info.name;
     }
 
     pjsip_transaction* transaction = nullptr;
@@ -106,6 +207,11 @@ void OptionsProbe::complete(pjsip_transaction* transaction, bool success) {
 
 void OptionsProbe::shutdown() {
     endpoint_ = nullptr;
+    while (!resolving_.empty()) {
+        const auto probe = resolving_.extract(resolving_.begin());
+        probe.mapped().resolver_.cancel();
+        probe.mapped().completion_(false);
+    }
     while (!pending_.empty()) {
         pjsip_tsx_terminate(pending_.begin()->first, PJSIP_SC_SERVICE_UNAVAILABLE);
     }
