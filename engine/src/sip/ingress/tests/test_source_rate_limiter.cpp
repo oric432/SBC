@@ -1,8 +1,10 @@
-#include "sip/router/source_rate_limiter.hpp"
+#include "sip/ingress/source_rate_limiter.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string_view>
 
@@ -10,9 +12,12 @@
 #include <boost/asio/ip/udp.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/sinks/ringbuffer_sink.h>
 
+#include "core/utils/log.hpp"
 #include "sip/call/call_manager.hpp"
 #include "sip/call/i_call_event_sink.hpp"
+#include "sip/ingress/sip_request_validation.hpp"
 #include "sip/registrar/users_store.hpp"
 #include "sip/router/message_router.hpp"
 
@@ -113,25 +118,33 @@ struct IngressTest {
         manager_.purge_scheduled();
     }
 
-    void send_invite(std::string_view call_id) {
+    void send_invite(
+        std::string_view call_id,
+        std::string_view uri = "sip:bob@127.0.0.1",
+        std::string_view max_forwards = "Max-Forwards: 70\r\n",
+        std::string_view method = "INVITE") {
         const auto peer_port = peer_.local_endpoint().port();
         constexpr std::string_view kOffer =
             "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
             "m=audio 4000 RTP/AVP 0\r\n";
         const auto request = std::format(
-            "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n"
+            "{} {} SIP/2.0\r\n"
             "Via: SIP/2.0/UDP 127.0.0.1:{};branch=z9hG4bK-{};rport\r\n"
             "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
             "To: <sip:bob@127.0.0.1>\r\n"
             "Call-ID: {}\r\n"
-            "CSeq: 1 INVITE\r\n"
+            "CSeq: 1 {}\r\n"
             "Contact: <sip:alice@127.0.0.1:{}>\r\n"
-            "Max-Forwards: 70\r\n"
+            "{}"
             "Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{}",
+            method,
+            uri,
             peer_port,
             call_id,
             call_id,
+            method,
             peer_port,
+            max_forwards,
             kOffer.size(),
             kOffer);
         send_request(peer_, request);
@@ -141,7 +154,8 @@ struct IngressTest {
         boost::asio::ip::udp::socket& sender,
         std::string_view call_id,
         std::string_view to_user,
-        std::string_view authorization) {
+        std::string_view authorization,
+        std::string_view max_forwards = "Max-Forwards: 70\r\n") {
         const auto source = sender.local_endpoint();
         const auto request = std::format(
             "REGISTER sip:127.0.0.1 SIP/2.0\r\n"
@@ -150,13 +164,14 @@ struct IngressTest {
             "To: <sip:{}@127.0.0.1>\r\n"
             "Call-ID: {}\r\n"
             "CSeq: 1 REGISTER\r\n"
-            "Max-Forwards: 70\r\n"
+            "{}"
             "{}Content-Length: 0\r\n\r\n",
             source.address().to_string(),
             source.port(),
             call_id,
             to_user,
             call_id,
+            max_forwards,
             authorization);
         send_request(sender, request);
     }
@@ -180,7 +195,10 @@ struct IngressTest {
     boost::asio::ip::udp::socket peer_;
     CallStartCounter calls_;
 
-private:
+    void poll_ingress_logs(std::chrono::steady_clock::time_point now) {
+        stack_.ingress_handler().log_ingress_counts(now);
+    }
+
     void send_request(boost::asio::ip::udp::socket& sender, const std::string& request) {
         REQUIRE(
             sender.send_to(boost::asio::buffer(request), {boost::asio::ip::address_v4::loopback(), sip_port_}) ==
@@ -191,6 +209,7 @@ private:
         REQUIRE(events > 0);
     }
 
+private:
     std::string observer_name_ = "mod-test-transaction-observer";
     pjsip_module transaction_observer_{};
     PjsipStack stack_;
@@ -506,23 +525,422 @@ TEST_CASE("Source rate limiter applies limits outside valid IPv4 CIDRs", "[sip][
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("SIP ingress consumes requests that cannot be answered", "[sip][ingress]") {
+    const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
+    PjsipStack stack;
+    REQUIRE(stack.init(config));
+
+    constexpr std::array<std::string_view, 6> kHeaders{
+        "Via: SIP/2.0/UDP 127.0.0.1;branch=z9hG4bK-test\r\n",
+        "From: <sip:alice@127.0.0.1>;tag=caller\r\n",
+        "To: <sip:bob@127.0.0.1>\r\n",
+        "Call-ID: missing-header-test\r\n",
+        "CSeq: 1 OPTIONS\r\n",
+        "Max-Forwards: 70\r\n",
+    };
+    constexpr unsigned kPoolSize = 4096;
+    auto pool = std::unique_ptr<pj_pool_t, decltype(&pj_pool_release)>(
+        pjsip_endpt_create_pool(stack.endpt(), "missing-header-test", kPoolSize, kPoolSize),
+        &pj_pool_release);
+    REQUIRE(pool != nullptr);
+
+    for (const auto omitted : kHeaders) {
+        CAPTURE(omitted);
+        std::string wire = "OPTIONS sip:bob@127.0.0.1 SIP/2.0\r\n";
+        for (const auto header : kHeaders) {
+            if (header != omitted) {
+                wire += header;
+            }
+        }
+        wire += "Content-Length: 0\r\n\r\n";
+
+        pjsip_rx_data request{};
+        request.tp_info.pool = pool.get();
+        pj_list_init(&request.msg_info.parse_err);
+        REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &request) != nullptr);
+        CHECK(stack.ingress_handler().on_rx_request(&request) == PJ_TRUE);
+
+        if (omitted.starts_with("Via:")) {
+            request.msg_info.via = pjsip_via_hdr_create(pool.get());
+            CHECK(stack.ingress_handler().on_rx_request(&request) == PJ_TRUE);
+        }
+    }
+}
+
+TEST_CASE("SIP ingress enforces the parsed request header limit", "[sip][ingress]") {
+    const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
+    PjsipStack stack;
+    REQUIRE(stack.init(config));
+
+    constexpr unsigned kPoolSize = 4096;
+    auto pool = std::unique_ptr<pj_pool_t, decltype(&pj_pool_release)>(
+        pjsip_endpt_create_pool(stack.endpt(), "header-limit-test", kPoolSize, kPoolSize),
+        &pj_pool_release);
+    REQUIRE(pool != nullptr);
+
+    std::string wire = "OPTIONS sip:bob@127.0.0.1 SIP/2.0\r\n"
+                       "Via: SIP/2.0/UDP 127.0.0.1;branch=z9hG4bK-test\r\n"
+                       "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
+                       "To: <sip:bob@127.0.0.1>\r\n"
+                       "Call-ID: header-limit-test\r\n"
+                       "CSeq: 1 OPTIONS\r\n"
+                       "Max-Forwards: 70\r\n"
+                       "Content-Length: 0\r\n";
+    constexpr unsigned kBaseHeaderCount = 7;
+    constexpr unsigned kHeaderLimit = 64;
+    for (unsigned count = kBaseHeaderCount; count < kHeaderLimit; ++count) {
+        wire += "X-Test: a\r\n";
+    }
+
+    auto at_limit = wire + "\r\n";
+    pjsip_rx_data allowed{};
+    allowed.tp_info.pool = pool.get();
+    pj_list_init(&allowed.msg_info.parse_err);
+    REQUIRE(pjsip_parse_rdata(at_limit.data(), at_limit.size(), &allowed) != nullptr);
+    CHECK(stack.ingress_handler().on_rx_request(&allowed) == PJ_FALSE);
+
+    wire += "X-Test: a\r\n\r\n";
+    pjsip_rx_data over_limit{};
+    over_limit.tp_info.pool = pool.get();
+    pj_list_init(&over_limit.msg_info.parse_err);
+    REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &over_limit) != nullptr);
+    CHECK(stack.ingress_handler().on_rx_request(&over_limit) == PJ_TRUE);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("SIP ingress rejects duplicate singleton headers and allows repeated Via", "[sip][ingress]") {
+    const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
+    PjsipStack stack;
+    REQUIRE(stack.init(config));
+
+    constexpr unsigned kPoolSize = 4096;
+    auto pool = std::unique_ptr<pj_pool_t, decltype(&pj_pool_release)>(
+        pjsip_endpt_create_pool(stack.endpt(), "singleton-header-test", kPoolSize, kPoolSize),
+        &pj_pool_release);
+    REQUIRE(pool != nullptr);
+
+    constexpr std::string_view kRequest = "OPTIONS sip:bob@127.0.0.1 SIP/2.0\r\n"
+                                          "Via: SIP/2.0/UDP 127.0.0.1;branch=z9hG4bK-test\r\n"
+                                          "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
+                                          "To: <sip:bob@127.0.0.1>\r\n"
+                                          "Call-ID: singleton-header-test\r\n"
+                                          "CSeq: 1 OPTIONS\r\n"
+                                          "Max-Forwards: 70\r\n"
+                                          "Subject: test\r\n"
+                                          "Content-Length: 0\r\n";
+    constexpr std::array kCases{
+        std::pair{"i: other-id", "Call-ID"},
+        std::pair{"CSeq: 2 OPTIONS", "CSeq"},
+        std::pair{"f: <sip:alice@127.0.0.1>;tag=other", "From"},
+        std::pair{"t: <sip:bob@127.0.0.1>", "To"},
+        std::pair{"Max-Forwards: 69", "Max-Forwards"},
+        std::pair{"s: other subject", "Subject"},
+        std::pair{"Subject: other subject", "Subject"},
+        std::pair{"l: 0", "Content-Length"},
+        std::pair{"v: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-proxy", ""},
+    };
+    for (const auto& [extra_header, duplicate_name] : kCases) {
+        CAPTURE(extra_header);
+        auto wire = std::format("{}{}\r\n\r\n", kRequest, extra_header);
+        pjsip_rx_data request{};
+        request.tp_info.pool = pool.get();
+        pj_list_init(&request.msg_info.parse_err);
+        REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &request) != nullptr);
+        const auto duplicate = std::string_view{duplicate_name};
+        const auto result = validate_singleton_headers(&request);
+        REQUIRE(result.has_value() == duplicate.empty());
+        if (!result) {
+            CHECK(result.error().code_ == PJSIP_SC_NULL);
+            CHECK(result.error().message_ == std::format("Dropping SIP request with duplicate {} header", duplicate));
+        }
+        CHECK(stack.ingress_handler().on_rx_request(&request) == (duplicate.empty() ? PJ_FALSE : PJ_TRUE));
+    }
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("SIP ingress validates CSeq before transaction lookup", "[sip][ingress]") {
+    const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
+    PjsipStack stack;
+    REQUIRE(stack.init(config, {.exempt_cidrs = {"127.0.0.1/32"}}));
+
+    constexpr unsigned kPoolSize = 4096;
+    auto pool = std::unique_ptr<pj_pool_t, decltype(&pj_pool_release)>(
+        pjsip_endpt_create_pool(stack.endpt(), "cseq-test", kPoolSize, kPoolSize),
+        &pj_pool_release);
+    REQUIRE(pool != nullptr);
+
+    std::string wire = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n"
+                       "Via: SIP/2.0/UDP 127.0.0.1;branch=z9hG4bK-cseq\r\n"
+                       "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
+                       "To: <sip:bob@127.0.0.1>\r\n"
+                       "Call-ID: cseq-test\r\n"
+                       "CSeq: 2147483647 INVITE\r\n"
+                       "Max-Forwards: 70\r\n"
+                       "Content-Length: 0\r\n\r\n";
+
+    pjsip_rx_data request{};
+    request.tp_info.pool = pool.get();
+    pj_list_init(&request.msg_info.parse_err);
+    std::ranges::copy("127.0.0.1", std::data(request.pkt_info.src_name));
+    REQUIRE(pjsip_parse_rdata(wire.data(), wire.size(), &request) != nullptr);
+    auto* cseq = request.msg_info.cseq;
+    REQUIRE(cseq != nullptr);
+
+    // Building a transaction lookup key allocates from the receive pool.
+    const auto before_lookup = pj_pool_get_used_size(pool.get());
+    CHECK(stack.ingress_handler().on_rx_request(&request) == PJ_FALSE);
+    REQUIRE(pj_pool_get_used_size(pool.get()) > before_lookup);
+
+    const auto before_rejection = pj_pool_get_used_size(pool.get());
+    pjsip_method_set(&cseq->method, PJSIP_OPTIONS_METHOD);
+    CHECK(stack.ingress_handler().on_rx_request(&request) == PJ_TRUE);
+    CHECK(pj_pool_get_used_size(pool.get()) == before_rejection);
+
+    constexpr std::string_view kMaxSequence = "2147483647";
+    auto overflow_wire = wire;
+    overflow_wire.replace(overflow_wire.find(kMaxSequence), kMaxSequence.size(), "2147483648");
+    pjsip_rx_data overflow{};
+    overflow.tp_info.pool = pool.get();
+    pj_list_init(&overflow.msg_info.parse_err);
+    REQUIRE(pjsip_parse_rdata(overflow_wire.data(), overflow_wire.size(), &overflow) != nullptr);
+    CHECK(overflow.msg_info.cseq == nullptr);
+    const auto overflow_error = validate_parse_errors(&overflow);
+    REQUIRE_FALSE(overflow_error.has_value());
+    CHECK(overflow_error.error().message_.contains("in header 'CSeq' at line 6, column"));
+    CHECK(stack.ingress_handler().on_rx_request(&overflow) == PJ_TRUE);
+
+    auto malformed_wire = wire;
+    malformed_wire.insert(malformed_wire.find("Content-Length:"), "Expires: invalid\r\n");
+    pjsip_rx_data malformed{};
+    malformed.tp_info.pool = pool.get();
+    pj_list_init(&malformed.msg_info.parse_err);
+    REQUIRE(pjsip_parse_rdata(malformed_wire.data(), malformed_wire.size(), &malformed) != nullptr);
+    const auto malformed_error = validate_parse_errors(&malformed);
+    REQUIRE_FALSE(malformed_error.has_value());
+    CHECK(malformed_error.error().code_ == PJSIP_SC_BAD_REQUEST);
+    CHECK(malformed_error.error().message_.contains("in header 'Expires' at line 8, column"));
+    CHECK(stack.ingress_handler().on_rx_request(&malformed) == PJ_TRUE);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE_METHOD(IngressTest, "SIP ingress enforces the inbound message byte limit", "[sip][ingress]") {
+    constexpr std::size_t kLimit = 1500;
+    const auto logger = Log::sip();
+    constexpr std::size_t kLogCapacity = 8;
+    const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(kLogCapacity);
+    logger->sinks().push_back(sink);
+    const auto detach_sink = [&logger](spdlog::sinks::sink*) { logger->sinks().pop_back(); };
+    const std::unique_ptr<spdlog::sinks::sink, decltype(detach_sink)> sink_guard(sink.get(), detach_sink);
+
+    const auto prefix = std::format(
+        "OPTIONS sip:bob@127.0.0.1 SIP/2.0\r\n"
+        "Via: SIP/2.0/UDP 127.0.0.1:{};branch=z9hG4bK-size;rport\r\n"
+        "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
+        "To: <sip:bob@127.0.0.1>\r\n"
+        "Call-ID: size-test\r\n"
+        "CSeq: 1 OPTIONS\r\n"
+        "Max-Forwards: 70\r\n"
+        "Content-Length: 0\r\nX-Padding: ",
+        peer_.local_endpoint().port());
+    const auto make_message = [&](std::size_t size) {
+        return prefix + std::string(size - prefix.size() - 4, 'a') + "\r\n\r\n";
+    };
+    send_request(peer_, make_message(kLimit + 1));
+    CHECK(transaction_dispatches_ == 0);
+    CHECK(pjsip_tsx_layer_get_tsx_count() == 0);
+    CHECK(receive_response(peer_).empty());
+    const auto logs = sink->last_formatted();
+    REQUIRE(logs.size() == 1);
+    CHECK(logs.back().contains("exceeding the 1500-byte limit (1501 bytes)"));
+
+    send_request(peer_, make_message(kLimit - 1));
+    send_request(peer_, make_message(kLimit));
+    CHECK(transaction_dispatches_ == 2);
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
+}
+
+TEST_CASE_METHOD(IngressTest, "Oversized INVITE is dropped before transaction dispatch", "[sip][ingress]") {
+    constexpr std::size_t kPaddingBytes = 1500;
+    const auto headers = "Max-Forwards: 70\r\nX-Padding: " + std::string(kPaddingBytes, 'a') + "\r\n";
+    send_invite("oversized", "sip:bob@127.0.0.1", headers);
+    CHECK(receive_response(peer_).empty());
+    CHECK(transaction_dispatches_ == 0);
+    CHECK(pjsip_tsx_layer_get_tsx_count() == 0);
+    CHECK(calls_.started_ == 0);
+
+    send_invite("normal");
+    CHECK(transaction_dispatches_ == 1);
+    CHECK(calls_.started_ == 1);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE_METHOD(IngressTest, "SIP ingress bounds rejection logging and reports counts", "[sip][ingress]") {
+    REQUIRE(pj_log_get_level() == 0);
+    const auto logger = Log::sip();
+    constexpr std::size_t kLogCapacity = 8;
+    const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(kLogCapacity);
+    logger->sinks().push_back(sink);
+    const auto detach_sink = [&logger](spdlog::sinks::sink*) { logger->sinks().pop_back(); };
+    const std::unique_ptr<spdlog::sinks::sink, decltype(detach_sink)> sink_guard(sink.get(), detach_sink);
+
+    const std::string headers = "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
+                                "To: <sip:bob@127.0.0.1>\r\n"
+                                "Call-ID: malformed-test\r\n"
+                                "CSeq: 1 OPTIONS\r\n"
+                                "Content-Length: 0\r\n\r\n";
+    send_request(peer_, "\r\nOPTIONS sip:bob@127.0.0.1 SIP/2.0\r\n" + headers);
+    send_request(peer_, "Invalid SIP start line\r\n" + headers);
+
+    constexpr int kFloodCount = 20;
+    for (int attempt = 0; attempt < kFloodCount; ++attempt) {
+        send_request(peer_, "Invalid SIP start line\r\n" + headers);
+        send_invite("invalid", "sip:bob@127.0.0.1", "");
+        CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    poll_ingress_logs(now);
+    const auto logs = sink->last_formatted();
+    REQUIRE(logs.size() == 2);
+    CHECK(logs.at(0).contains("Missing required header(s)"));
+    CHECK(logs.at(1).contains("missing Max-Forwards"));
+    CHECK(transaction_dispatches_ == 0);
+    CHECK(receive_response(peer_).empty());
+
+    const auto next_window = now + 1min;
+    poll_ingress_logs(next_window);
+    REQUIRE(sink->last_formatted().size() == 3);
+    CHECK(sink->last_formatted().back().contains("validation=20, parser=22, failed responses=0"));
+
+    poll_ingress_logs(next_window + 1min);
+    CHECK(sink->last_formatted().size() == 3);
+    send_request(peer_, "Invalid SIP start line\r\n" + headers);
+    REQUIRE(sink->last_formatted().size() == 4);
+    CHECK(sink->last_formatted().back().contains("Invalid message/syntax error"));
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE_METHOD(IngressTest, "SIP ingress rejects recovered parser errors", "[sip][ingress]") {
+    const auto logger = Log::sip();
+    constexpr std::size_t kLogCapacity = 8;
+    const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(kLogCapacity);
+    logger->sinks().push_back(sink);
+    const auto detach_sink = [&logger](spdlog::sinks::sink*) { logger->sinks().pop_back(); };
+    const std::unique_ptr<spdlog::sinks::sink, decltype(detach_sink)> sink_guard(sink.get(), detach_sink);
+
+    send_invite("malformed-duplicate", "sip:bob@127.0.0.1", "Max-Forwards: 70\r\nMax-Forwards: invalid\r\n", "OPTIONS");
+    CHECK(receive_response(peer_).empty());
+    send_invite("malformed-expires", "sip:bob@127.0.0.1", "Max-Forwards: 70\r\nExpires: invalid\r\n", "OPTIONS");
+    CHECK(receive_response(peer_).empty());
+    CHECK(transaction_dispatches_ == 0);
+    const auto logs = sink->last_formatted();
+    REQUIRE(logs.size() == 1);
+    CHECK(logs.back().contains("Invalid message/syntax error"));
+
+    send_invite("valid-expires", "sip:bob@127.0.0.1", "Max-Forwards: 70\r\nExpires: 120\r\n", "OPTIONS");
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
+    CHECK(transaction_dispatches_ == 1);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE_METHOD(IngressTest, "SIP ingress validates Max-Forwards without integer overflow", "[sip][ingress]") {
+    for (const auto* value : {"256", "4294967296", "4294967297", "18446744073709551617"}) {
+        CAPTURE(value);
+        send_invite(value, "sip:bob@127.0.0.1", std::format("Max-Forwards: {}\r\n", value), "OPTIONS");
+        CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    }
+    CHECK(transaction_dispatches_ == 0);
+
+    for (const auto* value : {"0", "1", "255", "000000000000000000000255"}) {
+        CAPTURE(value);
+        send_invite(value, "sip:bob@127.0.0.1", std::format("Max-Forwards: {}\r\n", value), "OPTIONS");
+        CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
+    }
+    CHECK(transaction_dispatches_ == 4);
+
+    send_invite("folded-overflow", "sip:bob@127.0.0.1", "mAx-FoRwArDs :\r\n\t4294967296\r\n", "OPTIONS");
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    send_invite("folded-valid", "sip:bob@127.0.0.1", "mAx-FoRwArDs :\r\n\t255\r\n", "OPTIONS");
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
+    CHECK(transaction_dispatches_ == 5);
+}
+
+TEST_CASE_METHOD(IngressTest, "SIP ingress validates Request-URI host syntax", "[sip][ingress]") {
+    unsigned sequence = 0;
+    for (const auto* uri : {
+             "sip:bob@example..com",
+             "sip:bob@-bad.example",
+             "sip:bob@bad-.example",
+             "sip:bob@bad_example.com",
+             "sip:bob@.example.com",
+             "sip:bob@example.com..",
+             "sip:bob@example.123",
+             "sip:bob@example.1com",
+             "sip:bob@123",
+             "sip:bob@.",
+             "sip:bob@999.0.0.1",
+             "sip:bob@[2001:::1]",
+             "sips:bob@bad_example.com",
+         }) {
+        CAPTURE(uri);
+        send_invite(std::format("host-{}", ++sequence), uri, "Max-Forwards: 70\r\n", "OPTIONS");
+        CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    }
+    CHECK(transaction_dispatches_ == 0);
+
+    constexpr std::array kValidUris{
+        "sip:bob@example.com",
+        "sip:bob@localhost",
+        "sip:bob@3.example",
+        "sip:bob@A-b.Example9.",
+        "sip:bob@a",
+        "sip:bob@127.0.0.1",
+        "sip:bob@[2001:db8::1]",
+        "sip:bob@[::ffff:192.0.2.1]",
+        "sips:bob@example.com",
+    };
+    for (const auto* uri : kValidUris) {
+        CAPTURE(uri);
+        send_invite(std::format("host-{}", ++sequence), uri, "Max-Forwards: 70\r\n", "OPTIONS");
+        CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
+    }
+    CHECK(transaction_dispatches_ == kValidUris.size());
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
 TEST_CASE_METHOD(
     IngressTest,
-    "Ingress throttles new INVITEs before creating transactions or calls",
-    "[sip][rate-limiter]") {
-    send_invite("admitted");
+    "SIP ingress rejections do not create transactions or calls",
+    "[sip][ingress][rate-limiter]") {
+    send_invite("missing-max-forwards", "sip:bob@127.0.0.1", "");
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    send_invite("malformed-uri", "sip:bob@[2001:::1]");
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    send_invite("unsupported-uri", "tel:+15550100");
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 416 "));
+    constexpr std::string_view kExhaustedHops = "Max-Forwards: 0\r\n";
+    send_invite("exhausted-invite", "sip:bob@127.0.0.1", kExhaustedHops);
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 483 Too Many Hops"));
+    CHECK(transaction_dispatches_ == 0);
+    CHECK(pjsip_tsx_layer_get_tsx_count() == 0);
+    CHECK(calls_.started_ == 0);
+
+    send_invite("admitted", "sip:bob@127.0.0.1", "Max-Forwards: 1\r\n");
     REQUIRE(calls_.started_ == 1);
+
     const auto transaction_count = pjsip_tsx_layer_get_tsx_count();
     REQUIRE(transaction_count > 0);
     REQUIRE(receive_response(peer_).starts_with("SIP/2.0 100 "));
     REQUIRE(!receive_response(peer_).empty());
 
-    send_invite("admitted");
+    send_invite("admitted", "sip:bob@127.0.0.1", "Max-Forwards: 1\r\n");
     REQUIRE(!receive_response(peer_).empty());
     REQUIRE(transaction_dispatches_ == 2);
     for (const auto* call_id : {"throttled-first", "throttled-second"}) {
         send_invite(call_id);
         const auto response = receive_response(peer_);
+
         CHECK(response.starts_with("SIP/2.0 503 "));
         CHECK(response.contains(std::format("Retry-After: {}\r\n", kRetryAfter)));
         CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
@@ -532,15 +950,20 @@ TEST_CASE_METHOD(
 
     send_invite("dropped");
     CHECK(receive_response(peer_).empty());
+
     CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
     CHECK(calls_.started_ == 1);
     CHECK(transaction_dispatches_ == 2);
+    send_invite("exhausted-options", "sip:bob@127.0.0.1", kExhaustedHops, "OPTIONS");
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
+    CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
+    CHECK(calls_.started_ == 1);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
 TEST_CASE_METHOD(
     IngressTest,
-    "Ingress drops REGISTERs for a locked account before rate limiting",
+    "Ingress drops REGISTERs for a locked account before validation and rate limiting",
     "[sip][rate-limiter]") {
     const auto initial_transaction_count = pjsip_tsx_layer_get_tsx_count();
     constexpr int kFailuresUntilAccountLockout = 5;
@@ -550,6 +973,10 @@ TEST_CASE_METHOD(
     }
 
     send_register(peer_, "locked-digest", "alice", kBadDigest);
+    CHECK(receive_response(peer_).empty());
+    send_register(peer_, "locked-digest-missing-max-forwards", "alice", kBadDigest, "");
+    CHECK(receive_response(peer_).empty());
+    send_register(peer_, "locked-digest-exhausted-hops", "alice", kBadDigest, "Max-Forwards: 0\r\n");
     CHECK(receive_response(peer_).empty());
     send_register(peer_, "challenge-after-account-lockout", "alice", {});
     CHECK(receive_response(peer_).starts_with("SIP/2.0 401 "));
@@ -592,10 +1019,18 @@ TEST_CASE_METHOD(IngressTest, "Ingress drops all REGISTERs from a locked IP", "[
     CHECK(receive_response(ip_lockout_peer).empty());
     send_register(ip_lockout_peer, "digest-blocked-by-ip", "bob", kBadDigest);
     CHECK(receive_response(ip_lockout_peer).empty());
+    send_register(ip_lockout_peer, "missing-max-forwards-blocked-by-ip", "bob", {}, "");
+    CHECK(receive_response(ip_lockout_peer).empty());
+    send_register(ip_lockout_peer, "exhausted-hops-blocked-by-ip", "bob", {}, "Max-Forwards: 0\r\n");
+    CHECK(receive_response(ip_lockout_peer).empty());
     CHECK(transaction_dispatches_ == dispatches_before_locked_registers);
 
     boost::asio::ip::udp::socket other_peer(io_context_, {boost::asio::ip::make_address_v4("127.0.0.2"), 0});
     other_peer.non_blocking(true);
+    send_register(other_peer, "missing-max-forwards-from-unlocked-ip", "bob", {}, "");
+    CHECK(receive_response(other_peer).starts_with("SIP/2.0 400 "));
+    send_register(other_peer, "exhausted-hops-from-unlocked-ip", "bob", {}, "Max-Forwards: 0\r\n");
+    CHECK(receive_response(other_peer).starts_with("SIP/2.0 483 "));
     send_register(other_peer, "challenge-from-unlocked-ip", "bob", {});
     CHECK(receive_response(other_peer).starts_with("SIP/2.0 401 "));
     CHECK(pjsip_tsx_layer_get_tsx_count() == initial_transaction_count);

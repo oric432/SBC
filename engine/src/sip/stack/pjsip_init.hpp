@@ -8,7 +8,7 @@
 
 #include "core/settings.hpp"
 #include "core/utils/error.hpp"
-#include "sip/router/sip_ingress_handler.hpp"
+#include "sip/ingress/sip_ingress_handler.hpp"
 
 namespace SbcEngine {
 
@@ -99,8 +99,8 @@ private:
     pjsip_endpoint* endpt_ = nullptr;
     MessageRouter* router_ = nullptr;
     pjsip_module module_{};
-    pjsip_module source_limit_module_{};
-    SipIngressHandler ingress_handler_{SipSourceRateLimitSettings{}};
+    pjsip_module ingress_module_{};
+    SipIngressHandler ingress_handler_{nullptr, SipSourceRateLimitSettings{}};
 };
 
 } // namespace SbcEngine
