@@ -106,7 +106,9 @@ silently dropped when either limit is exhausted.
 
 A bucket can be reclaimed after at least 10 minutes of inactivity, once both token balances
 would be full. While overflow exists, incoming traffic can trigger a sweep at most once per
-second. An overflow source promoted to a regular slot keeps its current token balances.
+second. When regular slots become available, remaining overflow sources are promoted in
+unspecified order, regardless of relative activity. Promoted sources keep their current
+token balances.
 
 ## REGISTER authentication lockout
 
