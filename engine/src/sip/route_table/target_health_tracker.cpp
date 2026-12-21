@@ -8,6 +8,10 @@ bool TargetHealthTracker::discover_target(const SipTarget& target) {
     return targets_.try_emplace(target).second;
 }
 
+void TargetHealthTracker::remove_target(const SipTarget& target) {
+    targets_.erase(target);
+}
+
 bool TargetHealthTracker::record_probe_result(const SipTarget& target, bool success) {
     const auto entry = targets_.find(target);
     if (entry == targets_.end()) {

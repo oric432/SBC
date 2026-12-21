@@ -112,14 +112,15 @@ class RoutesStubServer:
     sends whatever snapshot was last set via `set_routes` as that connection's
     first message, matching the `WsEnvelope{type: "snapshot", routes_snapshot}`
     contract ControlPlaneClient parses (see src/protocols/ControlPlaneWs.hpp).
-    Nothing in this suite mutates routes after the engine connects. The stub
-    acknowledges engine events but does not push another control-plane event.
+    The stub also pushes route replacements to connected engines and acknowledges engine events.
     """
 
     def __init__(self) -> None:
         self._routes: list[RouteRule] = []
         self._users: list[SipUserFixture] = []
         self._events: list[dict[str, object]] = []
+        self._connections: set[socket.socket] = set()
+        self._version = 1
         self._lock = threading.Lock()
         self._events_received = threading.Condition(self._lock)
         stub = self
@@ -184,65 +185,20 @@ class RoutesStubServer:
                 self.request.sendall(response.encode())
 
                 with stub._lock:
-                    routes = stub._routes
-                    users = stub._users
-                envelope = {
-                    "type": "snapshot",
-                    "routes_snapshot": {
-                        "schema_version": 2,
-                        "table_id": "pytest-stub",
-                        "version": 1,
-                        "routes": [
-                            {
-                                "id": rule.id,
-                                "match": {
-                                    "dest_pattern": rule.dest_pattern,
-                                    "source_cidr": list(rule.source_cidr),
-                                    "source_user": rule.source_user,
-                                },
-                                "action": rule.action,
-                                "priority": rule.priority,
-                                "targets": [
-                                    {
-                                        "kind": target.kind,
-                                        "address": target.address,
-                                        "port": target.port,
-                                        "codec": target.codec,
-                                        **({"timeout_ms": target.timeout_ms} if target.timeout_ms is not None else {}),
-                                    }
-                                    for target in rule.targets
-                                ],
-                                "rewrite": {
-                                    **({"strip_prefix": rule.strip_prefix} if rule.strip_prefix is not None else {}),
-                                    **({"add_prefix": rule.add_prefix} if rule.add_prefix is not None else {}),
-                                },
-                            }
-                            for rule in routes
-                        ],
-                    },
-                    "users_snapshot": {
-                        "users": [
-                            {
-                                "username": user.username,
-                                "realm": user.realm,
-                                "ha1": user.ha1,
-                                "enabled": user.enabled,
-                            }
-                            for user in users
-                        ],
-                    },
-                }
-                self.request.sendall(_ws_text_frame(json.dumps(envelope).encode()))
+                    self.request.sendall(stub._snapshot_frame())
+                    stub._connections.add(self.request)
 
                 self.request.settimeout(None)
                 try:
                     while frame := self._read_ws_frame():
                         opcode, payload = frame
                         if opcode == 0x8:
-                            self.request.sendall(_ws_frame(payload, opcode=0x8))
+                            with stub._lock:
+                                self.request.sendall(_ws_frame(payload, opcode=0x8))
                             break
                         if opcode == 0x9:
-                            self.request.sendall(_ws_frame(payload, opcode=0xA))
+                            with stub._lock:
+                                self.request.sendall(_ws_frame(payload, opcode=0xA))
                             continue
                         if opcode != 0x1:
                             continue
@@ -269,9 +225,13 @@ class RoutesStubServer:
                         ack = json.dumps(
                             {"type": "ack", "success": True}, separators=(",", ":")
                         ).encode()
-                        self.request.sendall(_ws_text_frame(ack))
+                        with stub._lock:
+                            self.request.sendall(_ws_text_frame(ack))
                 except OSError:
                     pass
+                finally:
+                    with stub._lock:
+                        stub._connections.discard(self.request)
 
             def _read_http_request(self) -> bytes | None:
                 data = b""
@@ -298,6 +258,68 @@ class RoutesStubServer:
     def url(self) -> str:
         host, port = self._server.server_address
         return f"ws://{host}:{port}/ws/engine"
+
+    def _snapshot_frame(self) -> bytes:
+        routes = self._routes
+        users = self._users
+        envelope = {
+            "type": "snapshot",
+            "routes_snapshot": {
+                "schema_version": 2,
+                "table_id": "pytest-stub",
+                "version": self._version,
+                "routes": [
+                    {
+                        "id": rule.id,
+                        "match": {
+                            "dest_pattern": rule.dest_pattern,
+                            "source_cidr": list(rule.source_cidr),
+                            "source_user": rule.source_user,
+                        },
+                        "action": rule.action,
+                        "priority": rule.priority,
+                        "targets": [
+                            {
+                                "kind": target.kind,
+                                "address": target.address,
+                                "port": target.port,
+                                "codec": target.codec,
+                                **({"timeout_ms": target.timeout_ms} if target.timeout_ms is not None else {}),
+                            }
+                            for target in rule.targets
+                        ],
+                        "rewrite": {
+                            **({"strip_prefix": rule.strip_prefix} if rule.strip_prefix is not None else {}),
+                            **({"add_prefix": rule.add_prefix} if rule.add_prefix is not None else {}),
+                        },
+                    }
+                    for rule in routes
+                ],
+            },
+            "users_snapshot": {
+                "users": [
+                    {
+                        "username": user.username,
+                        "realm": user.realm,
+                        "ha1": user.ha1,
+                        "enabled": user.enabled,
+                    }
+                    for user in users
+                ],
+            },
+        }
+        return _ws_text_frame(json.dumps(envelope).encode())
+
+    def push_routes(self, routes: list[RouteRule]) -> None:
+        with self._lock:
+            self._routes = list(routes)
+            self._version += 1
+            frame = self._snapshot_frame()
+            for connection in self._connections.copy():
+                try:
+                    connection.sendall(frame)
+                except OSError:
+                    self._connections.discard(connection)
 
     def set_routes(self, routes: list[RouteRule]) -> None:
         with self._lock:

@@ -282,7 +282,7 @@ def start_sipp(
     args = [str(sipp_binary), "-sf", str(scenario)]
     if target is not None:
         args.append(target)
-    args += ["-i", local_ip, "-p", str(local_port), "-mp", str(media_port), "-m", str(calls), "-nostdin"]
+    args += ["-i", local_ip, "-p", str(local_port), "-mp", str(media_port), "-m", str(calls), "-nostdin", "-aa"]
     if rate is not None:
         args += ["-r", str(rate), "-l", str(calls), "-bind_local"]
     if not retransmit:

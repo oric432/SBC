@@ -27,6 +27,7 @@ struct TargetHealth {
 class TargetHealthTracker {
 public:
     [[nodiscard]] bool discover_target(const SipTarget& target);
+    void remove_target(const SipTarget& target);
     // Returns whether the result was recorded, regardless of probe outcome.
     [[nodiscard]] bool record_probe_result(const SipTarget& target, bool success);
     [[nodiscard]] std::optional<TargetHealth> health(const SipTarget& target) const;

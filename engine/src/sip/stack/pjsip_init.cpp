@@ -12,6 +12,7 @@
 #include <pjsip-ua/sip_xfer.h>
 
 #include "sip/router/message_router.hpp"
+#include "sip/route_table/target_health_monitor.hpp"
 #include "core/utils/log.hpp"
 #include "net/pj_status_error.hpp"
 
@@ -311,12 +312,16 @@ VoidResult PjsipStack::start_transport(const PjsipConfig& config) {
     return {};
 }
 
-void PjsipStack::run() {
+void PjsipStack::run(RoutesStore& routes) {
     if (!initialized_) {
         return;
     }
+    TargetHealthMonitor monitor(routes, [this](const SipTarget& target, std::function<void(bool)> completion) {
+        options_probe_.send(target, std::move(completion));
+    });
     running_ = true;
     while (running_) {
+        monitor.poll();
         const pj_time_val timeout = {.sec = 0, .msec = kEventPollMs};
         pjsip_endpt_handle_events(endpt_, &timeout);
         if (router_ != nullptr) {
@@ -324,6 +329,8 @@ void PjsipStack::run() {
         }
         ingress_handler_.log_source_limit_counts();
     }
+    monitor.stop();
+    options_probe_.shutdown();
 }
 
 void PjsipStack::stop() {

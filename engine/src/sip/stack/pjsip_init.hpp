@@ -70,7 +70,7 @@ public:
     VoidResult init(const PjsipConfig& config, const SipSourceRateLimitSettings& source_limits = {});
 
     // Drive the SIP event loop until stop() is called (blocking).
-    void run();
+    void run(RoutesStore& routes);
 
     // Ask run() to return. Only safe to call from the same thread that calls run()
     // (e.g. a signal handler installed via std::signal on that thread) -- it clears

@@ -6,6 +6,7 @@
 #include <optional>
 #include <shared_mutex>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "core/utils/error.hpp"
@@ -37,6 +38,11 @@ struct SipTargetHash {
     std::size_t operator()(const SipTarget& target) const noexcept;
 };
 
+struct SipTargetsSnapshot {
+    std::uint64_t generation_{};
+    std::unordered_map<SipTarget, std::uint64_t, SipTargetHash> targets_;
+};
+
 // Thread-safe in-memory holder for the current SIP routing table snapshot.
 // Populated once at startup from the control plane; a future stage may swap
 // set_snapshot() calls onto a refresh path (Redis, push update, ...) without
@@ -52,6 +58,7 @@ public:
 
     [[nodiscard]] int version() const;
     [[nodiscard]] std::optional<std::unordered_set<SipTarget, SipTargetHash>> sip_targets() const;
+    [[nodiscard]] std::optional<SipTargetsSnapshot> sip_targets_snapshot(std::uint64_t generation) const;
 
 private:
     struct PreparedSnapshot;
@@ -61,6 +68,7 @@ private:
     mutable std::shared_mutex mutex_;
     Protocols::SipRouteSnapshot snapshot_;
     std::shared_ptr<PreparedSnapshot> prepared_snapshot_;
+    std::uint64_t snapshot_generation_{};
 };
 
 } // namespace SbcEngine

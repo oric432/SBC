@@ -281,7 +281,7 @@ std::size_t SipTargetHash::operator()(const SipTarget& target) const noexcept {
 
 struct RoutesStore::PreparedSnapshot {
     std::vector<PreparedRule> rules_;
-    std::unordered_set<SipTarget, SipTargetHash> sip_targets_;
+    std::unordered_map<SipTarget, std::uint64_t, SipTargetHash> sip_targets_;
 };
 
 Result<std::shared_ptr<RoutesStore::PreparedSnapshot>> RoutesStore::prepare_snapshot(
@@ -345,7 +345,9 @@ Result<std::shared_ptr<RoutesStore::PreparedSnapshot>> RoutesStore::prepare_snap
         }
         for (const auto& target : rule.targets) {
             if (target.kind == Protocols::SipRouteTargetKind::kSip) {
-                prepared_snapshot->sip_targets_.insert(SipTarget{.address_ = target.address, .port_ = target.port});
+                prepared_snapshot->sip_targets_.try_emplace(
+                    SipTarget{.address_ = target.address, .port_ = target.port},
+                    0);
             }
         }
         prepared_snapshot->rules_.push_back(std::move(*prepared_rule));
@@ -363,6 +365,16 @@ VoidResult RoutesStore::set_snapshot(Protocols::SipRouteSnapshot snapshot) {
         return std::unexpected(prepared_snapshot.error());
     }
     const std::unique_lock lock(mutex_);
+    ++snapshot_generation_;
+    for (auto& [target, generation] : (*prepared_snapshot)->sip_targets_) {
+        generation = snapshot_generation_;
+        if (prepared_snapshot_) {
+            const auto previous = prepared_snapshot_->sip_targets_.find(target);
+            if (previous != prepared_snapshot_->sip_targets_.end()) {
+                generation = previous->second;
+            }
+        }
+    }
     snapshot_ = std::move(snapshot);
     prepared_snapshot_ = std::move(*prepared_snapshot);
     return {};
@@ -440,7 +452,23 @@ std::optional<std::unordered_set<SipTarget, SipTargetHash>> RoutesStore::sip_tar
     if (!prepared_snapshot_) {
         return std::nullopt;
     }
-    return prepared_snapshot_->sip_targets_;
+    std::unordered_set<SipTarget, SipTargetHash> result;
+    result.reserve(prepared_snapshot_->sip_targets_.size());
+    for (const auto& [target, generation] : prepared_snapshot_->sip_targets_) {
+        result.insert(target);
+    }
+    return result;
+}
+
+std::optional<SipTargetsSnapshot> RoutesStore::sip_targets_snapshot(std::uint64_t generation) const {
+    const std::shared_lock lock(mutex_);
+    if (!prepared_snapshot_ || snapshot_generation_ == generation) {
+        return std::nullopt;
+    }
+    return SipTargetsSnapshot{
+        .generation_ = snapshot_generation_,
+        .targets_ = prepared_snapshot_->sip_targets_,
+    };
 }
 
 int RoutesStore::version() const {

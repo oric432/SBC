@@ -12,6 +12,7 @@
 #include "sip/route_table/dial_pattern.hpp"
 #include "sip/route_table/routes_store.hpp"
 #include "sip/route_table/target_health_tracker.hpp"
+#include "sip/route_table/target_health_monitor.hpp"
 
 namespace SbcEngine {
 
@@ -292,6 +293,184 @@ TEST_CASE("TargetHealthTracker maintains independent endpoint health", "[target_
     CHECK(require_health(tracker, second).state_ == TargetHealthState::kDown);
     CHECK(require_health(tracker, second).consecutive_failures_ == 3);
     CHECK(require_health(tracker, third).state_ == TargetHealthState::kUnknown);
+}
+
+namespace {
+
+struct MonitorFixture {
+    static constexpr auto kInterval = std::chrono::seconds{2};
+    RoutesStore routes_;
+    std::chrono::steady_clock::time_point now_;
+    std::vector<std::pair<SipTarget, std::function<void(bool)>>> probes_;
+    TargetHealthMonitor monitor_{
+        routes_,
+        [this](const SipTarget& target, std::function<void(bool)> done) {
+            probes_.emplace_back(target, std::move(done));
+        },
+        kInterval,
+        [this] { return now_; }};
+    SipTarget target_{.address_ = "192.0.2.1", .port_ = kTestPort};
+
+    void apply_snapshot() {
+        REQUIRE(routes_.set_snapshot(make_snapshot("default", 1, target_.address_)));
+        monitor_.poll();
+    }
+
+    void advance(std::chrono::milliseconds elapsed) {
+        now_ += elapsed;
+        monitor_.poll();
+    }
+
+    void finish(std::size_t index, bool success) {
+        const auto done = std::move(probes_.at(index).second);
+        done(success);
+    }
+
+    TargetHealth health() const {
+        if (const auto value = monitor_.health(target_)) {
+            return *value;
+        }
+        FAIL("Expected a monitored SIP target");
+        return {};
+    }
+
+    void remove_targets() {
+        auto snapshot = make_snapshot("default", 1, target_.address_);
+        snapshot.routes.clear();
+        const auto result = routes_.set_snapshot(std::move(snapshot));
+        REQUIRE(result);
+        monitor_.poll();
+    }
+};
+
+} // namespace
+
+TEST_CASE_METHOD(
+    MonitorFixture,
+    "Health monitor respects due times and prevents overlapping probes",
+    "[target_health]") {
+    apply_snapshot();
+    CHECK(probes_.empty());
+    advance(kInterval / 2);
+    CHECK(probes_.empty());
+    advance(kInterval / 2);
+    REQUIRE(probes_.size() == 1);
+    advance(kInterval);
+    CHECK(probes_.size() == 1);
+    finish(0, true);
+    monitor_.poll();
+    REQUIRE(probes_.size() == 2);
+    finish(1, true);
+    CHECK(health().state_ == TargetHealthState::kUp);
+    advance(kInterval / 2);
+    CHECK(probes_.size() == 2);
+    advance(kInterval / 2);
+    CHECK(probes_.size() == 3);
+}
+
+TEST_CASE_METHOD(MonitorFixture, "Health monitor staggers and schedules targets independently", "[target_health]") {
+    auto snapshot = make_snapshot("default", 1, target_.address_);
+    auto other = snapshot.routes.front().targets.front();
+    other.address = "192.0.2.2";
+    snapshot.routes.front().targets.push_back(other);
+    const auto result = routes_.set_snapshot(std::move(snapshot));
+    REQUIRE(result);
+    monitor_.poll();
+    advance(kInterval / 2);
+    REQUIRE(probes_.size() == 1);
+    advance(kInterval / 2);
+    REQUIRE(probes_.size() == 2);
+    CHECK(probes_.at(0).first != probes_.at(1).first);
+    finish(1, true);
+    advance(kInterval);
+    REQUIRE(probes_.size() == 3);
+    CHECK(probes_.at(2).first == probes_.at(1).first);
+}
+
+TEST_CASE_METHOD(MonitorFixture, "Health monitor retains health and deadlines across snapshots", "[target_health]") {
+    apply_snapshot();
+    advance(kInterval);
+    REQUIRE(probes_.size() == 1);
+    finish(0, true);
+    advance(kInterval / 2);
+    apply_snapshot();
+    CHECK(health().consecutive_successes_ == 1);
+    CHECK(probes_.size() == 1);
+    advance(kInterval / 2);
+    REQUIRE(probes_.size() == 2);
+    finish(1, true);
+    CHECK(health().state_ == TargetHealthState::kUp);
+}
+
+TEST_CASE_METHOD(MonitorFixture, "Health monitor adds targets while preserving retained health", "[target_health]") {
+    apply_snapshot();
+    advance(kInterval);
+    REQUIRE(probes_.size() == 1);
+    finish(0, true);
+
+    auto snapshot = make_snapshot("default", 1, target_.address_);
+    auto other = snapshot.routes.front().targets.front();
+    other.address = "192.0.2.2";
+    snapshot.routes.front().targets.push_back(other);
+    const auto result = routes_.set_snapshot(std::move(snapshot));
+    REQUIRE(result);
+    monitor_.poll();
+    advance(kInterval / 2);
+    REQUIRE(probes_.size() == 2);
+    CHECK(probes_.at(1).first.address_ == other.address);
+    CHECK(health().consecutive_successes_ == 1);
+    finish(1, false);
+    advance(kInterval / 2);
+    REQUIRE(probes_.size() == 3);
+    CHECK(probes_.at(2).first == target_);
+}
+
+TEST_CASE_METHOD(MonitorFixture, "Health monitor ignores removed targets and stale re-add results", "[target_health]") {
+    apply_snapshot();
+    advance(kInterval);
+    REQUIRE(probes_.size() == 1);
+    remove_targets();
+    CHECK_FALSE(monitor_.health(target_));
+    advance(kInterval);
+    CHECK(probes_.size() == 1);
+    apply_snapshot();
+    advance(kInterval);
+    CHECK(probes_.size() == 1);
+    finish(0, true);
+    CHECK(health().consecutive_successes_ == 0);
+    monitor_.poll();
+    REQUIRE(probes_.size() == 2);
+    remove_targets();
+    finish(1, true);
+    CHECK_FALSE(monitor_.health(target_));
+    advance(kInterval);
+    CHECK(probes_.size() == 2);
+}
+
+TEST_CASE_METHOD(MonitorFixture, "Health monitor detects removal and re-add between polls", "[target_health]") {
+    apply_snapshot();
+    advance(kInterval);
+    REQUIRE(probes_.size() == 1);
+    auto empty = make_snapshot("default", 1, target_.address_);
+    empty.routes.clear();
+    const auto result = routes_.set_snapshot(std::move(empty));
+    REQUIRE(result);
+    REQUIRE(routes_.set_snapshot(make_snapshot("default", 1, target_.address_)));
+    finish(0, true);
+    CHECK(health().consecutive_successes_ == 0);
+    advance(kInterval);
+    REQUIRE(probes_.size() == 2);
+}
+
+TEST_CASE_METHOD(MonitorFixture, "Health monitor stops scheduling and ignores outstanding results", "[target_health]") {
+    apply_snapshot();
+    advance(kInterval);
+    REQUIRE(probes_.size() == 1);
+    monitor_.stop();
+    finish(0, true);
+    advance(kInterval);
+    CHECK(probes_.size() == 1);
+    CHECK_FALSE(monitor_.health(target_));
 }
 
 TEST_CASE("RoutesStore applies the first snapshot unconditionally", "[routes_store]") {

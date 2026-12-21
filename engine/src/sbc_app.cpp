@@ -168,7 +168,7 @@ void SbcApp::run() {
 
     Log::app()->info("SBC running: SIP on {}:{}", ctx_.config_.bind_ip_, ctx_.config_.sip_port_);
 
-    stack_.run(); // blocks until stop()
+    stack_.run(routes_store_); // blocks until stop()
 
     // Explicit call, not ~CallManager(): a destructor silently sending SIP
     // messages is a surprising side effect, not just a resource cleanup.

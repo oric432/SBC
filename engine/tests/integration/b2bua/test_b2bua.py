@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from ..conftest import RouteRule, RouteTarget, SipUserFixture
 from .conftest import PCAP_PATHS, fetch_control_plane_calls, start_sipp, stop_sipp
 from .scenarios import SCENARIOS
 
@@ -1305,6 +1306,42 @@ class _RawSipPeer:
             datagram = _SipDatagram(data.decode(errors="replace"), source)
             assert not predicate(datagram.text), f"unexpected SIP message:\n{datagram.text}"
             self._pending.append(datagram)
+
+    def register(self, user: SipUserFixture) -> None:
+        call_id = uuid.uuid4().hex
+        uri = f"sip:{user.realm}"
+        aor = f"sip:{user.username}@{user.realm}"
+
+        def send_register(cseq, authorization=None):
+            lines = [
+                f"REGISTER {uri} SIP/2.0",
+                f"Via: SIP/2.0/UDP {self._ip}:{self._port};branch=z9hG4bK-{uuid.uuid4().hex}",
+                f"From: <{aor}>;tag={call_id}",
+                f"To: <{aor}>",
+                f"Call-ID: {call_id}",
+                f"CSeq: {cseq} REGISTER",
+                f"Contact: <sip:{user.username}@{self._ip}:{self._port}>",
+                "Max-Forwards: 70",
+                "Expires: 120",
+                "Content-Length: 0",
+            ]
+            if authorization:
+                lines.append(f"Authorization: {authorization}")
+            self.send("\r\n".join(lines) + "\r\n\r\n")
+
+        send_register(1)
+        challenge = self.response("REGISTER", call_id, 401).text
+        nonce_match = re.search(r'nonce="([^"]+)"', _header_value(challenge, "WWW-Authenticate"))
+        assert nonce_match is not None
+        nonce = nonce_match.group(1)
+        ha2 = hashlib.md5(f"REGISTER:{uri}".encode()).hexdigest()
+        digest = hashlib.md5(f"{user.ha1}:{nonce}:{ha2}".encode()).hexdigest()
+        send_register(
+            2,
+            f'Digest username="{user.username}", realm="{user.realm}", nonce="{nonce}", '
+            f'uri="{uri}", response="{digest}", algorithm=MD5',
+        )
+        self.response("REGISTER", call_id, 200)
 
     def invite(
         self,
@@ -2654,3 +2691,89 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
         caller.response("BYE", dialog.call_id, 200)
         output, _ = sipp.communicate(timeout=5)
         assert sipp.returncode == 0, output
+
+
+@pytest.mark.slow
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"logging": {"level": "debug"}}], indirect=True)
+def test_route_target_health_monitor(sbc_engine, ports, routes_stub_server, initial_routes, registered_user):
+    interval = 30.0
+    peer = _RawSipPeer(ports.sbc_port)
+    registered = _RawSipPeer(ports.sbc_port)
+    replacement = _RawSipPeer(ports.sbc_port)
+    caller = _RawSipPeer(ports.sbc_port)
+    target = RouteTarget("sip", "127.0.0.1", peer._port)
+    registered_target = RouteTarget("registered", f"{registered_user.username}@{registered_user.realm}")
+    rules = [
+        RouteRule("probe-service", "service", 20, (target,)),
+        RouteRule("duplicate", "other", 20, (target,)),
+        RouteRule("registered", "registered", 20, (registered_target,)),
+    ]
+    seen = set()
+
+    def next_probe(endpoint=peer):
+        probe = endpoint._receive(
+            lambda message: _sip_method(message) == "OPTIONS" and _header_value(message, "Call-ID") not in seen,
+            timeout_s=interval + 8,
+        )
+        seen.add(_header_value(probe.text, "Call-ID"))
+        return probe
+
+    def assert_health(transition, start):
+        assert _wait_for_log(
+            sbc_engine, f"SIP target 127.0.0.1:{peer._port} health {transition}", start, timeout_s=8
+        ), sbc_engine.log_tail()
+
+    try:
+        registered.register(registered_user)
+        start = len(sbc_engine.log_lines)
+        routes_stub_server.push_routes(rules)
+        assert _wait_for_log(sbc_engine, "applied routing table", start)
+        first = next_probe()
+        first_time = time.monotonic()
+        peer.reply(first, 200, to_tag="probe")
+        second = next_probe()
+        assert interval - 1 <= time.monotonic() - first_time <= interval + 3
+        peer.reply(second, 200, to_tag="probe")
+        assert_health("unknown -> up", start)
+        registered.assert_no_request("OPTIONS")
+
+        # An invalid replacement must keep the current monitoring and routing.
+        start = len(sbc_engine.log_lines)
+        routes_stub_server.push_routes([RouteRule("invalid", "_[]", 20, (target,))])
+        assert _wait_for_log(sbc_engine, "rejected route snapshot", start)
+
+        # Leave three distinct transactions unanswered, including retransmissions.
+        for _ in range(3):
+            next_probe()
+        assert_health("up -> down", start)
+
+        start = len(sbc_engine.log_lines)
+        first_recovery = next_probe()
+        # Establish a normal call while the probe is outstanding.
+        call = _start_raw_call(caller, peer, confirm=True)
+        _end_call_from_caller(caller, peer, call.incoming, call.outgoing_call_id)
+        peer.reply(first_recovery, 200, to_tag="probe")
+        peer.reply(next_probe(), 503, to_tag="probe")
+        assert_health("down -> up", start)
+
+        start = len(sbc_engine.log_lines)
+        replacement_target = RouteTarget("sip", "127.0.0.1", replacement._port)
+        routes_stub_server.push_routes([RouteRule("replacement", "service", 20, (replacement_target,))])
+        assert _wait_for_log(sbc_engine, "applied routing table", start)
+        next_probe(replacement)
+        # The former target and the registered target have received no new probes.
+        peer._assert_no_message(
+            lambda message: _sip_method(message) == "OPTIONS" and _header_value(message, "Call-ID") not in seen,
+            timeout_s=0.2,
+        )
+        registered.assert_no_request("OPTIONS")
+
+        assert sbc_engine.process is not None
+        sbc_engine.process.terminate()
+        assert sbc_engine.process.wait(timeout=5) == 0, sbc_engine.log_tail()
+        assert _wait_for_log(sbc_engine, "SBC stopped", start)
+    finally:
+        routes_stub_server.set_routes(initial_routes)
+        for endpoint in (peer, registered, replacement, caller):
+            endpoint.close()
