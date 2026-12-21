@@ -3,6 +3,7 @@
 #include <optional>
 #include <shared_mutex>
 #include <string>
+#include <unordered_set>
 
 #include "protocols/sip_registrar.hpp"
 
@@ -31,6 +32,7 @@ public:
 private:
     mutable std::shared_mutex mutex_;
     Protocols::SipUserSnapshot snapshot_;
+    std::unordered_set<std::string> local_realms_;
 };
 
 } // namespace SbcEngine

@@ -37,6 +37,7 @@ void SbcApp::init() {
     registrar_config_.min_expires_s_ = settings.registrar.min_expires_s;
     registrar_config_.max_expires_s_ = settings.registrar.max_expires_s;
     registrar_config_.binding_sweep_interval_s_ = settings.registrar.binding_sweep_interval_s;
+    router_.set_register_lockouts(settings.registrar);
     const PjsipConfig config = init_pjsip(settings);
     init_pjmedia();
     start_asio_thread();

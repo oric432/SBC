@@ -2,7 +2,9 @@
 <!DOCTYPE scenario SYSTEM "sipp.dtd">
 <scenario name="{{ scenario_name }}">
   {% set aor_user = to_username | default(username) %}
-  <send{% if retry_after_s is not defined %} retrans="500"{% endif %}>
+  {% set silent = expect_silence | default(false) %}
+  {% set preauthenticated = authorization is defined %}
+  <send{% if retry_after_s is not defined and not silent %} retrans="500"{% endif %}>
     <![CDATA[
       REGISTER sip:{{ realm }} SIP/2.0
       Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
@@ -13,7 +15,8 @@
       Contact: <sip:{{ aor_user }}@[local_ip]:[local_port]>
       Max-Forwards: 70
       Expires: {{ expires }}
-      Content-Length: 0
+      {% if preauthenticated %}Authorization: {{ authorization }}
+      {% endif %}Content-Length: 0
     ]]>
   </send>
 
@@ -27,13 +30,26 @@
   <label id="dropped"/>
   <nop><action><log message="ingress result: timeout"/></action></nop>
   <label id="done"/>
+{% elif silent and not (authenticated_probe | default(false)) %}
+  <recv response="401" timeout="1000" ontimeout="done"/>
+  <label id="done"/>
+  <nop/>
+{% elif preauthenticated %}
+  <recv response="{{ expected_status }}" timeout="2000"/>
+{% elif challenge_only | default(false) %}
+  <recv response="401" timeout="2000"/>
 {% else %}
-  <recv response="401" auth="true"></recv>
+  <recv response="401" auth="true" timeout="2000"/>
 
-  <send retrans="500">
+  {% set replay_count = replays | default(0) %}
+  {% for attempt in range(1 + replay_count) %}
+  {% if attempt %}
+  <pause milliseconds="250"/>
+  {% endif %}
+  <send{% if not replay_count and not silent %} retrans="500"{% endif %}>
     <![CDATA[
       REGISTER sip:{{ realm }} SIP/2.0
-      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch={% if replay_count %}z9hG4bK-[pid]-[call_number]-register-auth{% else %}[branch]{% endif %}
       From: {{ username }} <sip:{{ username }}@{{ realm }}>;tag=[pid]SIPpTag00[call_number]
       To: {{ aor_user }} <sip:{{ aor_user }}@{{ realm }}>
       Call-ID: [call_id]
@@ -41,12 +57,21 @@
       Contact: <sip:{{ aor_user }}@[local_ip]:[local_port]>
       Max-Forwards: 70
       Expires: {{ expires }}
-      [authentication username={{ username }} password={{ password }}]
+      [authentication username={{ digest_username | default(username) }} password={{ password }}]
       Content-Length: 0
     ]]>
   </send>
 
-  <recv response="{{ expected_status }}"></recv>
+  {% if silent %}
+  <recv response="200" timeout="1000" ontimeout="done"/>
+  {% else %}
+  <recv response="{{ expected_status }}" timeout="2000"/>
+  {% endif %}
+  {% endfor %}
+  {% if silent %}
+  <label id="done"/>
+  <nop/>
+  {% endif %}
 {% endif %}
 
 </scenario>

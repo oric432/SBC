@@ -23,6 +23,8 @@ add_library(sip STATIC
     registrar/binding_store.cpp
     registrar/users_store.cpp
     registrar/registrar_actions.cpp
+    registrar/auth/register_authenticator.cpp
+    registrar/auth/register_auth_lockout_tracker.cpp
     sm/sm_runner.cpp
     sm/options_actions.cpp
     route_table/dial_pattern.cpp
@@ -36,6 +38,7 @@ target_link_libraries(sip PUBLIC
     third_party::pjsip
     third_party::boost_sml
     third_party::boost_asio
+    third_party::boost_multi_index
     third_party::boost_system
     third_party::glaze
 )

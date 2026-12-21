@@ -12,7 +12,7 @@
 #include "sip/call/pj_context.hpp"
 #include "sip/registrar/binding_store.hpp"
 #include "sip/registrar/i_registration_sink.hpp"
-#include "sip/registrar/users_store.hpp"
+#include "sip/registrar/auth/register_authenticator.hpp"
 
 namespace SbcEngine {
 
@@ -24,17 +24,7 @@ struct RegistrarConfig {
     int binding_sweep_interval_s_;
 };
 
-// Stateless REGISTER responder (the SBC's registrar role): digest-challenges
-// against UsersStore's credentials, applies the result to BindingStore, and
-// answers. Not tied to a call, like OptionsActions -- the router points it
-// at the current request before handling it.
-//
-// No SML machine: the challenge is stateless (a self-validating nonce) and
-// both request/response halves are independent transactions with no async
-// wait between them, unlike setup or dialog. A machine here would be
-// transition-table boilerplate around straight-line code -- a deliberate
-// deviation from the sm/ convention.
-//
+// Handles binding updates and responses for authenticated REGISTER requests.
 // Holds PjContext* (not pjsip_endpoint* directly) and reads ctx_->endpt_
 // lazily: MessageRouter -- and therefore this object -- is constructed in
 // SbcApp's member-init list, before SbcApp::init() populates ctx_.endpt_
@@ -49,7 +39,10 @@ class RegistrarActions {
 public:
     RegistrarActions(PjContext* ctx, UsersStore* users_store, BindingStore* binding_store, RegistrarConfig* config);
 
+    [[nodiscard]] bool is_locked_out(const pjsip_rx_data* rdata) const { return authenticator_.is_locked_out(rdata); }
+
     void handle(pjsip_rx_data* rdata);
+    void set_lockouts(const RegistrarSettings& settings) { authenticator_.set_lockouts(settings); }
     void set_registration_sink(IRegistrationSink* sink) { sink_ = sink; }
 
     // A single Asio timer requests periodic sweeps of BindingStore's expired
@@ -63,6 +56,7 @@ public:
         std::chrono::steady_clock::duration interval);
     void stop_binding_sweep_timer();
     void process_pending_binding_sweep();
+    void sweep_authentication(std::chrono::steady_clock::time_point now);
 
     // Whether a binding's state change is significant enough to mirror to
     // the control plane, rather than a plain refresh with nothing new to
@@ -80,21 +74,9 @@ public:
         std::chrono::steady_clock::time_point now);
 
 private:
-    // The To-header's host, if it's a domain UsersStore currently knows
-    // about (i.e. some enabled user's realm) -- else nullopt, in which case
-    // the caller responds 404 without ever touching auth.
-    [[nodiscard]] std::optional<std::string> local_domain(pjsip_rx_data* rdata) const;
-    // PJ_SUCCESS if authenticated. PJSIP_EAUTHNOAUTH means "send a challenge"
-    // (the caller does that); any other non-success is a rejection, with
-    // *status_code already filled in by pjsip.
-    static pj_status_t verify(pjsip_rx_data* rdata, const std::string& realm, int* status_code);
-    // The username the digest response actually authenticated, straight from
-    // the request's own Authorization header -- pjsip_auth_srv_verify() only
-    // proves the response matches some credential set named in that header,
-    // never that it matches the AOR the request is trying to register.
-    static std::optional<std::string> authenticated_username(pjsip_rx_data* rdata);
-    void send_challenge(pjsip_rx_data* rdata, const std::string& realm);
-    void process_registration(pjsip_rx_data* rdata, const std::string& realm, const std::string& to_user);
+    friend struct RegistrarActionsTestAccess;
+
+    void process_registration(pjsip_rx_data* rdata, const std::string& aor);
     // True (having sent 423 + Min-Expires) if some contact's requested expiry
     // is below config_->min_expires_s_. Expires: 0 (de-registration) is
     // exempt -- the floor doesn't apply to it.
@@ -120,7 +102,7 @@ private:
         const std::optional<std::string>& user_agent);
 
     PjContext* ctx_;
-    UsersStore* users_store_;
+    RegisterAuthenticator authenticator_;
     BindingStore* binding_store_;
     IRegistrationSink* sink_ = nullptr;
     RegistrarConfig* config_;
