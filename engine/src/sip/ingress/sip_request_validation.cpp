@@ -2,13 +2,17 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstddef>
 #include <format>
+#include <memory>
 #include <ranges>
 #include <string_view>
 #include <utility>
 
 #include <pj/except.h>
+
+#include "sip/router/extract_utils.hpp"
 
 namespace SbcEngine {
 
@@ -257,7 +261,16 @@ ValidationResult validate_request_uri(const pjsip_rx_data* request) {
 
 ValidationResult validate_max_forwards(const pjsip_rx_data* request) {
     constexpr unsigned kMaxForwards = 255;
-    const auto hops = request->msg_info.max_fwd->ivalue;
+    auto hops = request->msg_info.max_fwd->ivalue;
+    // PJSIP can truncate the original decimal value when parsing this header.
+    if (request->msg_info.msg_buf != nullptr && request->msg_info.len > 0) {
+        const auto value = extract_raw_header_value(request, "Max-Forwards");
+        const auto* end = std::to_address(value.cend());
+        const auto [ptr, error] = std::from_chars(value.data(), end, hops);
+        if (error != std::errc{} || ptr != end) {
+            hops = kMaxForwards + 1;
+        }
+    }
     if (hops > kMaxForwards) {
         return std::unexpected(
             ValidationError{

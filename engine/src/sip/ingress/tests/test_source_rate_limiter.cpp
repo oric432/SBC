@@ -702,7 +702,24 @@ TEST_CASE("SIP ingress validates CSeq before transaction lookup", "[sip][ingress
     pjsip_rx_data overflow{};
     overflow.tp_info.pool = pool.get();
     pj_list_init(&overflow.msg_info.parse_err);
-    CHECK(pjsip_parse_rdata(overflow_wire.data(), overflow_wire.size(), &overflow) == nullptr);
+    REQUIRE(pjsip_parse_rdata(overflow_wire.data(), overflow_wire.size(), &overflow) != nullptr);
+    CHECK(overflow.msg_info.cseq == nullptr);
+    const auto overflow_error = validate_parse_errors(&overflow);
+    REQUIRE_FALSE(overflow_error.has_value());
+    CHECK(overflow_error.error().message_.contains("in header 'CSeq' at line 6, column"));
+    CHECK(stack.ingress_handler().on_rx_request(&overflow) == PJ_TRUE);
+
+    auto malformed_wire = wire;
+    malformed_wire.insert(malformed_wire.find("Content-Length:"), "Expires: invalid\r\n");
+    pjsip_rx_data malformed{};
+    malformed.tp_info.pool = pool.get();
+    pj_list_init(&malformed.msg_info.parse_err);
+    REQUIRE(pjsip_parse_rdata(malformed_wire.data(), malformed_wire.size(), &malformed) != nullptr);
+    const auto malformed_error = validate_parse_errors(&malformed);
+    REQUIRE_FALSE(malformed_error.has_value());
+    CHECK(malformed_error.error().code_ == PJSIP_SC_BAD_REQUEST);
+    CHECK(malformed_error.error().message_.contains("in header 'Expires' at line 8, column"));
+    CHECK(stack.ingress_handler().on_rx_request(&malformed) == PJ_TRUE);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
@@ -813,19 +830,20 @@ TEST_CASE_METHOD(IngressTest, "SIP ingress rejects recovered parser errors", "[s
     const std::unique_ptr<spdlog::sinks::sink, decltype(detach_sink)> sink_guard(sink.get(), detach_sink);
 
     send_invite("malformed-duplicate", "sip:bob@127.0.0.1", "Max-Forwards: 70\r\nMax-Forwards: invalid\r\n", "OPTIONS");
-    CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    CHECK(receive_response(peer_).empty());
     send_invite("malformed-expires", "sip:bob@127.0.0.1", "Max-Forwards: 70\r\nExpires: invalid\r\n", "OPTIONS");
-    CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    CHECK(receive_response(peer_).empty());
     CHECK(transaction_dispatches_ == 0);
     const auto logs = sink->last_formatted();
     REQUIRE(logs.size() == 1);
-    CHECK(logs.back().contains("PJSIP syntax error in header 'Max-Forwards' at line 9, column"));
+    CHECK(logs.back().contains("Invalid message/syntax error"));
 
     send_invite("valid-expires", "sip:bob@127.0.0.1", "Max-Forwards: 70\r\nExpires: 120\r\n", "OPTIONS");
     CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
     CHECK(transaction_dispatches_ == 1);
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
 TEST_CASE_METHOD(IngressTest, "SIP ingress validates Max-Forwards without integer overflow", "[sip][ingress]") {
     for (const auto* value : {"256", "4294967296", "4294967297", "18446744073709551617"}) {
         CAPTURE(value);
@@ -840,6 +858,12 @@ TEST_CASE_METHOD(IngressTest, "SIP ingress validates Max-Forwards without intege
         CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
     }
     CHECK(transaction_dispatches_ == 4);
+
+    send_invite("folded-overflow", "sip:bob@127.0.0.1", "mAx-FoRwArDs :\r\n\t4294967296\r\n", "OPTIONS");
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    send_invite("folded-valid", "sip:bob@127.0.0.1", "mAx-FoRwArDs :\r\n\t255\r\n", "OPTIONS");
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
+    CHECK(transaction_dispatches_ == 5);
 }
 
 TEST_CASE_METHOD(IngressTest, "SIP ingress validates Request-URI host syntax", "[sip][ingress]") {
