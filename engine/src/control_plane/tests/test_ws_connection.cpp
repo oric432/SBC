@@ -13,6 +13,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -296,6 +297,74 @@ TEST_CASE("WsConnection forwards a failed acknowledgement", "[ws_connection]") {
     server_thread.join();
 
     CHECK(recorder.messages_ == std::vector<std::string>{R"({"type":"ack","success":false})"});
+}
+
+TEST_CASE("ControlPlaneClient refreshes SIP targets from pushed snapshots", "[control_plane_client]") {
+    const auto port = std::stoi(unused_port());
+    std::atomic<bool> server_ready = false;
+    std::atomic<bool> stop_server = false;
+    std::thread server_thread([&] {
+        glz::http_server server;
+        const auto websocket = std::make_shared<glz::websocket_server>();
+        websocket->on_open([](const auto& connection, const glz::request&) {
+            connection->send_text(
+                R"({"type":"snapshot","seq":1,"routes_snapshot":{"schema_version":2,"table_id":"test","version":1,"routes":[{"id":"first","match":{"dest_pattern":"_.","source_cidr":[]},"action":"route","priority":1,"targets":[{"kind":"sip","address":"192.0.2.1","port":5060},{"kind":"registered","address":"alice","port":0}],"rewrite":{}}]}})");
+        });
+        websocket->on_message([](const auto& connection, std::string_view, glz::ws_opcode opcode) {
+            if (opcode == glz::ws_opcode::text) {
+                connection->send_text(
+                    R"({"type":"snapshot","seq":2,"routes_snapshot":{"schema_version":2,"table_id":"test","version":2,"routes":[{"id":"replacement","match":{"dest_pattern":"_.","source_cidr":[]},"action":"route","priority":1,"targets":[{"kind":"sip","address":"192.0.2.2","port":5070}],"rewrite":{}}]}})");
+                connection->send_text(R"({"type":"ack","success":true})");
+            }
+        });
+        server.websocket("/", websocket);
+        server.bind(static_cast<std::uint16_t>(port));
+        server.start();
+        server_ready = true;
+        while (!stop_server) {
+            std::this_thread::yield();
+        }
+        server.stop();
+    });
+    while (!server_ready) {
+        std::this_thread::yield();
+    }
+
+    Asio::io_context ioc;
+    RoutesStore routes_store;
+    UsersStore users_store;
+    const auto client = std::make_shared<ControlPlaneClient>(
+        ioc.get_executor(),
+        ControlPlaneClientConfig{
+            .endpoint_ = {.host_ = "127.0.0.1", .port_ = std::to_string(port), .target_ = "/"},
+            .connect_timeout_ = kConnectTimeout,
+            .retry_interval_ = std::chrono::seconds{1},
+        },
+        &routes_store,
+        &users_store);
+    client->start();
+    ioc.run_for(kConnectTimeout);
+    const auto initial_targets = routes_store.sip_targets();
+
+    client->send_call_started(Protocols::CallStarted{});
+    ioc.restart();
+    ioc.run_for(kConnectTimeout);
+    const auto replacement_targets = routes_store.sip_targets();
+
+    client->stop();
+    ioc.restart();
+    ioc.run();
+    stop_server = true;
+    server_thread.join();
+
+    constexpr int kInitialPort = 5060;
+    constexpr int kReplacementPort = 5070;
+    CHECK(
+        initial_targets ==
+        std::unordered_set<SipTarget, SipTargetHash>{{.address_ = "192.0.2.1", .port_ = kInitialPort}});
+    CHECK(
+        replacement_targets ==
+        std::unordered_set<SipTarget, SipTargetHash>{{.address_ = "192.0.2.2", .port_ = kReplacementPort}});
 }
 
 TEST_CASE("ControlPlaneClient reconnects when an acknowledgement times out", "[control_plane_client]") {

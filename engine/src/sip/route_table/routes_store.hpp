@@ -1,10 +1,12 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <shared_mutex>
 #include <string>
+#include <unordered_set>
 
 #include "core/utils/error.hpp"
 #include "protocols/sip_routes.hpp"
@@ -24,6 +26,17 @@ struct RouteQuery {
     std::optional<std::string> source_user_;
 };
 
+struct SipTarget {
+    std::string address_;
+    int port_{};
+
+    bool operator==(const SipTarget&) const = default;
+};
+
+struct SipTargetHash {
+    std::size_t operator()(const SipTarget& target) const noexcept;
+};
+
 // Thread-safe in-memory holder for the current SIP routing table snapshot.
 // Populated once at startup from the control plane; a future stage may swap
 // set_snapshot() calls onto a refresh path (Redis, push update, ...) without
@@ -38,6 +51,7 @@ public:
     [[nodiscard]] RouteDecision decide(const RouteQuery& query) const;
 
     [[nodiscard]] int version() const;
+    [[nodiscard]] std::optional<std::unordered_set<SipTarget, SipTargetHash>> sip_targets() const;
 
 private:
     struct PreparedSnapshot;

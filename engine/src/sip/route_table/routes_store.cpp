@@ -8,6 +8,7 @@
 #include <unordered_set>
 #include <utility>
 #include <boost/asio/ip/address.hpp>
+#include <boost/container_hash/hash.hpp>
 
 #include "sip/route_table/dial_pattern.hpp"
 
@@ -271,8 +272,16 @@ struct SourceRank {
 
 } // namespace
 
+std::size_t SipTargetHash::operator()(const SipTarget& target) const noexcept {
+    std::size_t seed = 0;
+    boost::hash_combine(seed, target.address_);
+    boost::hash_combine(seed, target.port_);
+    return seed;
+}
+
 struct RoutesStore::PreparedSnapshot {
     std::vector<PreparedRule> rules_;
+    std::unordered_set<SipTarget, SipTargetHash> sip_targets_;
 };
 
 Result<std::shared_ptr<RoutesStore::PreparedSnapshot>> RoutesStore::prepare_snapshot(
@@ -333,6 +342,11 @@ Result<std::shared_ptr<RoutesStore::PreparedSnapshot>> RoutesStore::prepare_snap
         auto prepared_rule = prepare_rule(rule);
         if (!prepared_rule) {
             return std::unexpected(prepared_rule.error());
+        }
+        for (const auto& target : rule.targets) {
+            if (target.kind == Protocols::SipRouteTargetKind::kSip) {
+                prepared_snapshot->sip_targets_.insert(SipTarget{.address_ = target.address, .port_ = target.port});
+            }
         }
         prepared_snapshot->rules_.push_back(std::move(*prepared_rule));
     }
@@ -419,6 +433,14 @@ RouteDecision RoutesStore::decide(const RouteQuery& query) const {
                                                                         : RouteDecision::Kind::kReject,
         .rule_ = *best_rule,
     };
+}
+
+std::optional<std::unordered_set<SipTarget, SipTargetHash>> RoutesStore::sip_targets() const {
+    const std::shared_lock lock(mutex_);
+    if (!prepared_snapshot_) {
+        return std::nullopt;
+    }
+    return prepared_snapshot_->sip_targets_;
 }
 
 int RoutesStore::version() const {
