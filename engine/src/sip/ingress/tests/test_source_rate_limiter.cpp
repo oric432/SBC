@@ -699,6 +699,48 @@ TEST_CASE_METHOD(IngressTest, "SIP ingress validates Max-Forwards without intege
     CHECK(transaction_dispatches_ == 4);
 }
 
+TEST_CASE_METHOD(IngressTest, "SIP ingress validates Request-URI host syntax", "[sip][ingress]") {
+    unsigned sequence = 0;
+    for (const auto* uri : {
+             "sip:bob@example..com",
+             "sip:bob@-bad.example",
+             "sip:bob@bad-.example",
+             "sip:bob@bad_example.com",
+             "sip:bob@.example.com",
+             "sip:bob@example.com..",
+             "sip:bob@example.123",
+             "sip:bob@example.1com",
+             "sip:bob@123",
+             "sip:bob@.",
+             "sip:bob@999.0.0.1",
+             "sip:bob@[2001:::1]",
+             "sips:bob@bad_example.com",
+         }) {
+        CAPTURE(uri);
+        send_invite(std::format("host-{}", ++sequence), uri, "Max-Forwards: 70\r\n", "OPTIONS");
+        CHECK(receive_response(peer_).starts_with("SIP/2.0 400 "));
+    }
+    CHECK(transaction_dispatches_ == 0);
+
+    constexpr std::array kValidUris{
+        "sip:bob@example.com",
+        "sip:bob@localhost",
+        "sip:bob@3.example",
+        "sip:bob@A-b.Example9.",
+        "sip:bob@a",
+        "sip:bob@127.0.0.1",
+        "sip:bob@[2001:db8::1]",
+        "sip:bob@[::ffff:192.0.2.1]",
+        "sips:bob@example.com",
+    };
+    for (const auto* uri : kValidUris) {
+        CAPTURE(uri);
+        send_invite(std::format("host-{}", ++sequence), uri, "Max-Forwards: 70\r\n", "OPTIONS");
+        CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
+    }
+    CHECK(transaction_dispatches_ == kValidUris.size());
+}
+
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
 TEST_CASE_METHOD(
     IngressTest,

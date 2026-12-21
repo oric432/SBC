@@ -1,8 +1,10 @@
 #include "sip_request_validation.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <format>
+#include <ranges>
 #include <string_view>
 #include <utility>
 
@@ -12,6 +14,33 @@ namespace {
 
 constexpr int kMaxInboundMessageBytes = 1500;
 constexpr unsigned kMaxRequestHeaders = 64;
+
+bool is_valid_hostname(std::string_view host) {
+    constexpr auto kIsAlpha = [](char character) {
+        return (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z');
+    };
+    constexpr auto kIsLabelCharacter = [kIsAlpha](char character) {
+        return kIsAlpha(character) || (character >= '0' && character <= '9') || character == '-';
+    };
+    if (host.ends_with('.')) {
+        host.remove_suffix(1);
+    }
+    if (host.empty()) {
+        return false;
+    }
+
+    for (const auto part : host | std::views::split('.')) {
+        const std::string_view label(part);
+        if (label.empty() || label.starts_with('-') || label.ends_with('-') ||
+            !std::ranges::all_of(label, kIsLabelCharacter)) {
+            return false;
+        }
+    }
+
+    const auto last_dot = host.rfind('.');
+    const auto top_label = host.substr(last_dot == std::string_view::npos ? 0 : last_dot + 1);
+    return kIsAlpha(top_label.front());
+}
 
 } // namespace
 
@@ -174,8 +203,9 @@ ValidationResult validate_request_uri(const pjsip_rx_data* request) {
     const std::string_view host_view(host.ptr, static_cast<std::size_t>(host.slen));
     // PJSIP's parsed host points immediately after the opening bracket in the receive buffer.
     const bool bracketed = host.ptr[-1] == '['; // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    const bool is_ipv6 = bracketed || host_view.contains(':');
     pj_in6_addr ipv6_address{};
-    if ((bracketed || host_view.contains(':')) && pj_inet_pton(pj_AF_INET6(), &host, &ipv6_address) != PJ_SUCCESS) {
+    if (is_ipv6 && pj_inet_pton(pj_AF_INET6(), &host, &ipv6_address) != PJ_SUCCESS) {
         return std::unexpected(
             ValidationError{
                 .code_ = PJSIP_SC_BAD_REQUEST,
@@ -184,12 +214,20 @@ ValidationResult validate_request_uri(const pjsip_rx_data* request) {
     }
 
     pj_in_addr ipv4_address{};
-    if (host_view.contains('.') && host_view.find_first_not_of("0123456789.") == std::string_view::npos &&
-        pj_inet_pton(pj_AF_INET(), &host, &ipv4_address) != PJ_SUCCESS) {
+    const bool is_ipv4 =
+        host_view.contains('.') && host_view.find_first_not_of("0123456789.") == std::string_view::npos;
+    if (is_ipv4 && pj_inet_pton(pj_AF_INET(), &host, &ipv4_address) != PJ_SUCCESS) {
         return std::unexpected(
             ValidationError{
                 .code_ = PJSIP_SC_BAD_REQUEST,
                 .message_ = "Rejecting SIP request with malformed Request-URI IPv4 address",
+            });
+    }
+    if (!is_ipv6 && !is_ipv4 && !is_valid_hostname(host_view)) {
+        return std::unexpected(
+            ValidationError{
+                .code_ = PJSIP_SC_BAD_REQUEST,
+                .message_ = "Rejecting SIP request with malformed Request-URI hostname",
             });
     }
     return {};
