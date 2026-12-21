@@ -22,15 +22,16 @@ std::vector<boost::asio::ip::network_v4> parse_exempt_ipv4(const std::vector<std
     std::vector<boost::asio::ip::network_v4> networks;
     networks.reserve(cidrs.size());
     for (const auto& cidr : cidrs) {
-        boost::system::error_code error;
-        const auto ipv4 = boost::asio::ip::make_network_v4(cidr, error);
-        if (!error) {
+        boost::system::error_code ipv4_error;
+        const auto ipv4 = boost::asio::ip::make_network_v4(cidr, ipv4_error);
+        if (!ipv4_error) {
             networks.push_back(ipv4.canonical());
             continue;
         }
 
-        boost::asio::ip::make_network_v6(cidr, error);
-        const std::string_view reason = error ? "invalid IP CIDR" : "IPv6 CIDRs are unsupported";
+        boost::system::error_code ipv6_error;
+        boost::asio::ip::make_network_v6(cidr, ipv6_error);
+        const std::string_view reason = ipv6_error ? "invalid IP CIDR" : "IPv6 CIDRs are unsupported";
         Log::sip()->warn("Ignoring sip.source_rate_limit.exempt_cidrs entry '{}': {}", cidr, reason);
     }
     return networks;
