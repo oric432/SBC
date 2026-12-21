@@ -53,6 +53,9 @@ pj_bool_t on_rx_request(pjsip_rx_data* rdata) {
 }
 
 void on_tsx_state(pjsip_transaction* tsx, pjsip_event* event) {
+    if (g_active_stack != nullptr) {
+        g_active_stack->options_probe().on_transaction_state(tsx, event);
+    }
     MessageRouter* router = active_router();
     // The TRYING-state restriction ensures the REFER is dispatched once
     if (router == nullptr || tsx->state != PJSIP_TSX_STATE_TRYING || event == nullptr ||
@@ -279,6 +282,7 @@ VoidResult PjsipStack::init(const PjsipConfig& config, const SipSourceRateLimitS
         return std::unexpected(pj_error("source limit module registration failed", status));
     }
 
+    options_probe_.init(endpt_, &module_, config.own_contact_uri());
     initialized_ = true;
     g_active_stack = this;
     Log::sip()->info("PJSIP stack initialized, listening on {}:{}", config.bind_ip_, config.sip_port_);
@@ -336,6 +340,7 @@ void PjsipStack::shutdown() {
     }
     initialized_ = false;
     stop();
+    options_probe_.shutdown();
     if (g_active_stack == this) {
         g_active_stack = nullptr;
     }

@@ -5,6 +5,7 @@
 #include <format>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/udp.hpp>
@@ -52,7 +53,7 @@ struct IngressTest {
 
     IngressTest()
         : peer_(io_context_, {boost::asio::ip::address_v4::loopback(), 0}) {
-        const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
+        const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0, .identity_user_ = "health-sbc"};
         REQUIRE(stack_.init(
             config,
             {.retry_after_s = kRetryAfter,
@@ -61,6 +62,7 @@ struct IngressTest {
              .registration = {.burst_capacity = 6, .requests_per_second = 0.0, .hard_burst_capacity = 9}}));
 
         transaction_dispatches_ = 0;
+        reject_outbound_ = false;
         transaction_observer_.name = pj_str(observer_name_.data());
         transaction_observer_.id = -1;
         // Equal priority puts this later-registered observer immediately after the ingress guard.
@@ -68,6 +70,9 @@ struct IngressTest {
         transaction_observer_.on_rx_request = [](pjsip_rx_data*) -> pj_bool_t {
             ++transaction_dispatches_;
             return PJ_FALSE;
+        };
+        transaction_observer_.on_tx_request = [](pjsip_tx_data*) -> pj_status_t {
+            return reject_outbound_ ? PJ_EINVAL : PJ_SUCCESS;
         };
         REQUIRE(pjsip_endpt_register_module(stack_.endpt(), &transaction_observer_) == PJ_SUCCESS);
 
@@ -161,6 +166,55 @@ struct IngressTest {
         send_request(sender, request);
     }
 
+    void start_probe(std::chrono::milliseconds timeout = kTargetProbeTimeout) {
+        stack_.options_probe().send(
+            {.address_ = "127.0.0.1", .port_ = peer_.local_endpoint().port()},
+            [this](bool success) { probe_results_.push_back(success); },
+            timeout);
+    }
+
+    static void reject_outbound_requests() { reject_outbound_ = true; }
+
+    void poll(std::chrono::milliseconds duration) {
+        const auto deadline = std::chrono::steady_clock::now() + duration;
+        while (std::chrono::steady_clock::now() < deadline) {
+            const pj_time_val timeout{.sec = 0, .msec = 10};
+            REQUIRE(pjsip_endpt_handle_events(stack_.endpt(), &timeout) == PJ_SUCCESS);
+        }
+    }
+
+    void reply_to_probe(const std::string& request, std::string_view status) {
+        std::string response = std::format("SIP/2.0 {}\r\n", status);
+        for (const std::string_view header : {"Via:", "From:", "To:", "Call-ID:", "CSeq:"}) {
+            const auto start = request.find(header);
+            REQUIRE(start != std::string::npos);
+            const auto end = request.find("\r\n", start);
+            REQUIRE(end != std::string::npos);
+            response += request.substr(start, end - start);
+            if (header == "To:") {
+                response += ";tag=peer";
+            }
+            response += "\r\n";
+        }
+        response += "Content-Length: 0\r\n\r\n";
+        send_request(peer_, response);
+    }
+
+    void send_inbound_options() {
+        const auto request = std::format(
+            "OPTIONS sip:127.0.0.1 SIP/2.0\r\n"
+            "Via: SIP/2.0/UDP 127.0.0.1:{};branch=z9hG4bK-inbound-options;rport\r\n"
+            "From: <sip:peer@127.0.0.1>;tag=peer\r\n"
+            "To: <sip:127.0.0.1>\r\n"
+            "Call-ID: inbound-options\r\n"
+            "CSeq: 1 OPTIONS\r\n"
+            "Max-Forwards: 70\r\nContent-Length: 0\r\n\r\n",
+            peer_.local_endpoint().port());
+        send_request(peer_, request);
+    }
+
+    void shutdown_stack() { stack_.shutdown(); }
+
     static std::string receive_response(boost::asio::ip::udp::socket& receiver) {
         std::array<char, PJSIP_MAX_PKT_LEN> packet{};
         boost::asio::ip::udp::endpoint sender;
@@ -179,8 +233,12 @@ struct IngressTest {
     boost::asio::io_context io_context_;
     boost::asio::ip::udp::socket peer_;
     CallStartCounter calls_;
+    std::vector<bool> probe_results_;
 
 private:
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) — PJSIP callback has no user-data slot
+    inline static bool reject_outbound_ = false;
+
     void send_request(boost::asio::ip::udp::socket& sender, const std::string& request) {
         REQUIRE(
             sender.send_to(boost::asio::buffer(request), {boost::asio::ip::address_v4::loopback(), sip_port_}) ==
@@ -484,6 +542,75 @@ TEST_CASE_METHOD(IngressTest, "Ingress drops all REGISTERs from a locked IP", "[
     send_register(other_peer, "challenge-from-unlocked-ip", "bob", {});
     CHECK(receive_response(other_peer).starts_with("SIP/2.0 401 "));
     CHECK(pjsip_tsx_layer_get_tsx_count() == initial_transaction_count);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE_METHOD(IngressTest, "Outbound OPTIONS completes once for any final response", "[sip][options-probe]") {
+    start_probe();
+    auto request = receive_response(peer_);
+    REQUIRE(request.starts_with(std::format("OPTIONS sip:127.0.0.1:{} SIP/2.0", peer_.local_endpoint().port())));
+    CHECK(request.contains("From: <sip:health-sbc@127.0.0.1"));
+    CHECK(request.contains("Contact: <sip:health-sbc@127.0.0.1"));
+    reply_to_probe(request, "100 Trying");
+    CHECK(probe_results_.empty());
+
+    send_inbound_options();
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 "));
+    CHECK(probe_results_.empty());
+
+    reply_to_probe(request, "200 OK");
+    REQUIRE(probe_results_ == std::vector<bool>{true});
+    reply_to_probe(request, "200 OK");
+    CHECK(probe_results_ == std::vector<bool>{true});
+
+    for (const auto* status : {"401 Unauthorized", "404 Not Found", "408 Request Timeout", "503 Service Unavailable"}) {
+        start_probe();
+        request = receive_response(peer_);
+        REQUIRE(!request.empty());
+        reply_to_probe(request, status);
+    }
+    CHECK(probe_results_ == std::vector<bool>{true, true, true, true, true});
+}
+
+TEST_CASE_METHOD(IngressTest, "Outbound OPTIONS fails after its deadline", "[sip][options-probe]") {
+    start_probe(200ms);
+    const auto request = receive_response(peer_);
+    REQUIRE(!request.empty());
+    SECTION("Silent peer") {}
+    SECTION("Provisional response only") {
+        reply_to_probe(request, "100 Trying");
+    }
+    CHECK(probe_results_.empty());
+    poll(300ms);
+    REQUIRE(probe_results_ == std::vector<bool>{false});
+    reply_to_probe(request, "200 OK");
+    CHECK(probe_results_ == std::vector<bool>{false});
+}
+
+TEST_CASE_METHOD(IngressTest, "Outbound OPTIONS handles PJSIP transaction timeout", "[sip][options-probe]") {
+    constexpr unsigned kTransactionTimeoutMs = 50;
+    pjsip_tsx_set_timers(0, 0, 0, kTransactionTimeoutMs);
+    start_probe();
+    REQUIRE(!receive_response(peer_).empty());
+    poll(100ms);
+    CHECK(probe_results_ == std::vector<bool>{false});
+}
+
+TEST_CASE_METHOD(IngressTest, "Outbound OPTIONS reports failed sends once", "[sip][options-probe]") {
+    reject_outbound_requests();
+    start_probe();
+    REQUIRE(probe_results_ == std::vector<bool>{false});
+    poll(50ms);
+    CHECK(probe_results_ == std::vector<bool>{false});
+    CHECK(receive_response(peer_).empty());
+}
+
+TEST_CASE_METHOD(IngressTest, "Stack shutdown completes pending OPTIONS probes", "[sip][options-probe]") {
+    start_probe();
+    start_probe();
+    CHECK(probe_results_.empty());
+    shutdown_stack();
+    CHECK(probe_results_ == std::vector<bool>{false, false});
 }
 
 } // namespace SbcEngine

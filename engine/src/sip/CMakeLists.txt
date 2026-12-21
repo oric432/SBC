@@ -21,6 +21,7 @@ add_library(sip STATIC
     router/source_rate_limiter.cpp
     route_table/routes_store.cpp
     route_table/target_health_tracker.cpp
+    route_table/options_probe.cpp
     registrar/binding_store.cpp
     registrar/users_store.cpp
     registrar/registrar_actions.cpp

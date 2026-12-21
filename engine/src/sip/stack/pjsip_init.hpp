@@ -9,6 +9,7 @@
 #include "core/settings.hpp"
 #include "core/utils/error.hpp"
 #include "sip/router/sip_ingress_handler.hpp"
+#include "sip/route_table/options_probe.hpp"
 
 namespace SbcEngine {
 
@@ -82,6 +83,8 @@ public:
 
     [[nodiscard]] SipIngressHandler& ingress_handler() { return ingress_handler_; }
 
+    [[nodiscard]] OptionsProbe& options_probe() { return options_probe_; }
+
     void set_router(MessageRouter* router) { router_ = router; }
 
     [[nodiscard]] pjsip_endpoint* endpt() const { return endpt_; }
@@ -100,6 +103,7 @@ private:
     MessageRouter* router_ = nullptr;
     pjsip_module module_{};
     pjsip_module source_limit_module_{};
+    OptionsProbe options_probe_;
     SipIngressHandler ingress_handler_{SipSourceRateLimitSettings{}};
 };
 
