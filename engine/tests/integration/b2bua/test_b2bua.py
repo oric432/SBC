@@ -3077,6 +3077,55 @@ def test_health_probe_custom_settings(sbc_engine, ports, routes_stub_server, ini
 
 @pytest.mark.requires_stub
 @pytest.mark.parametrize(
+    "sbc_engine",
+    [{"sip.health_probe": {"interval_s": 2, "timeout_ms": 3000, "failure_threshold": 1, "success_threshold": 1}}],
+    indirect=True, scope="function",
+)
+def test_health_probe_independent_targets(sbc_engine, ports, routes_stub_server, initial_routes):
+    with closing(_RawSipPeer(ports.sbc_port)) as peer_a, closing(_RawSipPeer(ports.sbc_port)) as peer_b:
+        targets = tuple(RouteTarget("sip", "127.0.0.1", peer._port) for peer in (peer_a, peer_b))
+        health_a = f"SIP target 127.0.0.1:{peer_a._port} health "
+        health_b = f"SIP target 127.0.0.1:{peer_b._port} health "
+        seen = set()
+
+        def next_probe(peer):
+            probe = peer._receive(
+                lambda message: _sip_method(message) == "OPTIONS" and _header_value(message, "Call-ID") not in seen,
+                timeout_s=5,
+            )
+            seen.add(_header_value(probe.text, "Call-ID"))
+            return probe
+
+        try:
+            start = len(sbc_engine.log_lines)
+            routes_stub_server.push_routes([RouteRule("probe", "service", 20, targets)])
+            assert _wait_for_log(sbc_engine, "applied routing table", start)
+
+            # Both transactions are outstanding before A replies and B is left to time out.
+            first_a = next_probe(peer_a)
+            next_probe(peer_b)
+            peer_a.reply(first_a, 200, to_tag="probe-a")
+            assert _wait_for_log(sbc_engine, health_a + "unknown -> up", start), sbc_engine.log_tail()
+            peer_a.reply(next_probe(peer_a), 200, to_tag="probe-a")
+            assert _wait_for_log(sbc_engine, health_b + "unknown -> down", start), sbc_engine.log_tail()
+
+            recovery_start = len(sbc_engine.log_lines)
+            peer_b.reply(next_probe(peer_b), 200, to_tag="probe-b")
+            assert _wait_for_log(sbc_engine, health_b + "down -> up", recovery_start), sbc_engine.log_tail()
+            peer_a.reply(next_probe(peer_a), 200, to_tag="probe-a")
+
+            lines = sbc_engine.log_lines[start:]
+            assert [line.split(health_a, 1)[1] for line in lines if health_a in line] == ["unknown -> up"]
+            assert [line.split(health_b, 1)[1] for line in lines if health_b in line] == [
+                "unknown -> down", "down -> up",
+            ]
+            assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+        finally:
+            routes_stub_server.set_routes(initial_routes)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize(
     "sbc_engine", [{"sip.health_probe": {"interval_s": 1, "timeout_ms": 0, "failure_threshold": 1}}],
     indirect=True, scope="function",
 )
