@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -139,7 +140,7 @@ TEST_CASE("Health monitoring uses the default interval for nonpositive settings"
 }
 
 TEST_CASE("TargetHealthTracker discovers targets in the unknown state", "[target_health]") {
-    TargetHealthTracker tracker;
+    TargetHealthTracker tracker{SipHealthProbeSettings{}};
     const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
     CHECK_FALSE(tracker.health(target).has_value());
     REQUIRE(tracker.discover_target(target));
@@ -150,7 +151,7 @@ TEST_CASE("TargetHealthTracker discovers targets in the unknown state", "[target
 }
 
 TEST_CASE("TargetHealthTracker rejects results for undiscovered targets", "[target_health]") {
-    TargetHealthTracker tracker;
+    TargetHealthTracker tracker{SipHealthProbeSettings{}};
     const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
     const bool success = GENERATE(true, false);
     CHECK_FALSE(tracker.record_probe_result(target, success));
@@ -160,7 +161,7 @@ TEST_CASE("TargetHealthTracker rejects results for undiscovered targets", "[targ
 }
 
 TEST_CASE("TargetHealthTracker applies hysteresis to established targets", "[target_health]") {
-    TargetHealthTracker tracker;
+    TargetHealthTracker tracker{SipHealthProbeSettings{}};
     const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
     REQUIRE(tracker.discover_target(target));
     REQUIRE(tracker.record_probe_result(target, true));
@@ -180,7 +181,7 @@ TEST_CASE("TargetHealthTracker applies hysteresis to established targets", "[tar
 }
 
 TEST_CASE("TargetHealthTracker marks an unknown target down after three failures", "[target_health]") {
-    TargetHealthTracker tracker;
+    TargetHealthTracker tracker{SipHealthProbeSettings{}};
     const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
     REQUIRE(tracker.discover_target(target));
     REQUIRE(tracker.record_probe_result(target, false));
@@ -193,7 +194,7 @@ TEST_CASE("TargetHealthTracker marks an unknown target down after three failures
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
 TEST_CASE("TargetHealthTracker resets consecutive counters after opposite results", "[target_health]") {
-    TargetHealthTracker tracker;
+    TargetHealthTracker tracker{SipHealthProbeSettings{}};
     const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
     REQUIRE(tracker.discover_target(target));
     constexpr std::array kResults{true, false, true, false, true, false};
@@ -208,7 +209,7 @@ TEST_CASE("TargetHealthTracker resets consecutive counters after opposite result
 
 TEST_CASE("TargetHealthTracker maintains independent endpoint health", "[target_health]") {
     constexpr int kAlternatePort = 5070;
-    TargetHealthTracker tracker;
+    TargetHealthTracker tracker{SipHealthProbeSettings{}};
     const SipTarget first{.address_ = "192.0.2.1", .port_ = kTestPort};
     const SipTarget second{.address_ = "192.0.2.1", .port_ = kAlternatePort};
     const SipTarget third{.address_ = "192.0.2.2", .port_ = kTestPort};
@@ -318,6 +319,58 @@ TEST_CASE_METHOD(MonitorFixture, "Health monitor staggers and schedules targets 
     advance(kInterval);
     REQUIRE(probes_.size() == 3);
     CHECK(probes_.at(2).first == probes_.at(1).first);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
+TEST_CASE("Health monitor schedules a full route table in bounded batches", "[target_health]") {
+    constexpr int kRuleCount = 512;
+    constexpr int kTargetsPerRule = 5;
+    constexpr auto kTargetCount = static_cast<std::size_t>(kRuleCount) * static_cast<std::size_t>(kTargetsPerRule);
+    constexpr std::size_t kBatchSize = 64;
+    constexpr auto kInterval = std::chrono::seconds{1};
+    constexpr auto kPollInterval = std::chrono::milliseconds{10};
+    auto snapshot = make_snapshot("192.0.2.1");
+    const auto prototype = snapshot.routes.front();
+    snapshot.routes.clear();
+    for (int index = 0; index < kRuleCount; ++index) {
+        auto rule = prototype;
+        rule.id = std::to_string(index);
+        rule.targets.resize(kTargetsPerRule, prototype.targets.front());
+        for (int offset = 0; offset < kTargetsPerRule; ++offset) {
+            rule.targets.at(static_cast<std::size_t>(offset)).port = kTestPort + (index * kTargetsPerRule) + offset;
+        }
+        snapshot.routes.push_back(std::move(rule));
+    }
+    RoutesStore routes;
+    const auto result = routes.set_snapshot(std::move(snapshot));
+    REQUIRE(result);
+    std::chrono::steady_clock::time_point now;
+    std::unordered_set<SipTarget, SipTargetHash> probed;
+    TargetHealthMonitor monitor(
+        routes,
+        [&probed](const SipTarget& target, const std::function<void(bool)>& done) {
+            CHECK(probed.insert(target).second);
+            done(false);
+        },
+        SipHealthProbeSettings{.interval_s = static_cast<int>(kInterval.count())},
+        [&now] { return now; });
+
+    monitor.poll();
+    CHECK(probed.empty());
+    for (auto elapsed = kPollInterval; elapsed <= kInterval; elapsed += kPollInterval) {
+        now += kPollInterval;
+        monitor.poll();
+    }
+    REQUIRE(probed.size() == kTargetCount);
+
+    probed.clear();
+    now += kInterval;
+    for (std::size_t count = kBatchSize; count <= kTargetCount; count += kBatchSize) {
+        monitor.poll();
+        REQUIRE(probed.size() == count);
+    }
+    monitor.poll();
+    CHECK(probed.size() == kTargetCount);
 }
 
 TEST_CASE_METHOD(MonitorFixture, "Health monitor retains health and deadlines across snapshots", "[target_health]") {

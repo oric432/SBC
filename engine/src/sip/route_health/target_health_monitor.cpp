@@ -10,6 +10,8 @@ namespace SbcEngine {
 
 namespace {
 
+constexpr std::size_t kMaxProbesPerPoll = 64;
+
 std::string_view health_name(TargetHealthState state) {
     switch (state) {
     case TargetHealthState::kUnknown: return "unknown";
@@ -52,7 +54,8 @@ void TargetHealthMonitor::synchronize(std::chrono::steady_clock::time_point now)
     });
 
     const auto spacing =
-        interval_ / static_cast<std::chrono::milliseconds::rep>(std::max(std::size_t{1}, snapshot->targets_.size()));
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(interval_) /
+        static_cast<std::chrono::steady_clock::rep>(std::max(std::size_t{1}, snapshot->targets_.size()));
     auto deadline = now + spacing;
     for (const auto& [target, generation] : snapshot->targets_) {
         if (tracker_.discover_target(target)) {
@@ -69,21 +72,23 @@ void TargetHealthMonitor::poll() {
     }
     const auto now = now_();
     synchronize(now);
-    auto next = due_.end();
-    for (auto entry = due_.begin(); entry != due_.end(); ++entry) {
-        if (entry->second <= now && !pending_.contains(entry->first) &&
-            (next == due_.end() || entry->second < next->second)) {
-            next = entry;
+    for (std::size_t sent = 0; sent < kMaxProbesPerPoll; ++sent) {
+        auto next = due_.end();
+        for (auto entry = due_.begin(); entry != due_.end(); ++entry) {
+            if (entry->second <= now && (next == due_.end() || entry->second < next->second) &&
+                !pending_.contains(entry->first)) {
+                next = entry;
+            }
         }
-    }
-    if (next == due_.end()) {
-        return;
-    }
+        if (next == due_.end()) {
+            return;
+        }
 
-    const auto target = next->first;
-    next->second = now + interval_;
-    pending_.emplace(target, true);
-    send_(target, [this, target](bool success) { complete(target, success); });
+        const auto target = next->first;
+        next->second = now + interval_;
+        pending_.emplace(target, true);
+        send_(target, [this, target](bool success) { complete(target, success); });
+    }
 }
 
 void TargetHealthMonitor::complete(const SipTarget& target, bool success) {
