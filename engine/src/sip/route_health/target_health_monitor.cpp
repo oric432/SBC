@@ -41,8 +41,8 @@ void TargetHealthMonitor::synchronize(std::chrono::steady_clock::time_point now)
     }
     for (auto entry = schedules_.begin(); entry != schedules_.end();) {
         auto& schedule = entry->second;
-        const auto retained = snapshot->targets_.find(entry->first);
-        if (retained != snapshot->targets_.end() && retained->second == schedule.generation_) {
+        const auto retained = snapshot->targets_->find(entry->first);
+        if (retained != snapshot->targets_->end() && retained->second == schedule.generation_) {
             ++entry;
             continue;
         }
@@ -58,9 +58,9 @@ void TargetHealthMonitor::synchronize(std::chrono::steady_clock::time_point now)
 
     const auto spacing =
         std::chrono::duration_cast<std::chrono::steady_clock::duration>(interval_) /
-        static_cast<std::chrono::steady_clock::rep>(std::max(std::size_t{1}, snapshot->targets_.size()));
+        static_cast<std::chrono::steady_clock::rep>(std::max(std::size_t{1}, snapshot->targets_->size()));
     auto deadline = now + spacing;
-    for (const auto& [target, generation] : snapshot->targets_) {
+    for (const auto& [target, generation] : *snapshot->targets_) {
         if (tracker_.discover_target(target)) {
             auto& schedule = schedules_[target];
             schedule.generation_ = generation;

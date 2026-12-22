@@ -39,7 +39,7 @@ struct SipTargetHash {
 
 struct SipTargetsSnapshot {
     std::uint64_t generation_{};
-    std::unordered_map<SipTarget, std::uint64_t, SipTargetHash> targets_;
+    std::shared_ptr<std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>> targets_;
 };
 
 // Thread-safe in-memory holder for the current SIP routing table snapshot.

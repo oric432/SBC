@@ -177,10 +177,10 @@ TEST_CASE("RoutesStore collects distinct SIP targets across rules", "[routes_sto
     REQUIRE(result);
     const auto targets = require_targets_snapshot(routes, 0);
     CHECK(
-        targets.targets_ == std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>{
-                                {{.address_ = "192.0.2.1", .port_ = kTestPort}, targets.generation_},
-                                {{.address_ = "192.0.2.1", .port_ = kAlternatePort}, targets.generation_},
-                                {{.address_ = "192.0.2.2", .port_ = kTestPort}, targets.generation_}});
+        *targets.targets_ == std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>{
+                                 {{.address_ = "192.0.2.1", .port_ = kTestPort}, targets.generation_},
+                                 {{.address_ = "192.0.2.1", .port_ = kAlternatePort}, targets.generation_},
+                                 {{.address_ = "192.0.2.2", .port_ = kTestPort}, targets.generation_}});
 }
 
 TEST_CASE("RoutesStore refreshes SIP targets for each valid snapshot", "[routes_store]") {
@@ -189,8 +189,8 @@ TEST_CASE("RoutesStore refreshes SIP targets for each valid snapshot", "[routes_
     REQUIRE(routes.set_snapshot(make_snapshot("default", 1, "192.0.2.1")));
     const auto initial = require_targets_snapshot(routes, 0);
     CHECK(
-        initial.targets_ == std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>{
-                                {{.address_ = "192.0.2.1", .port_ = kTestPort}, initial.generation_}});
+        *initial.targets_ == std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>{
+                                 {{.address_ = "192.0.2.1", .port_ = kTestPort}, initial.generation_}});
     CHECK_FALSE(routes.sip_targets_snapshot(initial.generation_));
 
     const int replacement_version = GENERATE(1, 2);
@@ -198,15 +198,15 @@ TEST_CASE("RoutesStore refreshes SIP targets for each valid snapshot", "[routes_
     const auto replacement = require_targets_snapshot(routes, initial.generation_);
     CHECK(replacement.generation_ > initial.generation_);
     CHECK(
-        replacement.targets_ == std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>{
-                                    {{.address_ = "192.0.2.2", .port_ = kTestPort}, replacement.generation_}});
+        *replacement.targets_ == std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>{
+                                     {{.address_ = "192.0.2.2", .port_ = kTestPort}, replacement.generation_}});
 
     auto empty = make_snapshot("default", replacement_version, "192.0.2.3");
     empty.routes.clear();
     const auto result = routes.set_snapshot(std::move(empty));
     REQUIRE(result);
     const auto cleared = require_targets_snapshot(routes, replacement.generation_);
-    CHECK(cleared.targets_.empty());
+    CHECK(cleared.targets_->empty());
     CHECK_FALSE(routes.sip_targets_snapshot(cleared.generation_));
 }
 
@@ -280,7 +280,7 @@ TEST_CASE("RoutesStore rejects an invalid snapshot without replacing the active 
     CHECK(routes.version() == 1);
     CHECK_FALSE(routes.sip_targets_snapshot(initial.generation_));
     const auto retained = require_targets_snapshot(routes, 0);
-    CHECK(retained.targets_ == initial.targets_);
+    CHECK(*retained.targets_ == *initial.targets_);
     const auto decision = routes.decide(
         RouteQuery{.destination_ = "anything", .source_address_ = "192.0.2.1", .source_user_ = std::nullopt});
     REQUIRE(decision.rule_.has_value());

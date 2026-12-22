@@ -454,7 +454,9 @@ std::optional<SipTargetsSnapshot> RoutesStore::sip_targets_snapshot(std::uint64_
     }
     return SipTargetsSnapshot{
         .generation_ = snapshot_generation_,
-        .targets_ = prepared_snapshot_->sip_targets_,
+        .targets_ = std::shared_ptr<std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>>(
+            prepared_snapshot_,
+            &prepared_snapshot_->sip_targets_),
     };
 }
 
