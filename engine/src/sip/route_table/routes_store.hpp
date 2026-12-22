@@ -7,7 +7,6 @@
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 
 #include "core/utils/error.hpp"
 #include "protocols/sip_routes.hpp"
@@ -57,7 +56,6 @@ public:
     [[nodiscard]] RouteDecision decide(const RouteQuery& query) const;
 
     [[nodiscard]] int version() const;
-    [[nodiscard]] std::optional<std::unordered_set<SipTarget, SipTargetHash>> sip_targets() const;
     [[nodiscard]] std::optional<SipTargetsSnapshot> sip_targets_snapshot(std::uint64_t generation) const;
 
 private:

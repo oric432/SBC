@@ -13,7 +13,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
-#include <unordered_set>
+#include <unordered_map>
 #include <vector>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -344,12 +344,12 @@ TEST_CASE("ControlPlaneClient refreshes SIP targets from pushed snapshots", "[co
         &users_store);
     client->start();
     ioc.run_for(kConnectTimeout);
-    const auto initial_targets = routes_store.sip_targets();
+    const auto initial = routes_store.sip_targets_snapshot(0).value_or(SipTargetsSnapshot{});
 
     client->send_call_started(Protocols::CallStarted{});
     ioc.restart();
     ioc.run_for(kConnectTimeout);
-    const auto replacement_targets = routes_store.sip_targets();
+    const auto replacement = routes_store.sip_targets_snapshot(initial.generation_).value_or(SipTargetsSnapshot{});
 
     client->stop();
     ioc.restart();
@@ -359,12 +359,13 @@ TEST_CASE("ControlPlaneClient refreshes SIP targets from pushed snapshots", "[co
 
     constexpr int kInitialPort = 5060;
     constexpr int kReplacementPort = 5070;
+    CHECK(replacement.generation_ > initial.generation_);
     CHECK(
-        initial_targets ==
-        std::unordered_set<SipTarget, SipTargetHash>{{.address_ = "192.0.2.1", .port_ = kInitialPort}});
+        initial.targets_ == std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>{
+                                {{.address_ = "192.0.2.1", .port_ = kInitialPort}, initial.generation_}});
     CHECK(
-        replacement_targets ==
-        std::unordered_set<SipTarget, SipTargetHash>{{.address_ = "192.0.2.2", .port_ = kReplacementPort}});
+        replacement.targets_ == std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>{
+                                    {{.address_ = "192.0.2.2", .port_ = kReplacementPort}, replacement.generation_}});
 }
 
 TEST_CASE("ControlPlaneClient reconnects when an acknowledgement times out", "[control_plane_client]") {

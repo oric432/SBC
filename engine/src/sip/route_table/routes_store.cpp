@@ -447,19 +447,6 @@ RouteDecision RoutesStore::decide(const RouteQuery& query) const {
     };
 }
 
-std::optional<std::unordered_set<SipTarget, SipTargetHash>> RoutesStore::sip_targets() const {
-    const std::shared_lock lock(mutex_);
-    if (!prepared_snapshot_) {
-        return std::nullopt;
-    }
-    std::unordered_set<SipTarget, SipTargetHash> result;
-    result.reserve(prepared_snapshot_->sip_targets_.size());
-    for (const auto& [target, generation] : prepared_snapshot_->sip_targets_) {
-        result.insert(target);
-    }
-    return result;
-}
-
 std::optional<SipTargetsSnapshot> RoutesStore::sip_targets_snapshot(std::uint64_t generation) const {
     const std::shared_lock lock(mutex_);
     if (!prepared_snapshot_ || snapshot_generation_ == generation) {
