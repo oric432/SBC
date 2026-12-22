@@ -11,13 +11,13 @@
 #include <boost/asio/steady_timer.hpp>
 #include <pjsip.h>
 
-#include "sip/route_table/target_health_tracker.hpp"
+#include "sip/route_health/target_health_tracker.hpp"
 
 namespace SbcEngine {
 
 class PjsipStack;
 
-// All operations and completions run on the SIP thread.
+// Checks endpoint reachability via OPTIONS with nonblocking DNS, driven solely by the SIP thread.
 class OptionsProbe {
 public:
     OptionsProbe(const OptionsProbe&) = delete;

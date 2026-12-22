@@ -12,7 +12,7 @@
 #include <pjsip-ua/sip_xfer.h>
 
 #include "sip/router/message_router.hpp"
-#include "sip/route_table/target_health_monitor.hpp"
+#include "sip/route_health/target_health_monitor.hpp"
 #include "core/utils/log.hpp"
 #include "net/pj_status_error.hpp"
 

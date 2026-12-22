@@ -3,11 +3,11 @@
 #include <chrono>
 #include <functional>
 
-#include "sip/route_table/target_health_tracker.hpp"
+#include "sip/route_health/target_health_tracker.hpp"
 
 namespace SbcEngine {
 
-// Schedules route probes on the SIP thread and must outlive their completion callbacks.
+// Staggers SIP-thread probes for current route targets and must outlive their completion callbacks.
 class TargetHealthMonitor {
 public:
     TargetHealthMonitor(

@@ -115,7 +115,7 @@ void TargetHealthMonitor::stop() {
     snapshot_ = {};
     due_.clear();
     pending_.clear();
-    tracker_ = TargetHealthTracker{};
+    tracker_ = TargetHealthTracker{SipHealthProbeSettings{}};
 }
 
 std::optional<TargetHealth> TargetHealthMonitor::health(const SipTarget& target) const {

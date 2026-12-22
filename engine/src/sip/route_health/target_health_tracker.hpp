@@ -24,7 +24,7 @@ struct TargetHealth {
 // Owns probe history for discovered SIP endpoints and rejects results for untracked targets.
 class TargetHealthTracker {
 public:
-    explicit TargetHealthTracker(const SipHealthProbeSettings& settings = {})
+    explicit TargetHealthTracker(const SipHealthProbeSettings& settings)
         : failure_threshold_(
               static_cast<std::size_t>(
                   settings.failure_threshold > 0 ? settings.failure_threshold

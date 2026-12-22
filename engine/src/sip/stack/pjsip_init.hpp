@@ -9,7 +9,7 @@
 #include "core/settings.hpp"
 #include "core/utils/error.hpp"
 #include "sip/ingress/sip_ingress_handler.hpp"
-#include "sip/route_table/options_probe.hpp"
+#include "sip/route_health/options_probe.hpp"
 
 namespace SbcEngine {
 
