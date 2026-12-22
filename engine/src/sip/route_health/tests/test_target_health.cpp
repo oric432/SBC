@@ -87,6 +87,24 @@ success_threshold = 4
     CHECK(probe.timeout_ms == 750);
     CHECK(probe.failure_threshold == 1);
     CHECK(probe.success_threshold == 4);
+    CHECK(probe.effective_interval() == std::chrono::seconds{2});
+    CHECK(probe.effective_timeout() == std::chrono::milliseconds{750});
+    CHECK(probe.effective_failure_threshold() == 1);
+    CHECK(probe.effective_success_threshold() == 4);
+}
+
+TEST_CASE("Health probe settings use defaults for nonpositive values", "[target_health][settings]") {
+    const int invalid = GENERATE(0, -1);
+    const SipHealthProbeSettings probe{
+        .interval_s = invalid,
+        .timeout_ms = invalid,
+        .failure_threshold = invalid,
+        .success_threshold = invalid,
+    };
+    CHECK(probe.effective_interval() == std::chrono::seconds{SettingsDefaults::kHealthProbeIntervalSeconds});
+    CHECK(probe.effective_timeout() == std::chrono::milliseconds{SettingsDefaults::kHealthProbeTimeoutMs});
+    CHECK(probe.effective_failure_threshold() == SettingsDefaults::kHealthProbeFailureThreshold);
+    CHECK(probe.effective_success_threshold() == SettingsDefaults::kHealthProbeSuccessThreshold);
 }
 
 TEST_CASE("TargetHealthTracker uses default thresholds for nonpositive settings", "[target_health]") {

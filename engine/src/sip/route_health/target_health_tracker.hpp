@@ -25,14 +25,8 @@ struct TargetHealth {
 class TargetHealthTracker {
 public:
     explicit TargetHealthTracker(const SipHealthProbeSettings& settings)
-        : failure_threshold_(
-              static_cast<std::size_t>(
-                  settings.failure_threshold > 0 ? settings.failure_threshold
-                                                 : SettingsDefaults::kHealthProbeFailureThreshold))
-        , success_threshold_(
-              static_cast<std::size_t>(
-                  settings.success_threshold > 0 ? settings.success_threshold
-                                                 : SettingsDefaults::kHealthProbeSuccessThreshold)) {}
+        : failure_threshold_(settings.effective_failure_threshold())
+        , success_threshold_(settings.effective_success_threshold()) {}
 
     [[nodiscard]] bool discover_target(const SipTarget& target);
     void remove_target(const SipTarget& target);

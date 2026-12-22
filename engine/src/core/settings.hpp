@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -77,6 +78,24 @@ struct SipHealthProbeSettings {
     int timeout_ms = SettingsDefaults::kHealthProbeTimeoutMs;
     int failure_threshold = SettingsDefaults::kHealthProbeFailureThreshold;
     int success_threshold = SettingsDefaults::kHealthProbeSuccessThreshold;
+
+    [[nodiscard]] constexpr std::chrono::seconds effective_interval() const {
+        return std::chrono::seconds{interval_s > 0 ? interval_s : SettingsDefaults::kHealthProbeIntervalSeconds};
+    }
+
+    [[nodiscard]] constexpr std::chrono::milliseconds effective_timeout() const {
+        return std::chrono::milliseconds{timeout_ms > 0 ? timeout_ms : SettingsDefaults::kHealthProbeTimeoutMs};
+    }
+
+    [[nodiscard]] constexpr std::size_t effective_failure_threshold() const {
+        return static_cast<std::size_t>(
+            failure_threshold > 0 ? failure_threshold : SettingsDefaults::kHealthProbeFailureThreshold);
+    }
+
+    [[nodiscard]] constexpr std::size_t effective_success_threshold() const {
+        return static_cast<std::size_t>(
+            success_threshold > 0 ? success_threshold : SettingsDefaults::kHealthProbeSuccessThreshold);
+    }
 };
 
 struct SipSettings {

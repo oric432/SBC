@@ -30,9 +30,7 @@ TargetHealthMonitor::TargetHealthMonitor(
     std::function<std::chrono::steady_clock::time_point()> now)
     : routes_(routes)
     , send_(std::move(send))
-    , interval_(
-          std::chrono::seconds{
-              settings.interval_s > 0 ? settings.interval_s : SettingsDefaults::kHealthProbeIntervalSeconds})
+    , interval_(settings.effective_interval())
     , now_(std::move(now))
     , tracker_(settings) {}
 

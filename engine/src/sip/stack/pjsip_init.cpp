@@ -326,11 +326,9 @@ void PjsipStack::run(RoutesStore& routes) {
     TargetHealthMonitor monitor(
         routes,
         [this,
-         timeout =
-             std::chrono::milliseconds{
-                 health_probe_.timeout_ms > 0 ? health_probe_.timeout_ms : SettingsDefaults::kHealthProbeTimeoutMs}](
-            const SipTarget& target,
-            std::function<void(bool)> completion) { options_probe_.send(target, std::move(completion), timeout); },
+         timeout = health_probe_.effective_timeout()](const SipTarget& target, std::function<void(bool)> completion) {
+            options_probe_.send(target, std::move(completion), timeout);
+        },
         health_probe_);
     running_ = true;
     while (running_) {
