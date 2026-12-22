@@ -1,6 +1,5 @@
 #pragma once
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -10,8 +9,6 @@
 #include "sip/route_table/routes_store.hpp"
 
 namespace SbcEngine {
-
-inline constexpr auto kTargetProbeTimeout = std::chrono::milliseconds{SettingsDefaults::kHealthProbeTimeoutMs};
 
 enum class TargetHealthState : std::uint8_t { kUnknown, kUp, kDown };
 

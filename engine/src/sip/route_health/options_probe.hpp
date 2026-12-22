@@ -7,16 +7,20 @@
 
 #include <pjsip.h>
 
+#include "core/settings.hpp"
 #include "net/dns_resolver.hpp"
-#include "sip/route_health/target_health_tracker.hpp"
+#include "sip/route_table/routes_store.hpp"
 
 namespace SbcEngine {
+
+inline constexpr auto kTargetProbeTimeout = std::chrono::milliseconds{SettingsDefaults::kHealthProbeTimeoutMs};
 
 class PjsipStack;
 
 // Checks endpoint reachability via OPTIONS with nonblocking DNS, driven solely by the SIP thread.
 class OptionsProbe {
 public:
+    ~OptionsProbe() = default;
     OptionsProbe(const OptionsProbe&) = delete;
     OptionsProbe& operator=(const OptionsProbe&) = delete;
     OptionsProbe(OptionsProbe&&) = delete;
