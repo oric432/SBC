@@ -413,11 +413,12 @@ TEST_CASE("DialogSm policy timeout ends a live dialog", "[dialog_sm]") {
         machine.process_event(ReferReceived{});
     }
     actions.reset();
-    REQUIRE(machine.process_event(CallEnded{reason}));
+    REQUIRE(machine.process_event(CallTimedOut{reason}));
     REQUIRE(machine.is(Sml::state<Terminating>));
     REQUIRE(actions.was_called("terminate_call"));
     REQUIRE(actions.termination_reason_ == reason);
     REQUIRE_FALSE(actions.was_called("cleanup"));
+    REQUIRE_FALSE(machine.process_event(CallTimedOut{reason}));
     actions.reset();
     REQUIRE(machine.process_event(CallEnded{}));
     REQUIRE(machine.is(Sml::state<DialogDone>));
