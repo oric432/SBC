@@ -59,6 +59,18 @@ TargetHealth require_health(const TargetHealthTracker& tracker, const SipTarget&
     return {};
 }
 
+void check_transition(
+    const std::optional<TargetHealthTransition>& transition,
+    TargetHealthState previous,
+    TargetHealthState current) {
+    if (!transition) {
+        FAIL("Expected a health transition");
+        return;
+    }
+    CHECK(transition->previous_ == previous);
+    CHECK(transition->current_ == current);
+}
+
 } // namespace
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
@@ -115,14 +127,14 @@ TEST_CASE("TargetHealthTracker uses default thresholds for nonpositive settings"
     TargetHealthTracker tracker(SipHealthProbeSettings{.failure_threshold = invalid, .success_threshold = invalid});
     const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
     REQUIRE(tracker.discover_target(target));
-    REQUIRE(tracker.record_probe_result(target, false));
-    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK_FALSE(tracker.record_probe_result(target, false));
+    CHECK_FALSE(tracker.record_probe_result(target, false));
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kUnknown);
-    REQUIRE(tracker.record_probe_result(target, false));
+    check_transition(tracker.record_probe_result(target, false), TargetHealthState::kUnknown, TargetHealthState::kDown);
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
-    REQUIRE(tracker.record_probe_result(target, true));
+    CHECK_FALSE(tracker.record_probe_result(target, true));
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
-    REQUIRE(tracker.record_probe_result(target, true));
+    check_transition(tracker.record_probe_result(target, true), TargetHealthState::kDown, TargetHealthState::kUp);
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kUp);
 }
 
@@ -130,12 +142,12 @@ TEST_CASE("TargetHealthTracker applies custom thresholds", "[target_health]") {
     TargetHealthTracker tracker(SipHealthProbeSettings{.failure_threshold = 1, .success_threshold = 3});
     const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
     REQUIRE(tracker.discover_target(target));
-    REQUIRE(tracker.record_probe_result(target, false));
+    check_transition(tracker.record_probe_result(target, false), TargetHealthState::kUnknown, TargetHealthState::kDown);
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
-    REQUIRE(tracker.record_probe_result(target, true));
-    REQUIRE(tracker.record_probe_result(target, true));
+    CHECK_FALSE(tracker.record_probe_result(target, true));
+    CHECK_FALSE(tracker.record_probe_result(target, true));
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
-    REQUIRE(tracker.record_probe_result(target, true));
+    check_transition(tracker.record_probe_result(target, true), TargetHealthState::kDown, TargetHealthState::kUp);
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kUp);
 }
 
@@ -185,31 +197,35 @@ TEST_CASE("TargetHealthTracker applies hysteresis to established targets", "[tar
     TargetHealthTracker tracker{SipHealthProbeSettings{}};
     const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
     REQUIRE(tracker.discover_target(target));
-    REQUIRE(tracker.record_probe_result(target, true));
+    CHECK_FALSE(tracker.record_probe_result(target, true));
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kUnknown);
-    REQUIRE(tracker.record_probe_result(target, true));
+    check_transition(tracker.record_probe_result(target, true), TargetHealthState::kUnknown, TargetHealthState::kUp);
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kUp);
-    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK_FALSE(tracker.record_probe_result(target, false));
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kUp);
-    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK_FALSE(tracker.record_probe_result(target, false));
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kUp);
-    REQUIRE(tracker.record_probe_result(target, false));
+    check_transition(tracker.record_probe_result(target, false), TargetHealthState::kUp, TargetHealthState::kDown);
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
-    REQUIRE(tracker.record_probe_result(target, true));
+    CHECK_FALSE(tracker.record_probe_result(target, false));
+    CHECK(require_health(tracker, target).consecutive_failures_ == 4);
+    CHECK_FALSE(tracker.record_probe_result(target, true));
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
-    REQUIRE(tracker.record_probe_result(target, true));
+    check_transition(tracker.record_probe_result(target, true), TargetHealthState::kDown, TargetHealthState::kUp);
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kUp);
+    CHECK_FALSE(tracker.record_probe_result(target, true));
+    CHECK(require_health(tracker, target).consecutive_successes_ == 3);
 }
 
 TEST_CASE("TargetHealthTracker marks an unknown target down after three failures", "[target_health]") {
     TargetHealthTracker tracker{SipHealthProbeSettings{}};
     const SipTarget target{.address_ = "192.0.2.1", .port_ = kTestPort};
     REQUIRE(tracker.discover_target(target));
-    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK_FALSE(tracker.record_probe_result(target, false));
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kUnknown);
-    REQUIRE(tracker.record_probe_result(target, false));
+    CHECK_FALSE(tracker.record_probe_result(target, false));
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kUnknown);
-    REQUIRE(tracker.record_probe_result(target, false));
+    check_transition(tracker.record_probe_result(target, false), TargetHealthState::kUnknown, TargetHealthState::kDown);
     CHECK(require_health(tracker, target).state_ == TargetHealthState::kDown);
 }
 
@@ -220,7 +236,7 @@ TEST_CASE("TargetHealthTracker resets consecutive counters after opposite result
     REQUIRE(tracker.discover_target(target));
     constexpr std::array kResults{true, false, true, false, true, false};
     for (const bool success : kResults) {
-        REQUIRE(tracker.record_probe_result(target, success));
+        CHECK_FALSE(tracker.record_probe_result(target, success));
         const auto health = require_health(tracker, target);
         CHECK(health.state_ == TargetHealthState::kUnknown);
         CHECK(health.consecutive_successes_ == (success ? std::size_t{1} : std::size_t{0}));
@@ -237,11 +253,11 @@ TEST_CASE("TargetHealthTracker maintains independent endpoint health", "[target_
     REQUIRE(tracker.discover_target(first));
     REQUIRE(tracker.discover_target(second));
     REQUIRE(tracker.discover_target(third));
-    REQUIRE(tracker.record_probe_result(first, true));
-    REQUIRE(tracker.record_probe_result(second, false));
-    REQUIRE(tracker.record_probe_result(first, true));
-    REQUIRE(tracker.record_probe_result(second, false));
-    REQUIRE(tracker.record_probe_result(second, false));
+    CHECK_FALSE(tracker.record_probe_result(first, true));
+    CHECK_FALSE(tracker.record_probe_result(second, false));
+    check_transition(tracker.record_probe_result(first, true), TargetHealthState::kUnknown, TargetHealthState::kUp);
+    CHECK_FALSE(tracker.record_probe_result(second, false));
+    check_transition(tracker.record_probe_result(second, false), TargetHealthState::kUnknown, TargetHealthState::kDown);
     CHECK_FALSE(tracker.discover_target(first));
     CHECK(require_health(tracker, first).state_ == TargetHealthState::kUp);
     CHECK(require_health(tracker, first).consecutive_successes_ == 2);

@@ -115,18 +115,13 @@ void TargetHealthMonitor::complete(const SipTarget& target, bool success) {
     if (outstanding != schedule.generation_) {
         return;
     }
-    const auto before = tracker_.health(target);
-    if (!before || !tracker_.record_probe_result(target, success)) {
-        return;
-    }
-    const auto after = tracker_.health(target);
-    if (after && after->state_ != before->state_) {
+    if (const auto transition = tracker_.record_probe_result(target, success)) {
         Log::sip()->info(
             "SIP target {}:{} health {} -> {}",
             target.address_,
             target.port_,
-            health_name(before->state_),
-            health_name(after->state_));
+            health_name(transition->previous_),
+            health_name(transition->current_));
     }
 }
 

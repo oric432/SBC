@@ -12,12 +12,13 @@ void TargetHealthTracker::remove_target(const SipTarget& target) {
     targets_.erase(target);
 }
 
-bool TargetHealthTracker::record_probe_result(const SipTarget& target, bool success) {
+std::optional<TargetHealthTransition> TargetHealthTracker::record_probe_result(const SipTarget& target, bool success) {
     const auto entry = targets_.find(target);
     if (entry == targets_.end()) {
-        return false;
+        return std::nullopt;
     }
     auto& health = entry->second;
+    const auto previous = health.state_;
     if (success) {
         health.consecutive_failures_ = 0;
         if (health.consecutive_successes_ < std::numeric_limits<std::size_t>::max()) {
@@ -36,7 +37,10 @@ bool TargetHealthTracker::record_probe_result(const SipTarget& target, bool succ
             health.state_ = TargetHealthState::kDown;
         }
     }
-    return true;
+    if (previous != health.state_) {
+        return TargetHealthTransition{.previous_ = previous, .current_ = health.state_};
+    }
+    return std::nullopt;
 }
 
 std::optional<TargetHealth> TargetHealthTracker::health(const SipTarget& target) const {
