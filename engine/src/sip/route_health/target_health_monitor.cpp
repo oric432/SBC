@@ -37,21 +37,26 @@ TargetHealthMonitor::TargetHealthMonitor(
     , tracker_(settings) {}
 
 void TargetHealthMonitor::synchronize(std::chrono::steady_clock::time_point now) {
-    auto snapshot = routes_.sip_targets_snapshot(snapshot_.generation_);
+    auto snapshot = routes_.sip_targets_snapshot(snapshot_generation_);
     if (!snapshot) {
         return;
     }
-    std::erase_if(due_, [&](const auto& entry) {
-        const auto retained = snapshot->targets_.find(entry.first);
-        if (retained != snapshot->targets_.end() && retained->second == snapshot_.targets_.at(entry.first)) {
-            return false;
+    for (auto entry = schedules_.begin(); entry != schedules_.end();) {
+        auto& schedule = entry->second;
+        const auto retained = snapshot->targets_.find(entry->first);
+        if (retained != snapshot->targets_.end() && retained->second == schedule.generation_) {
+            ++entry;
+            continue;
         }
-        tracker_.remove_target(entry.first);
-        if (const auto pending = pending_.find(entry.first); pending != pending_.end()) {
-            pending->second = false;
+        tracker_.remove_target(entry->first);
+        if (schedule.outstanding_generation_) {
+            schedule.generation_.reset();
+            ++entry;
         }
-        return true;
-    });
+        else {
+            entry = schedules_.erase(entry);
+        }
+    }
 
     const auto spacing =
         std::chrono::duration_cast<std::chrono::steady_clock::duration>(interval_) /
@@ -59,11 +64,13 @@ void TargetHealthMonitor::synchronize(std::chrono::steady_clock::time_point now)
     auto deadline = now + spacing;
     for (const auto& [target, generation] : snapshot->targets_) {
         if (tracker_.discover_target(target)) {
-            due_.emplace(target, deadline);
+            auto& schedule = schedules_[target];
+            schedule.generation_ = generation;
+            schedule.deadline_ = deadline;
             deadline += spacing;
         }
     }
-    snapshot_ = std::move(*snapshot);
+    snapshot_generation_ = snapshot->generation_;
 }
 
 void TargetHealthMonitor::poll() {
@@ -73,20 +80,21 @@ void TargetHealthMonitor::poll() {
     const auto now = now_();
     synchronize(now);
     for (std::size_t sent = 0; sent < kMaxProbesPerPoll; ++sent) {
-        auto next = due_.end();
-        for (auto entry = due_.begin(); entry != due_.end(); ++entry) {
-            if (entry->second <= now && (next == due_.end() || entry->second < next->second) &&
-                !pending_.contains(entry->first)) {
+        auto next = schedules_.end();
+        for (auto entry = schedules_.begin(); entry != schedules_.end(); ++entry) {
+            const auto& schedule = entry->second;
+            if (schedule.generation_ && !schedule.outstanding_generation_ && schedule.deadline_ <= now &&
+                (next == schedules_.end() || schedule.deadline_ < next->second.deadline_)) {
                 next = entry;
             }
         }
-        if (next == due_.end()) {
+        if (next == schedules_.end()) {
             return;
         }
 
         const auto target = next->first;
-        next->second = now + interval_;
-        pending_.emplace(target, true);
+        next->second.deadline_ = now + interval_;
+        next->second.outstanding_generation_ = next->second.generation_;
         send_(target, [this, target](bool success) { complete(target, success); });
     }
 }
@@ -96,8 +104,17 @@ void TargetHealthMonitor::complete(const SipTarget& target, bool success) {
         return;
     }
     synchronize(now_());
-    const auto pending = pending_.extract(target);
-    if (pending.empty() || !pending.mapped()) {
+    const auto entry = schedules_.find(target);
+    if (entry == schedules_.end() || !entry->second.outstanding_generation_) {
+        return;
+    }
+    auto& schedule = entry->second;
+    const auto outstanding = std::exchange(schedule.outstanding_generation_, std::nullopt);
+    if (!schedule.generation_) {
+        schedules_.erase(entry);
+        return;
+    }
+    if (outstanding != schedule.generation_) {
         return;
     }
     const auto before = tracker_.health(target);
@@ -117,9 +134,8 @@ void TargetHealthMonitor::complete(const SipTarget& target, bool success) {
 
 void TargetHealthMonitor::stop() {
     stopped_ = true;
-    snapshot_ = {};
-    due_.clear();
-    pending_.clear();
+    snapshot_generation_ = 0;
+    schedules_.clear();
     tracker_ = TargetHealthTracker{SipHealthProbeSettings{}};
 }
 

@@ -1,7 +1,10 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
+#include <optional>
+#include <unordered_map>
 
 #include "sip/route_health/target_health_tracker.hpp"
 
@@ -27,6 +30,13 @@ public:
     [[nodiscard]] std::optional<TargetHealth> health(const SipTarget& target) const;
 
 private:
+    struct TargetSchedule {
+        // Removed targets retain their outstanding slot until the old transaction completes.
+        std::optional<std::uint64_t> generation_;
+        std::chrono::steady_clock::time_point deadline_;
+        std::optional<std::uint64_t> outstanding_generation_;
+    };
+
     void synchronize(std::chrono::steady_clock::time_point now);
     void complete(const SipTarget& target, bool success);
 
@@ -34,11 +44,9 @@ private:
     std::function<void(const SipTarget&, std::function<void(bool)>)> send_;
     std::chrono::milliseconds interval_;
     std::function<std::chrono::steady_clock::time_point()> now_;
-    SipTargetsSnapshot snapshot_;
+    std::uint64_t snapshot_generation_{};
     TargetHealthTracker tracker_;
-    std::unordered_map<SipTarget, std::chrono::steady_clock::time_point, SipTargetHash> due_;
-    // Removed targets retain their outstanding slot until the old transaction completes.
-    std::unordered_map<SipTarget, bool, SipTargetHash> pending_;
+    std::unordered_map<SipTarget, TargetSchedule, SipTargetHash> schedules_;
     bool stopped_ = false;
 };
 
