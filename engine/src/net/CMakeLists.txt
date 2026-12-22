@@ -1,4 +1,5 @@
 add_library(net STATIC
+    dns_resolver.cpp
     pj_status_error.cpp
     rtp/rtp_cpp.cpp
     rtp/media_bridge.cpp
@@ -23,4 +24,5 @@ target_precompile_headers(net PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/pch.hpp)
 
 if(BUILD_TESTS)
     add_subdirectory(rtp/tests)
+    target_sources(net_tests PRIVATE tests/test_dns_resolver.cpp)
 endif()
