@@ -3,10 +3,12 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <format>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -17,6 +19,7 @@
 #include "sip/route_health/target_health_monitor.hpp"
 #include "sip/route_health/target_health_tracker.hpp"
 #include "sip/route_table/routes_store.hpp"
+#include "sip_udp_test.hpp"
 
 namespace SbcEngine {
 
@@ -475,6 +478,221 @@ TEST_CASE_METHOD(MonitorFixture, "Health monitor stops scheduling and ignores ou
     advance(kInterval);
     CHECK(probes_.size() == 1);
     CHECK_FALSE(monitor_.health(target_));
+}
+
+namespace {
+
+using namespace std::chrono_literals;
+
+struct OptionsProbeFixture : SipUdpTest {
+    OptionsProbeFixture() {
+        reject_outbound_ = false;
+        transaction_observer_.on_tx_request = [](pjsip_tx_data*) -> pj_status_t {
+            return reject_outbound_ ? PJ_EINVAL : PJ_SUCCESS;
+        };
+        register_observer();
+    }
+
+    OptionsProbeFixture(const OptionsProbeFixture&) = delete;
+    OptionsProbeFixture& operator=(const OptionsProbeFixture&) = delete;
+    OptionsProbeFixture(OptionsProbeFixture&&) = delete;
+    OptionsProbeFixture& operator=(OptionsProbeFixture&&) = delete;
+
+    ~OptionsProbeFixture() { shutdown_stack(); }
+
+    void start_probe(std::chrono::milliseconds timeout = kTargetProbeTimeout, std::string address = "127.0.0.1") {
+        stack_.options_probe().send(
+            {.address_ = std::move(address), .port_ = peer_.local_endpoint().port()},
+            [this](bool success) { probe_results_.push_back(success); },
+            timeout);
+    }
+
+    static void reject_outbound_requests() { reject_outbound_ = true; }
+
+    void poll(std::chrono::milliseconds duration) {
+        const auto deadline = std::chrono::steady_clock::now() + duration;
+        while (std::chrono::steady_clock::now() < deadline) {
+            stack_.options_probe().poll();
+            const pj_time_val timeout{.sec = 0, .msec = 10};
+            REQUIRE(pjsip_endpt_handle_events(stack_.endpt(), &timeout) == PJ_SUCCESS);
+        }
+    }
+
+    void reply_to_probe(const std::string& request, std::string_view status) {
+        std::string response = std::format("SIP/2.0 {}\r\n", status);
+        for (const std::string_view header : {"Via:", "From:", "To:", "Call-ID:", "CSeq:"}) {
+            const auto start = request.find(header);
+            REQUIRE(start != std::string::npos);
+            const auto end = request.find("\r\n", start);
+            REQUIRE(end != std::string::npos);
+            response += request.substr(start, end - start);
+            if (header == "To:") {
+                response += ";tag=peer";
+            }
+            response += "\r\n";
+        }
+        response += "Content-Length: 0\r\n\r\n";
+        send_request(peer_, response);
+    }
+
+    void send_inbound_options() {
+        const auto request = std::format(
+            "OPTIONS sip:127.0.0.1 SIP/2.0\r\n"
+            "Via: SIP/2.0/UDP 127.0.0.1:{};branch=z9hG4bK-inbound-options;rport\r\n"
+            "From: <sip:peer@127.0.0.1>;tag=peer\r\n"
+            "To: <sip:127.0.0.1>\r\n"
+            "Call-ID: inbound-options\r\n"
+            "CSeq: 1 OPTIONS\r\n"
+            "Max-Forwards: 70\r\nContent-Length: 0\r\n\r\n",
+            peer_.local_endpoint().port());
+        send_request(peer_, request);
+    }
+
+    void shutdown_stack() { stack_.shutdown(); }
+
+    std::vector<bool> probe_results_;
+
+private:
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) — PJSIP callback has no user-data slot
+    inline static bool reject_outbound_ = false;
+};
+
+} // namespace
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE_METHOD(
+    OptionsProbeFixture,
+    "Outbound OPTIONS completes once for any final response",
+    "[sip][target_health][options-probe]") {
+    start_probe();
+    auto request = receive_response(peer_);
+    REQUIRE(request.starts_with(std::format("OPTIONS sip:127.0.0.1:{} SIP/2.0", peer_.local_endpoint().port())));
+    CHECK(request.contains("From: <sip:health-sbc@127.0.0.1"));
+    CHECK(request.contains("Contact: <sip:health-sbc@127.0.0.1"));
+    reply_to_probe(request, "100 Trying");
+    CHECK(probe_results_.empty());
+
+    send_inbound_options();
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 "));
+    CHECK(probe_results_.empty());
+
+    reply_to_probe(request, "200 OK");
+    REQUIRE(probe_results_ == std::vector<bool>{true});
+    reply_to_probe(request, "200 OK");
+    CHECK(probe_results_ == std::vector<bool>{true});
+
+    for (const auto* status : {"401 Unauthorized", "404 Not Found", "408 Request Timeout", "503 Service Unavailable"}) {
+        start_probe();
+        request = receive_response(peer_);
+        REQUIRE(!request.empty());
+        reply_to_probe(request, status);
+    }
+    CHECK(probe_results_ == std::vector<bool>{true, true, true, true, true});
+}
+
+TEST_CASE_METHOD(
+    OptionsProbeFixture,
+    "Outbound OPTIONS fails after its deadline",
+    "[sip][target_health][options-probe]") {
+    start_probe(200ms);
+    const auto request = receive_response(peer_);
+    REQUIRE(!request.empty());
+    SECTION("Silent peer") {}
+    SECTION("Provisional response only") {
+        reply_to_probe(request, "100 Trying");
+    }
+    CHECK(probe_results_.empty());
+    poll(300ms);
+    REQUIRE(probe_results_ == std::vector<bool>{false});
+    reply_to_probe(request, "200 OK");
+    CHECK(probe_results_ == std::vector<bool>{false});
+}
+
+TEST_CASE_METHOD(
+    OptionsProbeFixture,
+    "Outbound OPTIONS handles PJSIP transaction timeout",
+    "[sip][target_health][options-probe]") {
+    constexpr unsigned kTransactionTimeoutMs = 50;
+    pjsip_tsx_set_timers(0, 0, 0, kTransactionTimeoutMs);
+    start_probe();
+    REQUIRE(!receive_response(peer_).empty());
+    poll(100ms);
+    CHECK(probe_results_ == std::vector<bool>{false});
+}
+
+TEST_CASE_METHOD(
+    OptionsProbeFixture,
+    "Outbound OPTIONS reports failed sends once",
+    "[sip][target_health][options-probe]") {
+    reject_outbound_requests();
+    start_probe();
+    REQUIRE(probe_results_ == std::vector<bool>{false});
+    poll(50ms);
+    CHECK(probe_results_ == std::vector<bool>{false});
+    CHECK(receive_response(peer_).empty());
+}
+
+TEST_CASE_METHOD(
+    OptionsProbeFixture,
+    "Stack shutdown completes pending OPTIONS probes",
+    "[sip][target_health][options-probe]") {
+    start_probe();
+    start_probe();
+    start_probe(kTargetProbeTimeout, "localhost");
+    CHECK(probe_results_.empty());
+    shutdown_stack();
+    CHECK(probe_results_ == std::vector<bool>{false, false, false});
+}
+
+TEST_CASE_METHOD(
+    OptionsProbeFixture,
+    "Hostname OPTIONS resolves asynchronously",
+    "[sip][target_health][options-probe]") {
+    start_probe(kTargetProbeTimeout, "localhost");
+    CHECK(receive_response(peer_).empty());
+    send_inbound_options();
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 "));
+    poll(200ms);
+    const auto request = receive_response(peer_);
+    REQUIRE(request.starts_with(std::format("OPTIONS sip:localhost:{} SIP/2.0", peer_.local_endpoint().port())));
+    reply_to_probe(request, "200 OK");
+    CHECK(probe_results_ == std::vector<bool>{true});
+}
+
+TEST_CASE_METHOD(
+    OptionsProbeFixture,
+    "Hostname OPTIONS includes resolution in its deadline",
+    "[sip][target_health][options-probe]") {
+    start_probe(1ms, "localhost");
+    send_inbound_options();
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 200 "));
+    poll(100ms);
+    CHECK(probe_results_ == std::vector<bool>{false});
+    CHECK(receive_response(peer_).empty());
+}
+
+TEST_CASE("Hostname OPTIONS processes DNS completions in bounded batches", "[sip][target_health][options-probe]") {
+    constexpr std::size_t kBatchSize = 64;
+    constexpr std::size_t kProbeCount = kBatchSize + 1;
+    constexpr int kProbePort = 5060;
+    std::vector<bool> results;
+    PjsipStack stack;
+    REQUIRE(stack.init(PjsipConfig{.bind_ip_ = "127.0.0.1", .sip_port_ = 0}));
+
+    for (std::size_t index = 0; index < kProbeCount; ++index) {
+        stack.options_probe().send(
+            {.address_ = "localhost", .port_ = kProbePort},
+            [&results](bool success) { results.push_back(success); },
+            1ms);
+    }
+    std::this_thread::sleep_for(10ms);
+    stack.options_probe().poll();
+    REQUIRE(results.size() <= kBatchSize);
+
+    for (std::size_t index = 0; index < kProbeCount; ++index) {
+        stack.options_probe().poll();
+    }
+    CHECK(results == std::vector<bool>(kProbeCount, false));
 }
 
 } // namespace SbcEngine
