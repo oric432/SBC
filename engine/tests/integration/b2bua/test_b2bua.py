@@ -2945,11 +2945,14 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
         assert sipp.returncode == 0, output
 
 
-@pytest.mark.slow
 @pytest.mark.requires_stub
-@pytest.mark.parametrize("sbc_engine", [{"logging": {"level": "debug"}, "sip.health_probe": {}}], indirect=True)
+@pytest.mark.parametrize(
+    "sbc_engine",
+    [{"logging": {"level": "debug"}, "sip.health_probe": {"interval_s": 3, "timeout_ms": 2000}}],
+    indirect=True,
+)
 def test_route_target_health_monitor(sbc_engine, ports, routes_stub_server, initial_routes, registered_user):
-    interval = 30.0
+    interval = 3.0
     peer = _RawSipPeer(ports.sbc_port)
     registered = _RawSipPeer(ports.sbc_port)
     replacement = _RawSipPeer(ports.sbc_port)
