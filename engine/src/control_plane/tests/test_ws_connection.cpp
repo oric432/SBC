@@ -361,11 +361,11 @@ TEST_CASE("ControlPlaneClient refreshes SIP targets from pushed snapshots", "[co
     constexpr int kReplacementPort = 5070;
     CHECK(replacement.generation_ > initial.generation_);
     CHECK(
-        initial.targets_ == std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>{
-                                {{.address_ = "192.0.2.1", .port_ = kInitialPort}, initial.generation_}});
+        *initial.targets_ == std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>{
+                                 {{.address_ = "192.0.2.1", .port_ = kInitialPort}, initial.generation_}});
     CHECK(
-        replacement.targets_ == std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>{
-                                    {{.address_ = "192.0.2.2", .port_ = kReplacementPort}, replacement.generation_}});
+        *replacement.targets_ == std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>{
+                                     {{.address_ = "192.0.2.2", .port_ = kReplacementPort}, replacement.generation_}});
 }
 
 TEST_CASE("ControlPlaneClient reconnects when an acknowledgement times out", "[control_plane_client]") {
