@@ -1,5 +1,6 @@
 #include "options_probe.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <limits>
@@ -11,6 +12,8 @@
 namespace SbcEngine {
 
 namespace {
+
+constexpr std::size_t kMaxDnsHandlersPerPoll = 64;
 
 void add_address(pjsip_server_addresses& addresses, const boost::asio::ip::udp::endpoint& endpoint) {
     if (addresses.count == PJSIP_MAX_RESOLVED_ADDRESSES) {
@@ -111,7 +114,11 @@ void OptionsProbe::resolve(
 
 void OptionsProbe::poll() {
     dns_context_.restart();
-    dns_context_.poll();
+    for (std::size_t handled = 0; handled < kMaxDnsHandlersPerPoll; ++handled) {
+        if (dns_context_.poll_one() == 0) {
+            break;
+        }
+    }
 }
 
 void OptionsProbe::send_resolved(

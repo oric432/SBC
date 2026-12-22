@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1185,6 +1186,30 @@ TEST_CASE_METHOD(IngressTest, "Hostname OPTIONS includes resolution in its deadl
     poll(100ms);
     CHECK(probe_results_ == std::vector<bool>{false});
     CHECK(receive_response(peer_).empty());
+}
+
+TEST_CASE("Hostname OPTIONS processes DNS completions in bounded batches", "[sip][options-probe]") {
+    constexpr std::size_t kBatchSize = 64;
+    constexpr std::size_t kProbeCount = kBatchSize + 1;
+    constexpr int kProbePort = 5060;
+    std::vector<bool> results;
+    PjsipStack stack;
+    REQUIRE(stack.init(PjsipConfig{.bind_ip_ = "127.0.0.1", .sip_port_ = 0}));
+
+    for (std::size_t index = 0; index < kProbeCount; ++index) {
+        stack.options_probe().send(
+            {.address_ = "localhost", .port_ = kProbePort},
+            [&results](bool success) { results.push_back(success); },
+            1ms);
+    }
+    std::this_thread::sleep_for(10ms);
+    stack.options_probe().poll();
+    REQUIRE(results.size() <= kBatchSize);
+
+    for (std::size_t index = 0; index < kProbeCount; ++index) {
+        stack.options_probe().poll();
+    }
+    CHECK(results == std::vector<bool>(kProbeCount, false));
 }
 
 } // namespace SbcEngine
