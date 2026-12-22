@@ -56,6 +56,39 @@ TEST_CASE("DNS resolver resolves localhost within the deadline", "[dns_resolver]
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
+TEST_CASE("DNS resolver rejects invalid inputs once", "[dns_resolver]") {
+    std::string host = "127.0.0.1";
+    auto port = kTestPort;
+    std::chrono::milliseconds timeout = std::chrono::seconds{1};
+
+    SECTION("Empty hostname") {
+        host.clear();
+    }
+    SECTION("Zero port") {
+        port = 0;
+    }
+    SECTION("Zero timeout") {
+        timeout = std::chrono::milliseconds::zero();
+    }
+    SECTION("Negative timeout") {
+        timeout = std::chrono::milliseconds{-1};
+    }
+
+    std::size_t completions = 0;
+    DnsResolver resolver;
+    resolver.resolve(host, port, timeout, [&](const auto& error, const auto& endpoints, auto remaining) {
+        CHECK(error == boost::asio::error::invalid_argument);
+        CHECK(endpoints.empty());
+        CHECK(remaining == std::chrono::milliseconds::zero());
+        ++completions;
+    });
+    CHECK(completions == 1);
+    resolver.cancel_all();
+    resolver.poll();
+    CHECK(completions == 1);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
 TEST_CASE("DNS resolver completes expired and cancelled lookups once", "[dns_resolver]") {
     const bool cancel = GENERATE(true, false);
     DnsResolver resolver;
