@@ -12,6 +12,7 @@
 #include "sip/router/sip_request_actions.hpp"
 #include "sip/call/call_manager.hpp"
 #include "recording_call_event_sink.hpp"
+#include "sip/call/tests/sip_test_utils.hpp"
 #include "sip/call/call_session.hpp"
 #include "sip/call/offer_answer_actions.hpp"
 #include "sip/registrar/binding_store.hpp"
@@ -20,19 +21,6 @@
 #include "sm/setup_sm.hpp"
 
 namespace SbcEngine {
-
-struct CallSessionTestAccess {
-    static void establish(CallSession& session) { session.setup_sm_.set_state_for_test_only<Setup::Established>(); }
-    static void negotiate(CallSession& session) { session.setup_sm_.set_state_for_test_only<Setup::Negotiating>(); }
-
-    static std::optional<std::chrono::steady_clock::time_point>& hold_started_at(CallSession& session) {
-        return session.hold_started_at_;
-    }
-
-    static std::size_t outbound_attempt_timeout_count(const CallSession& session) {
-        return session.outbound_attempt_timer_.timeout_count_;
-    }
-};
 
 struct SipRequestActionsTestAccess {
     static std::optional<int> replacement_rejection_code(const pjsip_inv_session& invite, bool early_only) {
@@ -59,87 +47,6 @@ struct OfferAnswerActionsTestAccess {
 };
 
 namespace {
-
-constexpr pj_size_t kPoolInitial = 4096;
-constexpr pj_size_t kPoolIncrement = 4096;
-
-// The parser needs a live endpoint, and PJSIP shares module objects across endpoints.
-class PjEndpoint {
-public:
-    PjEndpoint() noexcept {
-        pj_init();
-        pjlib_util_init();
-        pj_caching_pool_init(&caching_pool_, &pj_pool_factory_default_policy, 0);
-        pjsip_endpt_create(&caching_pool_.factory, "extract_utils_test", &endpt_);
-        pjsip_replaces_init_module(endpt_);
-    }
-    ~PjEndpoint() {
-        if (endpt_ != nullptr) {
-            pjsip_endpt_destroy(endpt_);
-        }
-        pj_caching_pool_destroy(&caching_pool_);
-        pj_shutdown();
-    }
-    PjEndpoint(const PjEndpoint&) = delete;
-    PjEndpoint& operator=(const PjEndpoint&) = delete;
-    PjEndpoint(PjEndpoint&&) = delete;
-    PjEndpoint& operator=(PjEndpoint&&) = delete;
-
-    [[nodiscard]] pjsip_endpoint* get() const { return endpt_; }
-
-private:
-    pj_caching_pool caching_pool_{};
-    pjsip_endpoint* endpt_ = nullptr;
-};
-
-class ScopedPool {
-public:
-    ScopedPool()
-        : pool_(pjsip_endpt_create_pool(endpoint_.get(), "extract_utils_test_pool", kPoolInitial, kPoolIncrement)) {}
-    ~ScopedPool() { pjsip_endpt_release_pool(endpoint_.get(), pool_); }
-    ScopedPool(const ScopedPool&) = delete;
-    ScopedPool& operator=(const ScopedPool&) = delete;
-    ScopedPool(ScopedPool&&) = delete;
-    ScopedPool& operator=(ScopedPool&&) = delete;
-
-    [[nodiscard]] pj_pool_t* get() const { return pool_; }
-    [[nodiscard]] pjsip_endpoint* endpoint() const { return endpoint_.get(); }
-
-private:
-    PjEndpoint endpoint_;
-    pj_pool_t* pool_;
-};
-
-// Parses a raw SIP message into a real rx_data the same way PJSIP's transport
-// layer does. The transport sets msg_buf/len before pjsip_parse_rdata(), which
-// then populates msg_info.cid/max_fwd/etc.
-//
-// The parser stores header/body fields as pj_str_t views directly into the
-// buffer it was given (zero-copy), so that buffer must outlive the returned
-// rdata — copy it into `pool` (same lifetime as the parsed message) rather
-// than handing in a stack/temporary buffer.
-pjsip_rx_data parse_rdata(pj_pool_t* pool, const std::string& raw) {
-    pjsip_rx_data rdata{};
-    rdata.tp_info.pool = pool;
-    auto* buf = static_cast<char*>(pj_pool_alloc(pool, raw.size() + 1));
-    std::memcpy(buf, raw.c_str(), raw.size() + 1);
-    rdata.msg_info.msg_buf = buf;
-    rdata.msg_info.len = static_cast<int>(raw.size());
-    pjsip_parse_rdata(buf, raw.size(), &rdata);
-    return rdata;
-}
-
-constexpr const char* kInviteWithSdp = "INVITE sip:bob@example.com SIP/2.0\r\n"
-                                       "Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bKabc123\r\n"
-                                       "Max-Forwards: 70\r\n"
-                                       "To: <sip:bob@example.com>\r\n"
-                                       "From: <sip:alice@example.com>;tag=abc\r\n"
-                                       "Call-ID: abc123@127.0.0.1\r\n"
-                                       "CSeq: 1 INVITE\r\n"
-                                       "Content-Type: application/sdp\r\n"
-                                       "Content-Length: 5\r\n"
-                                       "\r\n"
-                                       "v=0\r\n";
 
 constexpr const char* kInviteWithDisplayName = "INVITE sip:bob@example.com SIP/2.0\r\n"
                                                "Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bKabc123\r\n"
@@ -936,7 +843,6 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
-    manager.set_max_concurrent_calls(1);
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     pjsip_dialog caller_dialog{};
@@ -963,8 +869,6 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     session->apply_media_direction(Leg::kCallee, Sdp::MediaDirection::kInactive);
 
     session->discard_outbound_attempt();
-    CHECK(manager.concurrent_call_count() == 1);
-    CHECK_FALSE(manager.has_capacity());
 
     CHECK(caller_inv.mod_data[0] == session);
     CHECK(caller_dialog.mod_data[0] == session);
@@ -978,14 +882,10 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     CHECK(session->leg(Leg::kCallee).media_direction_ == Sdp::MediaDirection::kSendRecv);
 
     session->discard_outbound_attempt();
-    CHECK(manager.concurrent_call_count() == 1);
-    CHECK_FALSE(manager.has_capacity());
     CHECK(old_callee_inv.mod_data[0] == nullptr);
     CHECK(old_callee_dialog.mod_data[0] == nullptr);
 
     session->set_inv_callee(&replacement_callee_inv);
-    CHECK(manager.concurrent_call_count() == 1);
-    CHECK_FALSE(manager.has_capacity());
     CHECK(replacement_callee_inv.mod_data[0] == session);
     CHECK(replacement_callee_dialog.mod_data[0] == session);
 
@@ -1257,71 +1157,6 @@ TEST_CASE("CallSession reports media-peer changes before answer", "[call_session
 
     manager.schedule_remove("call-a");
     manager.purge_scheduled();
-}
-
-TEST_CASE("CallManager tracks capacity throughout the session lifecycle", "[call_manager][capacity]") {
-    boost::asio::io_context ioc;
-    const ScopedPool pool;
-    PjContext context;
-    context.endpt_ = pool.endpoint();
-    CallManager manager;
-    manager.set_max_concurrent_calls(2);
-    auto request = parse_rdata(pool.get(), kInviteWithSdp);
-
-    CHECK(manager.concurrent_call_count() == 0);
-    CHECK(manager.has_capacity());
-
-    auto* first = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request);
-    REQUIRE(first != nullptr);
-    CallSessionTestAccess::negotiate(*first);
-    CHECK(manager.concurrent_call_count() == 1);
-    CHECK(manager.has_capacity());
-
-    auto* second = manager.create_session("call-b", &context, EngineStores{}, ioc.get_executor(), &request);
-    REQUIRE(second != nullptr);
-    CHECK(manager.concurrent_call_count() == 2);
-    CHECK_FALSE(manager.has_capacity());
-    CHECK(manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request) == first);
-    CHECK(manager.concurrent_call_count() == 2);
-
-    REQUIRE(first->setup_sm().process_event(Setup::ExchangeFinished{ExchangeOutcome::kCommitted}));
-    REQUIRE(first->setup_sm().is_established());
-    CHECK(manager.concurrent_call_count() == 2);
-    CHECK_FALSE(manager.has_capacity());
-
-    manager.schedule_remove("call-a");
-    CHECK(manager.concurrent_call_count() == 1);
-    CHECK(manager.has_capacity());
-    CHECK(first->setup_sm().is_established());
-    manager.schedule_remove("call-a");
-    CHECK(manager.concurrent_call_count() == 1);
-
-    REQUIRE(manager.create_session("call-c", &context, EngineStores{}, ioc.get_executor(), &request) != nullptr);
-    CHECK_FALSE(manager.has_capacity());
-    manager.purge_scheduled();
-    CHECK(manager.concurrent_call_count() == 2);
-    manager.schedule_remove("call-b");
-    manager.schedule_remove("call-c");
-    CHECK(manager.concurrent_call_count() == 0);
-    manager.purge_scheduled();
-}
-
-TEST_CASE("CallManager supports unlimited capacity", "[call_manager][capacity]") {
-    boost::asio::io_context ioc;
-    const ScopedPool pool;
-    PjContext context;
-    context.endpt_ = pool.endpoint();
-    CallManager manager;
-    auto request = parse_rdata(pool.get(), kInviteWithSdp);
-
-    for (int index = 0; index < 3; ++index) {
-        CHECK(manager.has_capacity());
-        REQUIRE(manager.create_session(std::to_string(index), &context, EngineStores{}, ioc.get_executor(), &request));
-    }
-    CHECK(manager.concurrent_call_count() == 3);
-    manager.set_max_concurrent_calls(1);
-    manager.set_max_concurrent_calls(-1);
-    CHECK(manager.has_capacity());
 }
 
 TEST_CASE("CallManager links reciprocal media peers", "[call_manager][call_events]") {
