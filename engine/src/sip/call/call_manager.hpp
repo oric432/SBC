@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <memory>
@@ -36,7 +37,9 @@ public:
 
     [[nodiscard]] std::size_t concurrent_call_count() const;
     [[nodiscard]] bool has_capacity() const;
-    void set_max_concurrent_calls(int max_concurrent_calls) { max_concurrent_calls_ = max_concurrent_calls; }
+    void set_max_concurrent_calls(int max_concurrent_calls) {
+        max_concurrent_calls_ = std::max(0, max_concurrent_calls);
+    }
 
     CallSession* create_session(
         const std::string& call_id,

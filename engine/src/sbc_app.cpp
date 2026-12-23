@@ -1,6 +1,5 @@
 #include "sbc_app.hpp"
 
-#include <algorithm>
 #include <csignal>
 #include <cstdlib>
 
@@ -35,6 +34,7 @@ void SbcApp::init() {
     Log::init_logging();
 
     const Settings settings = init_settings();
+    call_manager_.set_max_concurrent_calls(settings.sip.max_concurrent_calls);
     registrar_config_.min_expires_s_ = settings.registrar.min_expires_s;
     registrar_config_.max_expires_s_ = settings.registrar.max_expires_s;
     registrar_config_.binding_sweep_interval_s_ = settings.registrar.binding_sweep_interval_s;
@@ -96,7 +96,6 @@ PjsipConfig SbcApp::init_pjsip(const Settings& settings) {
     config.invite_timeout_ms_ = settings.sip.invite_timeout_ms;
     config.rtp_inactivity_timeout_s_ = settings.sip.rtp_inactivity_timeout_s;
     config.max_hold_duration_s_ = settings.sip.max_hold_duration_s;
-    config.max_concurrent_calls_ = std::max(0, settings.sip.max_concurrent_calls);
     config.pjsip_log_level_ = resolve_pjsip_log_level(settings.logging.pjsip_level);
 
     if (auto res = stack_.init(config, settings.sip.source_rate_limit); !res) {
@@ -146,7 +145,6 @@ void SbcApp::init_context(const PjsipConfig& config) {
     ctx_.pjmedia_endpoint_ = &pjmedia_endpoint_;
     ctx_.call_events_ = control_plane_client_.get();
     call_manager_.set_module_id(ctx_.module_id_);
-    call_manager_.set_max_concurrent_calls(config.max_concurrent_calls_);
 
     stack_.set_router(&router_);
 }

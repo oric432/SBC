@@ -1264,9 +1264,8 @@ TEST_CASE("CallManager tracks capacity throughout the session lifecycle", "[call
     const ScopedPool pool;
     PjContext context;
     context.endpt_ = pool.endpoint();
-    context.config_.max_concurrent_calls_ = 2;
     CallManager manager;
-    manager.set_max_concurrent_calls(context.config_.max_concurrent_calls_);
+    manager.set_max_concurrent_calls(2);
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     CHECK(manager.concurrent_call_count() == 0);
@@ -1320,6 +1319,8 @@ TEST_CASE("CallManager supports unlimited capacity", "[call_manager][capacity]")
         REQUIRE(manager.create_session(std::to_string(index), &context, EngineStores{}, ioc.get_executor(), &request));
     }
     CHECK(manager.concurrent_call_count() == 3);
+    manager.set_max_concurrent_calls(1);
+    manager.set_max_concurrent_calls(-1);
     CHECK(manager.has_capacity());
 }
 

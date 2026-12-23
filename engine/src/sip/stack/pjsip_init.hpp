@@ -34,7 +34,6 @@ struct PjsipConfig {
     int invite_timeout_ms_ = kDefaultInviteTimeoutMs;
     int rtp_inactivity_timeout_s_ = kDefaultRtpInactivityTimeoutSeconds;
     int max_hold_duration_s_ = kDefaultMaxHoldDurationSeconds;
-    int max_concurrent_calls_ = 0;
 
     // "<sip:{identity_user_}@{local_ip_}:{sip_port_}>" — the SBC's own reachable
     // address, used as Contact/From on legs it originates or answers.
