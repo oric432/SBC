@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from .conftest import PCAP_PATHS, fetch_control_plane_calls, start_sipp, stop_sipp
+from .conftest import PCAP_PATHS, _backend_call, fetch_control_plane_calls, start_sipp, stop_sipp
 from .scenarios import SCENARIOS
 
 _log = logging.getLogger("integration.b2bua")
@@ -1643,8 +1643,11 @@ class _RawSipPeer:
 
     def reply(self, request: _SipDatagram, status: int, *, to_tag: str | None = None, body: str = "") -> str:
         reasons = {
+            100: "Trying",
             180: "Ringing",
+            183: "Session Progress",
             200: "OK",
+            404: "Not Found",
             481: "Call/Transaction Does Not Exist",
             486: "Busy Here",
             487: "Request Terminated",
@@ -1859,8 +1862,10 @@ class _B2buaCall:
         )
 
 
-def _start_raw_call(caller: _RawSipPeer, callee: _RawSipPeer, *, confirm: bool) -> _B2buaCall:
-    incoming = caller.invite()
+def _start_raw_call(
+    caller: _RawSipPeer, callee: _RawSipPeer, *, confirm: bool, destination: str = "service"
+) -> _B2buaCall:
+    incoming = caller.invite(destination=destination)
     outgoing = callee.request("INVITE")
     assert _header_value(outgoing.text, "Call-ID") != incoming.call_id
     assert _sip_cseq(outgoing.text)[1] == "INVITE"
@@ -2906,3 +2911,323 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
         caller.response("BYE", dialog.call_id, 200)
         output, _ = sipp.communicate(timeout=5)
         assert sipp.returncode == 0, output
+
+
+def _reject_at_call_cap(
+    caller: _RawSipPeer, *, retransmit: bool = False, destination: str = "service"
+) -> _InboundDialog:
+    rejected = caller.invite(destination=destination)
+    rejected.final = caller.response("INVITE", rejected.call_id, 503).text
+    if retransmit:
+        caller.send(rejected.invite)
+        assert caller.response("INVITE", rejected.call_id, 503).text == rejected.final
+    caller.ack(rejected)
+    return rejected
+
+
+def _assert_call_cap_history(stub, call_id: str) -> None:
+    terminated = stub.wait_for_call_terminated(call_id)
+    assert terminated["status"] == "Failed", terminated
+    assert terminated["failure_reason"] == "call-cap-exceeded", terminated
+    assert terminated.get("duration_seconds") is None, terminated
+    events = [
+        event["type"]
+        for event in stub.events_since(0)
+        if event.get(event["type"], {}).get("sip_call_id") == call_id
+    ]
+    assert events == ["call_started", "call_terminated"], events
+
+
+def _answer_pending_call(caller: _RawSipPeer, callee: _RawSipPeer, call: _B2buaCall) -> None:
+    callee.reply(
+        call.outgoing_invite, 200, to_tag=_sip_tag(call.outgoing_progress, "To"), body=_raw_sdp(42000)
+    )
+    callee.request("ACK", call.outgoing_call_id)
+    _confirm_ingress_call(caller, call.incoming)
+
+
+@pytest.fixture
+def call_cap_peers(ports):
+    with (
+        closing(_RawSipPeer(ports.sbc_port)) as caller,
+        closing(_RawSipPeer(ports.sbc_port, ports.callee_port)) as callee,
+    ):
+        yield caller, callee
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 2}}], indirect=True, scope="function")
+def test_b2bua_call_cap_rejects_excess_calls(sbc_engine, call_cap_peers, routes_stub_server):
+    caller, callee = call_cap_peers
+    calls = [_start_raw_call(caller, callee, confirm=True) for _ in range(2)]
+    rejected = _reject_at_call_cap(caller)
+    callee.assert_no_request("INVITE")
+    _assert_call_cap_history(routes_stub_server, rejected.call_id)
+    for call in calls:
+        caller.assert_no_request("BYE", call.incoming.call_id)
+        callee.assert_no_request("BYE", call.outgoing_call_id)
+        _end_call_from_caller(caller, callee, call.incoming, call.outgoing_call_id)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 1}}], indirect=True, scope="function")
+@pytest.mark.parametrize("progress", [180, 183], ids=["ringing", "early-media"])
+def test_b2bua_call_cap_counts_pending_calls(sbc_engine, ports, call_cap_peers, progress):
+    caller, callee = call_cap_peers
+    with (
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as caller_rtp,
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as callee_rtp,
+    ):
+        caller_rtp.bind((ports.local_ip, 0))
+        callee_rtp.bind((ports.local_ip, 0))
+        caller_rtp.settimeout(2)
+        incoming = caller.invite(body=_raw_sdp(caller_rtp.getsockname()[1]))
+        outbound = callee.request("INVITE")
+        answer = _raw_sdp(callee_rtp.getsockname()[1])
+        callee.reply(outbound, progress, to_tag="pending", body=answer if progress == 183 else "")
+        incoming.provisional = caller.response("INVITE", incoming.call_id, progress).text
+        _reject_at_call_cap(caller)
+        callee.assert_no_request("INVITE")
+        if progress == 183:
+            _sdp_rtp_endpoint(incoming.provisional)
+            packet = struct.pack("!BBHII", 0x80, 0, 1, 160, 12345) + bytes(160)
+            callee_rtp.sendto(packet, _sdp_rtp_endpoint(outbound.text))
+            assert caller_rtp.recvfrom(2048)[0] == packet
+        callee.reply(outbound, 200, to_tag="pending", body=answer if progress == 180 else "")
+        outbound_id = _header_value(outbound.text, "Call-ID")
+        callee.request("ACK", outbound_id)
+        _confirm_ingress_call(caller, incoming)
+        _end_call_from_caller(caller, callee, incoming, outbound_id)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 1}}], indirect=True, scope="function")
+@pytest.mark.parametrize("initiator", ["caller", "callee"])
+def test_b2bua_call_cap_releases_slot_on_bye(sbc_engine, call_cap_peers, initiator):
+    caller, callee = call_cap_peers
+    call = _start_raw_call(caller, callee, confirm=True)
+    _reject_at_call_cap(caller)
+    callee.assert_no_request("INVITE")
+    if initiator == "caller":
+        _end_call_from_caller(caller, callee, call.incoming, call.outgoing_call_id)
+    else:
+        bye = callee._build_request(
+            "BYE",
+            call.outgoing_call_id,
+            _sip_tag(call.outgoing_progress, "To"),
+            _sip_tag(call.outgoing_invite.text, "From"),
+            2,
+            f"z9hG4bK-{uuid.uuid4().hex}",
+            [],
+            "",
+        )
+        callee.send(bye)
+        caller.reply(caller.request("BYE", call.incoming.call_id), 200)
+        callee.response("BYE", call.outgoing_call_id, 200)
+    recovered = _start_raw_call(caller, callee, confirm=True)
+    _end_call_from_caller(caller, callee, recovered.incoming, recovered.outgoing_call_id)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 1}}], indirect=True, scope="function")
+def test_b2bua_call_cap_releases_slot_on_cancel(sbc_engine, call_cap_peers):
+    caller, callee = call_cap_peers
+    call = _start_raw_call(caller, callee, confirm=False)
+    _reject_at_call_cap(caller)
+    callee.assert_no_request("INVITE")
+    caller.cancel(call.incoming)
+    caller.response("CANCEL", call.incoming.call_id, 200)
+    cancel = callee.request("CANCEL", call.outgoing_call_id)
+    callee.reply(cancel, 200)
+    callee.reply(call.outgoing_invite, 487, to_tag=_sip_tag(call.outgoing_progress, "To"))
+    callee.request("ACK", call.outgoing_call_id)
+    call.incoming.final = caller.response("INVITE", call.incoming.call_id, 487).text
+    caller.ack(call.incoming)
+    recovered = _start_raw_call(caller, callee, confirm=True)
+    _end_call_from_caller(caller, callee, recovered.incoming, recovered.outgoing_call_id)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 1}}], indirect=True, scope="function")
+@pytest.mark.parametrize(
+    "failure,expected_status",
+    [(486, 486), (404, 404), ("timeout", 408), ("no-route", 403), ("media", 500), ("exhausted", 503)],
+)
+def test_b2bua_call_cap_releases_slot_on_failure(
+    sbc_engine, ports, call_cap_peers, routes_stub_server, failure, expected_status
+):
+    caller, callee = call_cap_peers
+    with closing(_RawSipPeer(ports.sbc_port, ports.first_target_port)) as first_target:
+        destination = {"no-route": "unmatched-call-cap", "exhausted": "failover-503"}.get(failure, "service")
+        offer = _raw_sdp(41000)
+        if failure == "media":
+            offer = offer.replace("RTP/AVP 0", "RTP/AVP 18").replace("rtpmap:0 PCMU/8000", "rtpmap:18 G729/8000")
+        failed = caller.invite(destination=destination, body=offer)
+        if failure == "exhausted":
+            outbound = first_target.request("INVITE")
+            first_target.reply(outbound, 503, to_tag="first-failed")
+            first_target.request("ACK", _header_value(outbound.text, "Call-ID"))
+        if failure != "no-route":
+            outbound = callee.request("INVITE")
+            outbound_id = _header_value(outbound.text, "Call-ID")
+            if failure == "timeout":
+                callee.reply(outbound, 100)
+            else:
+                status = {"exhausted": 503, "media": 200}.get(failure, failure)
+                callee.reply(outbound, status, to_tag="failed", body=_raw_sdp(42000) if status == 200 else "")
+                callee.request("ACK", outbound_id)
+                if failure == "media":
+                    callee.reply(callee.request("BYE", outbound_id), 200)
+        failed.final = caller._receive(
+            lambda message: (_sip_status(message) or 0) >= 200
+            and _sip_cseq(message)[1] == "INVITE"
+            and _header_value(message, "Call-ID") == failed.call_id,
+            timeout_s=6,
+        ).text
+        assert _sip_status(failed.final) == expected_status, failed.final
+        caller.ack(failed)
+        if failure == "timeout":
+            callee.reply(callee.request("CANCEL", outbound_id), 200)
+            callee.reply(outbound, 487, to_tag="timed-out")
+            callee.request("ACK", outbound_id)
+        terminated = routes_stub_server.wait_for_call_terminated(failed.call_id)
+        assert terminated.get("duration_seconds") is None, terminated
+        if failure == "no-route":
+            callee.assert_no_request("INVITE")
+        recovered = _start_raw_call(caller, callee, confirm=True)
+        _end_call_from_caller(caller, callee, recovered.incoming, recovered.outgoing_call_id)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 1}}], indirect=True, scope="function")
+def test_b2bua_call_cap_retains_slot_during_failover(sbc_engine, ports, call_cap_peers):
+    caller, callee = call_cap_peers
+    with closing(_RawSipPeer(ports.sbc_port, ports.raw_silent_target_port)) as first_target:
+        incoming = caller.invite(destination="failover-raw-timeout")
+        first = first_target.request("INVITE")
+        outgoing = callee.request("INVITE")
+        assert _header_value(first.text, "Call-ID") != _header_value(outgoing.text, "Call-ID")
+        provisional = callee.reply(outgoing, 180, to_tag="successor")
+        incoming.provisional = caller.response("INVITE", incoming.call_id, 180).text
+        _reject_at_call_cap(caller)
+        callee.assert_no_request("INVITE")
+        call = _B2buaCall(incoming, outgoing, provisional)
+        _answer_pending_call(caller, callee, call)
+        _end_call_from_caller(caller, callee, incoming, call.outgoing_call_id)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 2}}], indirect=True, scope="function")
+def test_b2bua_call_cap_handles_invite_retransmissions(sbc_engine, call_cap_peers, routes_stub_server):
+    caller, callee = call_cap_peers
+    first = _start_raw_call(caller, callee, confirm=False)
+    caller.send(first.incoming.invite)
+    assert caller.response("INVITE", first.incoming.call_id, 180).text == first.incoming.provisional
+    callee.assert_no_request("INVITE")
+    _answer_pending_call(caller, callee, first)
+    second = _start_raw_call(caller, callee, confirm=True)
+    rejected = _reject_at_call_cap(caller, retransmit=True)
+    callee.assert_no_request("INVITE")
+    _end_call_from_caller(caller, callee, first.incoming, first.outgoing_call_id)
+    _end_call_from_caller(caller, callee, second.incoming, second.outgoing_call_id)
+    routes_stub_server.wait_for_call_terminated(second.incoming.call_id)
+    _assert_call_cap_history(routes_stub_server, rejected.call_id)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 0}}], indirect=True, scope="function")
+def test_b2bua_call_cap_disabled(sbc_engine, ports, render_scenario, run_sipp_callee):
+    callee = render_scenario("callee.xml.j2", scenario_name="unlimited_calls", timed_probes=[])
+    with closing(_RawSipPeer(ports.sbc_port)) as caller, run_sipp_callee(callee, calls=5):
+        calls = []
+        for _ in range(5):
+            dialog = caller.invite()
+            _confirm_ingress_call(caller, dialog)
+            calls.append(dialog)
+        for dialog in calls:
+            _finish_ingress_call(caller, dialog)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 2}}], indirect=True, scope="function")
+def test_b2bua_call_cap_is_global(sbc_engine, ports):
+    with (
+        closing(_RawSipPeer(ports.sbc_port, local_ip="127.0.0.2")) as first,
+        closing(_RawSipPeer(ports.sbc_port, local_ip="127.0.0.3")) as second,
+        closing(_RawSipPeer(ports.sbc_port, local_ip="127.0.0.4")) as third,
+        closing(_RawSipPeer(ports.sbc_port, ports.callee_port)) as callee,
+    ):
+        established = []
+        for caller, destination in [(first, "service"), (second, "123")]:
+            incoming = caller.invite(destination=destination)
+            outgoing = _answer_failover_attempt(caller, callee, incoming)
+            assert outgoing.text.startswith(f"INVITE sip:{destination}@"), outgoing.text
+            established.append((caller, incoming, _header_value(outgoing.text, "Call-ID")))
+        _reject_at_call_cap(third, destination="rewrite-123")
+        callee.assert_no_request("INVITE")
+        for caller, incoming, outgoing_id in established:
+            _end_call_from_caller(caller, callee, incoming, outgoing_id)
+
+
+@pytest.fixture
+def call_cap_backend_route(request, ports, sbc_engine):
+    base_url = request.config.getoption("--live-backend-url")
+    destination = f"call-cap-{uuid.uuid4().hex}"
+    status, raw = _backend_call(
+        base_url,
+        "POST",
+        "/api/b2bua/routes",
+        {
+            "id": destination,
+            "priority": 1,
+            "match": {"dest_pattern": destination, "source_cidr": []},
+            "action": "route",
+            "targets": [{"kind": "sip", "address": ports.local_ip, "port": ports.callee_port}],
+            "rewrite": {},
+        },
+    )
+    assert status == 201, raw
+    try:
+        status, raw = _backend_call(base_url, "GET", "/api/b2bua/routes")
+        assert status == 200, raw
+        snapshot = json.loads(raw)["data"]
+        marker = f"applied routing table '{snapshot['table_id']}' version {snapshot['version']} with"
+        assert _wait_for_log(sbc_engine, marker, 0), sbc_engine.log_tail()
+        yield destination
+    finally:
+        status, raw = _backend_call(base_url, "DELETE", f"/api/b2bua/routes/{destination}")
+        assert status == 200, raw
+
+
+@pytest.mark.requires_backend
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 1}}], indirect=True, scope="function")
+def test_b2bua_call_cap_rejection_persisted_by_backend(
+    call_cap_backend_route, sbc_engine, call_cap_peers, request
+):
+    caller, callee = call_cap_peers
+    base_url = request.config.getoption("--live-backend-url")
+    admitted = _start_raw_call(caller, callee, confirm=True, destination=call_cap_backend_route)
+    rejected = _reject_at_call_cap(caller, retransmit=True, destination=call_cap_backend_route)
+    callee.assert_no_request("INVITE")
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        status, raw = fetch_control_plane_calls(base_url)
+        assert status == 200, raw
+        rows = [row for row in json.loads(raw)["data"]["rows"] if row["sipCallId"] == rejected.call_id]
+        if rows:
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail(f"backend did not persist rejected call {rejected.call_id}")
+    assert len(rows) == 1, rows
+    assert rows[0]["status"] == "Failed", rows
+    assert rows[0]["failureReason"] == "call-cap-exceeded", rows
+    # History currently omits answeredAt for every record.
+    assert rows[0].get("answeredAt") is None, rows
+    assert rows[0].get("durationSeconds") is None, rows
+    status, raw = _backend_call(base_url, "GET", "/api/calls/active")
+    assert status == 200, raw
+    active_ids = {row["sipCallId"] for row in json.loads(raw)["data"]}
+    assert admitted.incoming.call_id in active_ids
+    assert rejected.call_id not in active_ids
+    _end_call_from_caller(caller, callee, admitted.incoming, admitted.outgoing_call_id)
