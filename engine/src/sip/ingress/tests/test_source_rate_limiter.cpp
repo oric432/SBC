@@ -308,6 +308,41 @@ private:
     unsigned short sip_port_ = 0;
 };
 
+struct CallCapacityTest : IngressTest {
+    static constexpr std::string_view kUri = "sip:123@127.0.0.1";
+    static constexpr int kCapacity = 2;
+
+    CallCapacityTest()
+        : caller_(io_context_, {boost::asio::ip::make_address_v4("127.0.0.3"), 0})
+        , destination_(io_context_, {boost::asio::ip::address_v4::loopback(), 0}) {
+        caller_.non_blocking(true);
+        destination_.non_blocking(true);
+        configure_capacity(kCapacity, destination_);
+    }
+
+    std::string admit_call(std::string_view call_id) {
+        const auto before = concurrent_calls();
+        send_invite_from(caller_, call_id, kUri);
+        REQUIRE(receive_response(caller_).starts_with("SIP/2.0 100 "));
+        auto invite = receive_response(destination_);
+        REQUIRE(invite.starts_with("INVITE "));
+        REQUIRE(concurrent_calls() == before + 1);
+        return invite;
+    }
+
+    std::string establish_dialog(std::string_view invite) {
+        answer_invite(destination_, invite, true);
+        REQUIRE(receive_response(destination_).starts_with("ACK "));
+        auto answer = receive_response(caller_);
+        REQUIRE(answer.starts_with("SIP/2.0 200 "));
+        send_dialog_request(caller_, answer, "ACK", 1);
+        return answer;
+    }
+
+    boost::asio::ip::udp::socket caller_;
+    boost::asio::ip::udp::socket destination_;
+};
+
 } // namespace
 
 TEST_CASE("Source rate limiter tracks bursts by IP and method", "[sip][rate-limiter]") {
@@ -1047,40 +1082,36 @@ TEST_CASE_METHOD(
     CHECK(calls_.started_count() == 1);
 }
 
-// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
-TEST_CASE_METHOD(IngressTest, "Initial INVITEs enforce global call capacity", "[sip][capacity]") {
-    boost::asio::ip::udp::socket caller(io_context_, {boost::asio::ip::make_address_v4("127.0.0.3"), 0});
-    caller.non_blocking(true);
-    boost::asio::ip::udp::socket destination(io_context_, {boost::asio::ip::address_v4::loopback(), 0});
-    destination.non_blocking(true);
-    configure_capacity(2, destination);
-    constexpr std::string_view kUri = "sip:123@127.0.0.1";
-
-    send_invite_from(caller, "first", kUri);
-    REQUIRE(receive_response(caller).starts_with("SIP/2.0 100 "));
-    const auto first_invite = receive_response(destination);
-    REQUIRE(first_invite.starts_with("INVITE "));
-    REQUIRE(concurrent_calls() == 1);
-
-    send_invite_from(caller, "second", kUri);
-    REQUIRE(receive_response(caller).starts_with("SIP/2.0 100 "));
-    const auto second_invite = receive_response(destination);
-    REQUIRE(second_invite.starts_with("INVITE "));
-    REQUIRE(concurrent_calls() == 2);
-
-    send_invite_from(caller, "first", kUri);
-    CHECK(receive_response(caller).starts_with("SIP/2.0 100 "));
-    CHECK(concurrent_calls() == 2);
-    CHECK(calls_.started_count() == 2);
+TEST_CASE_METHOD(CallCapacityTest, "Initial INVITEs enforce global call capacity", "[sip][capacity]") {
+    admit_call("first");
+    admit_call("second");
+    REQUIRE(concurrent_calls() == kCapacity);
 
     const auto transaction_count = pjsip_tsx_layer_get_tsx_count();
+    send_invite_from(caller_, "rejected", kUri);
+    CHECK(receive_response(caller_).starts_with("SIP/2.0 503 "));
+    CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count + 1);
+    CHECK(concurrent_calls() == kCapacity);
+
+    send_invite("other-source", kUri);
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 503 "));
+    send_invite_from(caller_, "invalid", kUri, "Max-Forwards: 70\r\n", "INVITE", false);
+    CHECK(receive_response(caller_).starts_with("SIP/2.0 400 "));
+    CHECK(concurrent_calls() == kCapacity);
+    CHECK(calls_.started_count() == 4);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE_METHOD(CallCapacityTest, "Capacity rejections generate call history events", "[sip][capacity]") {
+    admit_call("first");
+    admit_call("second");
+    REQUIRE(calls_.lifecycle_.size() == 2);
+
     const auto before_rejection =
         std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now()));
-    send_invite_from(caller, "rejected", kUri);
-    const auto rejection = receive_response(caller);
-    REQUIRE(rejection.starts_with("SIP/2.0 503 "));
-    CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count + 1);
-    CHECK(concurrent_calls() == 2);
+    send_invite_from(caller_, "rejected", kUri);
+    REQUIRE(receive_response(caller_).starts_with("SIP/2.0 503 "));
+
     CHECK(calls_.started_count() == 3);
     REQUIRE(calls_.lifecycle_.size() == 4);
     REQUIRE(std::holds_alternative<Protocols::CallStarted>(calls_.lifecycle_.at(2)));
@@ -1099,30 +1130,61 @@ TEST_CASE_METHOD(IngressTest, "Initial INVITEs enforce global call capacity", "[
     CHECK(terminated.ended_at.ends_with('Z'));
     CHECK_FALSE(terminated.duration_seconds.has_value());
     CHECK(calls_.updates_.empty());
+}
 
-    send_invite_from(caller, "rejected", kUri);
-    CHECK(receive_response(caller) == rejection);
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE_METHOD(CallCapacityTest, "INVITE retransmissions preserve admission decisions", "[sip][capacity]") {
+    admit_call("first");
+    const auto second_invite = admit_call("second");
+
+    send_invite_from(caller_, "first", kUri);
+    CHECK(receive_response(caller_).starts_with("SIP/2.0 100 "));
+    CHECK(concurrent_calls() == kCapacity);
+    CHECK(calls_.started_count() == 2);
+
+    const auto transaction_count = pjsip_tsx_layer_get_tsx_count();
+    send_invite_from(caller_, "rejected", kUri);
+    const auto rejection = receive_response(caller_);
+    REQUIRE(rejection.starts_with("SIP/2.0 503 "));
+    REQUIRE(pjsip_tsx_layer_get_tsx_count() == transaction_count + 1);
+    REQUIRE(calls_.lifecycle_.size() == 4);
+
+    send_invite_from(caller_, "rejected", kUri);
+    CHECK(receive_response(caller_) == rejection);
     CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count + 1);
-
+    CHECK(concurrent_calls() == kCapacity);
     CHECK(calls_.lifecycle_.size() == 4);
 
-    send_invite("other-source", kUri);
-    CHECK(receive_response(peer_).starts_with("SIP/2.0 503 "));
-    send_invite_from(caller, "invalid", kUri, "Max-Forwards: 70\r\n", "INVITE", false);
-    CHECK(receive_response(caller).starts_with("SIP/2.0 400 "));
-    CHECK(concurrent_calls() == 2);
-    CHECK(calls_.started_count() == 4);
+    answer_invite(destination_, second_invite, false);
+    REQUIRE(receive_response(destination_).starts_with("ACK "));
+    REQUIRE(receive_response(caller_).starts_with("SIP/2.0 486 "));
+    REQUIRE(concurrent_calls() == 1);
 
-    answer_invite(destination, first_invite, true);
-    REQUIRE(receive_response(destination).starts_with("ACK "));
-    const auto first_answer = receive_response(caller);
-    REQUIRE(first_answer.starts_with("SIP/2.0 200 "));
-    send_dialog_request(caller, first_answer, "ACK", 1);
-    send_dialog_request(caller, first_answer, "INVITE", 2, kOffer);
-    const auto reinvite_answer = receive_response(caller);
+    const auto event_count = calls_.lifecycle_.size();
+    send_invite_from(caller_, "rejected", kUri);
+    CHECK(receive_response(caller_) == rejection);
+    CHECK(concurrent_calls() == 1);
+    CHECK(calls_.lifecycle_.size() == event_count);
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "Existing dialogs remain operational at capacity", "[sip][capacity]") {
+    const auto first_invite = admit_call("first");
+    admit_call("second");
+    const auto first_answer = establish_dialog(first_invite);
+    REQUIRE(concurrent_calls() == kCapacity);
+
+    send_dialog_request(caller_, first_answer, "INVITE", 2, kOffer);
+    const auto reinvite_answer = receive_response(caller_);
     REQUIRE(reinvite_answer.starts_with("SIP/2.0 200 "));
-    send_dialog_request(caller, reinvite_answer, "ACK", 2);
-    CHECK(concurrent_calls() == 2);
+    send_dialog_request(caller_, reinvite_answer, "ACK", 2);
+    CHECK(concurrent_calls() == kCapacity);
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "Replacement INVITEs respect capacity", "[sip][capacity]") {
+    const auto first_invite = admit_call("first");
+    admit_call("second");
+    const auto first_answer = establish_dialog(first_invite);
+    REQUIRE(concurrent_calls() == kCapacity);
 
     const auto to_header = header_value(first_answer, "To");
     constexpr std::string_view kTagPrefix = ";tag=";
@@ -1131,31 +1193,37 @@ TEST_CASE_METHOD(IngressTest, "Initial INVITEs enforce global call capacity", "[
     const auto replaces = std::format(
         "Max-Forwards: 70\r\nReplaces: first;to-tag={};from-tag=caller\r\n",
         to_header.substr(tag_position + kTagPrefix.size()));
-    send_invite_from(caller, "replacement", kUri, replaces);
-    CHECK(receive_response(caller).starts_with("SIP/2.0 503 "));
-    CHECK(concurrent_calls() == 2);
-    CHECK(calls_.started_count() == 5);
+    send_invite_from(caller_, "replacement", kUri, replaces);
+    CHECK(receive_response(caller_).starts_with("SIP/2.0 503 "));
+    CHECK(concurrent_calls() == kCapacity);
+    CHECK(calls_.started_count() == 3);
+}
 
-    answer_invite(destination, second_invite, false);
-    REQUIRE(receive_response(destination).starts_with("ACK "));
-    REQUIRE(receive_response(caller).starts_with("SIP/2.0 486 "));
+TEST_CASE_METHOD(CallCapacityTest, "Capacity becomes available after failure", "[sip][capacity]") {
+    admit_call("first");
+    const auto second_invite = admit_call("second");
+    REQUIRE(concurrent_calls() == kCapacity);
+
+    answer_invite(destination_, second_invite, false);
+    REQUIRE(receive_response(destination_).starts_with("ACK "));
+    REQUIRE(receive_response(caller_).starts_with("SIP/2.0 486 "));
     REQUIRE(concurrent_calls() == 1);
-    const auto event_count = calls_.lifecycle_.size();
-    send_invite_from(caller, "rejected", kUri);
-    CHECK(receive_response(caller) == rejection);
-    CHECK(concurrent_calls() == 1);
-    CHECK(calls_.lifecycle_.size() == event_count);
-    send_invite_from(caller, "new", kUri);
-    CHECK(receive_response(caller).starts_with("SIP/2.0 100 "));
-    CHECK(receive_response(destination).starts_with("INVITE "));
-    CHECK(concurrent_calls() == 2);
-    CHECK(calls_.started_count() == 6);
+
+    admit_call("new");
+    CHECK(concurrent_calls() == kCapacity);
+    CHECK(calls_.started_count() == 3);
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "Capacity rejection works without an event sink", "[sip][capacity]") {
+    admit_call("first");
+    admit_call("second");
+    REQUIRE(concurrent_calls() == kCapacity);
 
     disable_call_events();
     const auto events_before_rejection = calls_.lifecycle_.size();
-    send_invite_from(caller, "no-event-sink", kUri);
-    CHECK(receive_response(caller).starts_with("SIP/2.0 503 "));
-    CHECK(concurrent_calls() == 2);
+    send_invite_from(caller_, "no-event-sink", kUri);
+    CHECK(receive_response(caller_).starts_with("SIP/2.0 503 "));
+    CHECK(concurrent_calls() == kCapacity);
     CHECK(calls_.lifecycle_.size() == events_before_rejection);
 }
 
