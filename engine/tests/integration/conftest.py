@@ -455,7 +455,8 @@ def engine_command_prefix() -> list[str]:
 
 @pytest.fixture(scope="session")
 def sbc_engine(
-    request, tmp_path_factory, routes_stub_server, sip_port, initial_routes, sip_users, engine_command_prefix
+    request, tmp_path_factory, routes_stub_server, sip_port, initial_routes, sip_users, engine_command_prefix,
+    _demo_routes,
 ):
     settings_overrides = getattr(request, "param", {})
     if request.config.getoption("--live-engine"):

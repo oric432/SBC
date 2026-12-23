@@ -1993,6 +1993,7 @@ def test_b2bua_target_408_fails_over_to_next_target(sbc_engine, ports):
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
+@pytest.mark.requires_stub
 def test_b2bua_reports_final_target_failure(sbc_engine, ports, routes_stub_server):
     if sbc_engine.process is None:
         pytest.skip("requires termination events from the control-plane stub")
@@ -2078,6 +2079,7 @@ def test_b2bua_sipp_transport_failure_fails_over(sbc_engine, ports, render_scena
     ],
     indirect=["engine_command_prefix"],
 )
+@pytest.mark.requires_stub
 def test_b2bua_exhausted_outbound_invite_503(
     sbc_engine, ports, routes_stub_server, engine_command_prefix, expected_reason
 ):
@@ -2121,6 +2123,7 @@ def test_b2bua_exhausted_outbound_invite_503(
     [("initial-send-failover", "failover-transport"), ("initial-send-exhausted", "transport-exhausted")],
     indirect=["engine_command_prefix"],
 )
+@pytest.mark.requires_stub
 def test_b2bua_synchronous_invite_send_error(sbc_engine, ports, routes_stub_server, destination):
     caller = _RawSipPeer(ports.sbc_port)
     callee = _RawSipPeer(ports.sbc_port, ports.callee_port)

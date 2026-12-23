@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -621,6 +622,45 @@ def _provision_sip_users(base_url: str, users: list[SipUserFixture]) -> list[int
     return created_ids
 
 
+def _route_payload(rule: RouteRule) -> dict:
+    return {
+        "id": rule.id,
+        "priority": rule.priority,
+        "match": {
+            "dest_pattern": rule.dest_pattern,
+            "source_cidr": list(rule.source_cidr),
+            "source_user": rule.source_user,
+        },
+        "action": rule.action,
+        "targets": [
+            {
+                "kind": target.kind,
+                "address": target.address,
+                "port": target.port,
+                **({"codec": target.codec} if target.codec is not None else {}),
+                **({"timeout_ms": target.timeout_ms} if target.timeout_ms is not None else {}),
+            }
+            for target in rule.targets
+        ],
+        "rewrite": {
+            **({"strip_prefix": rule.strip_prefix} if rule.strip_prefix is not None else {}),
+            **({"add_prefix": rule.add_prefix} if rule.add_prefix is not None else {}),
+        },
+    }
+
+
+def _provision_routes(base_url: str, routes: list[RouteRule]) -> None:
+    for route in routes:
+        payload = _route_payload(route)
+        create_path = "/api/b2bua/routes"
+        status, raw = _backend_call(base_url, "POST", create_path, payload)
+        if status == 409:
+            path = f"{create_path}/{urllib.parse.quote(route.id, safe='')}"
+            status, raw = _backend_call(base_url, "PUT", path, payload)
+        if status not in (200, 201):
+            pytest.fail(f"provisioning route {route.id} failed ({status}): {raw.decode()}")
+
+
 @pytest.fixture(scope="session")
 def _live_registered_users(request, sip_users: list[SipUserFixture]):
     """Provisions this suite's registered_user/other_registered_user for real
@@ -642,6 +682,14 @@ def _live_registered_users(request, sip_users: list[SipUserFixture]):
 
     for user_id in created_ids:
         _delete_sip_user(base_url, user_id)
+
+
+@pytest.fixture(scope="session")
+def _demo_routes(request, initial_routes: list[RouteRule]):
+    if not request.config.getoption("--demo"):
+        return
+
+    _provision_routes(request.config.getoption("--live-backend-url"), initial_routes)
 
 
 @pytest.fixture
