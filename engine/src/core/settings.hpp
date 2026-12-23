@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -36,6 +37,10 @@ constexpr int kInviteHardBurstCapacity = 40;
 constexpr int kRegistrationBurstCapacity = 10;
 constexpr double kRegistrationRequestsPerSecond = 5.0;
 constexpr int kRegistrationHardBurstCapacity = 20;
+constexpr int kHealthProbeIntervalSeconds = 30;
+constexpr int kHealthProbeTimeoutMs = 5000;
+constexpr int kHealthProbeFailureThreshold = 3;
+constexpr int kHealthProbeSuccessThreshold = 2;
 } // namespace SettingsDefaults
 
 struct LoggingSettings {
@@ -68,6 +73,31 @@ struct SipSourceRateLimitSettings {
     };
 };
 
+struct SipHealthProbeSettings {
+    int interval_s = SettingsDefaults::kHealthProbeIntervalSeconds;
+    int timeout_ms = SettingsDefaults::kHealthProbeTimeoutMs;
+    int failure_threshold = SettingsDefaults::kHealthProbeFailureThreshold;
+    int success_threshold = SettingsDefaults::kHealthProbeSuccessThreshold;
+
+    [[nodiscard]] constexpr std::chrono::seconds effective_interval() const {
+        return std::chrono::seconds{interval_s > 0 ? interval_s : SettingsDefaults::kHealthProbeIntervalSeconds};
+    }
+
+    [[nodiscard]] constexpr std::chrono::milliseconds effective_timeout() const {
+        return std::chrono::milliseconds{timeout_ms > 0 ? timeout_ms : SettingsDefaults::kHealthProbeTimeoutMs};
+    }
+
+    [[nodiscard]] constexpr std::size_t effective_failure_threshold() const {
+        return static_cast<std::size_t>(
+            failure_threshold > 0 ? failure_threshold : SettingsDefaults::kHealthProbeFailureThreshold);
+    }
+
+    [[nodiscard]] constexpr std::size_t effective_success_threshold() const {
+        return static_cast<std::size_t>(
+            success_threshold > 0 ? success_threshold : SettingsDefaults::kHealthProbeSuccessThreshold);
+    }
+};
+
 struct SipSettings {
     std::string address = "127.0.0.1";
     // Address advertised in rewritten SDP and Contact headers. Empty (the
@@ -85,6 +115,7 @@ struct SipSettings {
     int rtp_inactivity_timeout_s = SettingsDefaults::kRtpInactivityTimeoutSeconds;
     int max_hold_duration_s = SettingsDefaults::kMaxHoldDurationSeconds;
     SipSourceRateLimitSettings source_rate_limit;
+    SipHealthProbeSettings health_probe;
 };
 
 struct ControlPlaneSettings {

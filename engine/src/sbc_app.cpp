@@ -95,6 +95,7 @@ PjsipConfig SbcApp::init_pjsip(const Settings& settings) {
     config.invite_timeout_ms_ = settings.sip.invite_timeout_ms;
     config.rtp_inactivity_timeout_s_ = settings.sip.rtp_inactivity_timeout_s;
     config.max_hold_duration_s_ = settings.sip.max_hold_duration_s;
+    config.health_probe_ = settings.sip.health_probe;
     config.pjsip_log_level_ = resolve_pjsip_log_level(settings.logging.pjsip_level);
 
     if (auto res = stack_.init(config, settings.sip.source_rate_limit); !res) {
@@ -168,7 +169,7 @@ void SbcApp::run() {
 
     Log::app()->info("SBC running: SIP on {}:{}", ctx_.config_.bind_ip_, ctx_.config_.sip_port_);
 
-    stack_.run(); // blocks until stop()
+    stack_.run(routes_store_); // blocks until stop()
 
     // Explicit call, not ~CallManager(): a destructor silently sending SIP
     // messages is a surprising side effect, not just a resource cleanup.
