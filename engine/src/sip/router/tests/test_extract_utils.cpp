@@ -833,7 +833,7 @@ TEST_CASE("CallSession releases a leg's mod_data slot on destruction", "[call_se
     CHECK(callee_dialog.mod_data[0] == nullptr);
 }
 
-TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call_session]") {
+TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call_session][call_manager][capacity]") {
     boost::asio::io_context ioc;
     const ScopedPool pool;
     PjContext context;
@@ -843,6 +843,7 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
+    manager.set_max_concurrent_calls(1);
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     pjsip_dialog caller_dialog{};
@@ -864,11 +865,16 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     session->set_inv_caller(&caller_inv);
     session->set_inv_callee(&old_callee_inv);
     session->leg(Leg::kCallee).disconnected_ = true;
-    session->leg(Leg::kCallee).codec_ = Sdp::AudioCodecInfo{.payload_type_ = 0, .name_ = "PCMU", .clock_rate_ = 8000};
-    session->leg(Leg::kCallee).dtmf_pt_ = 101;
+    constexpr int kPcmuClockRate = 8000;
+    constexpr int kDtmfPayloadType = 101;
+    session->leg(Leg::kCallee).codec_ =
+        Sdp::AudioCodecInfo{.payload_type_ = 0, .name_ = "PCMU", .clock_rate_ = kPcmuClockRate};
+    session->leg(Leg::kCallee).dtmf_pt_ = kDtmfPayloadType;
     session->apply_media_direction(Leg::kCallee, Sdp::MediaDirection::kInactive);
 
     session->discard_outbound_attempt();
+    CHECK(manager.concurrent_call_count() == 1);
+    CHECK_FALSE(manager.has_capacity());
 
     CHECK(caller_inv.mod_data[0] == session);
     CHECK(caller_dialog.mod_data[0] == session);
@@ -882,10 +888,14 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     CHECK(session->leg(Leg::kCallee).media_direction_ == Sdp::MediaDirection::kSendRecv);
 
     session->discard_outbound_attempt();
+    CHECK(manager.concurrent_call_count() == 1);
+    CHECK_FALSE(manager.has_capacity());
     CHECK(old_callee_inv.mod_data[0] == nullptr);
     CHECK(old_callee_dialog.mod_data[0] == nullptr);
 
     session->set_inv_callee(&replacement_callee_inv);
+    CHECK(manager.concurrent_call_count() == 1);
+    CHECK_FALSE(manager.has_capacity());
     CHECK(replacement_callee_inv.mod_data[0] == session);
     CHECK(replacement_callee_dialog.mod_data[0] == session);
 

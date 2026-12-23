@@ -7,7 +7,6 @@
 
 #include "ingress_test.hpp"
 #include "sip_test_utils.hpp"
-#include "sip/registrar/binding_store.hpp"
 
 namespace SbcEngine {
 
@@ -338,61 +337,6 @@ TEST_CASE("CallManager supports unlimited capacity", "[call_manager][capacity]")
     manager.set_max_concurrent_calls(1);
     manager.set_max_concurrent_calls(-1);
     CHECK(manager.has_capacity());
-}
-
-TEST_CASE("CallManager retains capacity while replacing an outbound attempt", "[call_manager][capacity]") {
-    boost::asio::io_context ioc;
-    const ScopedPool pool;
-    PjContext context;
-    context.endpt_ = pool.endpoint();
-    context.module_id_ = 0;
-    RoutesStore routes;
-    UsersStore users;
-    BindingStore bindings;
-    CallManager manager;
-    manager.set_max_concurrent_calls(1);
-    auto request = parse_rdata(pool.get(), kInviteWithSdp);
-
-    pjsip_dialog caller_dialog{};
-    pjsip_dialog old_callee_dialog{};
-    pjsip_dialog replacement_callee_dialog{};
-    pjsip_inv_session caller_inv{};
-    pjsip_inv_session old_callee_inv{};
-    pjsip_inv_session replacement_callee_inv{};
-    caller_inv.dlg = &caller_dialog;
-    old_callee_inv.dlg = &old_callee_dialog;
-    replacement_callee_inv.dlg = &replacement_callee_dialog;
-
-    auto* session = manager.create_session(
-        "mod-data-attempt-replacement",
-        &context,
-        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
-        ioc.get_executor(),
-        &request);
-    session->set_inv_caller(&caller_inv);
-    session->set_inv_callee(&old_callee_inv);
-    session->leg(Leg::kCallee).disconnected_ = true;
-    constexpr int kPcmuClockRate = 8000;
-    constexpr int kDtmfPayloadType = 101;
-    session->leg(Leg::kCallee).codec_ =
-        Sdp::AudioCodecInfo{.payload_type_ = 0, .name_ = "PCMU", .clock_rate_ = kPcmuClockRate};
-    session->leg(Leg::kCallee).dtmf_pt_ = kDtmfPayloadType;
-    session->apply_media_direction(Leg::kCallee, Sdp::MediaDirection::kInactive);
-
-    session->discard_outbound_attempt();
-    CHECK(manager.concurrent_call_count() == 1);
-    CHECK_FALSE(manager.has_capacity());
-
-    session->discard_outbound_attempt();
-    CHECK(manager.concurrent_call_count() == 1);
-    CHECK_FALSE(manager.has_capacity());
-
-    session->set_inv_callee(&replacement_callee_inv);
-    CHECK(manager.concurrent_call_count() == 1);
-    CHECK_FALSE(manager.has_capacity());
-
-    manager.schedule_remove("mod-data-attempt-replacement");
-    manager.purge_scheduled();
 }
 
 } // namespace SbcEngine
