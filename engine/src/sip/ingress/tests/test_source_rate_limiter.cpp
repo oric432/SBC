@@ -16,7 +16,7 @@
 
 #include "core/utils/log.hpp"
 #include "sip/call/call_manager.hpp"
-#include "sip/call/i_call_event_sink.hpp"
+#include "recording_call_event_sink.hpp"
 #include "sip/ingress/sip_request_validation.hpp"
 #include "sip/registrar/users_store.hpp"
 #include "sip/route_table/routes_store.hpp"
@@ -37,15 +37,6 @@ constexpr SourceRateLimiter::Config kLimits{
     .invite_ = {.burst_capacity_ = 1, .requests_per_second_ = kInviteRate, .hard_burst_capacity_ = std::nullopt},
     .register_ = {.burst_capacity_ = 2, .requests_per_second_ = 1.0, .hard_burst_capacity_ = std::nullopt},
     .exempt_cidrs_ = {},
-};
-
-class CallStartCounter final : public ICallEventSink {
-public:
-    void send_call_started(Protocols::CallStarted /*event*/) override { ++started_; }
-    void send_call_updated(Protocols::CallUpdated /*event*/) override {}
-    void send_call_terminated(Protocols::CallTerminated /*event*/) override {}
-
-    unsigned started_ = 0;
 };
 
 constexpr std::string_view kBadDigest =
@@ -184,6 +175,7 @@ struct IngressTest {
     }
 
     [[nodiscard]] std::size_t concurrent_calls() const { return manager_.concurrent_call_count(); }
+    void disable_call_events() { context_.call_events_ = nullptr; }
 
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     static std::string_view header_value(std::string_view message, std::string_view name) {
@@ -286,7 +278,7 @@ struct IngressTest {
 
     boost::asio::io_context io_context_;
     boost::asio::ip::udp::socket peer_;
-    CallStartCounter calls_;
+    RecordingCallEventSink calls_;
 
     void poll_ingress_logs(std::chrono::steady_clock::time_point now) {
         stack_.ingress_handler().log_ingress_counts(now);
@@ -862,11 +854,11 @@ TEST_CASE_METHOD(IngressTest, "Oversized INVITE is dropped before transaction di
     CHECK(receive_response(peer_).empty());
     CHECK(transaction_dispatches_ == 0);
     CHECK(pjsip_tsx_layer_get_tsx_count() == 0);
-    CHECK(calls_.started_ == 0);
+    CHECK(calls_.started_count() == 0);
 
     send_invite("normal");
     CHECK(transaction_dispatches_ == 1);
-    CHECK(calls_.started_ == 1);
+    CHECK(calls_.started_count() == 1);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
@@ -1019,10 +1011,10 @@ TEST_CASE_METHOD(
     CHECK(receive_response(peer_).starts_with("SIP/2.0 483 Too Many Hops"));
     CHECK(transaction_dispatches_ == 0);
     CHECK(pjsip_tsx_layer_get_tsx_count() == 0);
-    CHECK(calls_.started_ == 0);
+    CHECK(calls_.started_count() == 0);
 
     send_invite("admitted", "sip:bob@127.0.0.1", "Max-Forwards: 1\r\n");
-    REQUIRE(calls_.started_ == 1);
+    REQUIRE(calls_.started_count() == 1);
 
     const auto transaction_count = pjsip_tsx_layer_get_tsx_count();
     REQUIRE(transaction_count > 0);
@@ -1039,7 +1031,7 @@ TEST_CASE_METHOD(
         CHECK(response.starts_with("SIP/2.0 503 "));
         CHECK(response.contains(std::format("Retry-After: {}\r\n", kRetryAfter)));
         CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
-        CHECK(calls_.started_ == 1);
+        CHECK(calls_.started_count() == 1);
         CHECK(transaction_dispatches_ == 2);
     }
 
@@ -1047,12 +1039,12 @@ TEST_CASE_METHOD(
     CHECK(receive_response(peer_).empty());
 
     CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
-    CHECK(calls_.started_ == 1);
+    CHECK(calls_.started_count() == 1);
     CHECK(transaction_dispatches_ == 2);
     send_invite("exhausted-options", "sip:bob@127.0.0.1", kExhaustedHops, "OPTIONS");
     CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
     CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
-    CHECK(calls_.started_ == 1);
+    CHECK(calls_.started_count() == 1);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
@@ -1079,26 +1071,47 @@ TEST_CASE_METHOD(IngressTest, "Initial INVITEs enforce global call capacity", "[
     send_invite_from(caller, "first", kUri);
     CHECK(receive_response(caller).starts_with("SIP/2.0 100 "));
     CHECK(concurrent_calls() == 2);
-    CHECK(calls_.started_ == 2);
+    CHECK(calls_.started_count() == 2);
 
     const auto transaction_count = pjsip_tsx_layer_get_tsx_count();
+    const auto before_rejection =
+        std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now()));
     send_invite_from(caller, "rejected", kUri);
     const auto rejection = receive_response(caller);
     REQUIRE(rejection.starts_with("SIP/2.0 503 "));
     CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count + 1);
     CHECK(concurrent_calls() == 2);
-    CHECK(calls_.started_ == 2);
+    CHECK(calls_.started_count() == 3);
+    REQUIRE(calls_.lifecycle_.size() == 4);
+    REQUIRE(std::holds_alternative<Protocols::CallStarted>(calls_.lifecycle_.at(2)));
+    REQUIRE(std::holds_alternative<Protocols::CallTerminated>(calls_.lifecycle_.at(3)));
+    const auto& started = std::get<Protocols::CallStarted>(calls_.lifecycle_.at(2));
+    const auto& terminated = std::get<Protocols::CallTerminated>(calls_.lifecycle_.at(3));
+    CHECK(started.sip_call_id == "rejected");
+    CHECK(started.caller == "<sip:alice@127.0.0.1>");
+    CHECK(started.callee == kUri);
+    CHECK(started.started_at >= before_rejection);
+    CHECK(started.started_at.ends_with('Z'));
+    CHECK(terminated.sip_call_id == started.sip_call_id);
+    CHECK(terminated.status == "Failed");
+    CHECK(terminated.failure_reason == "call-cap-exceeded");
+    CHECK(terminated.ended_at >= started.started_at);
+    CHECK(terminated.ended_at.ends_with('Z'));
+    CHECK_FALSE(terminated.duration_seconds.has_value());
+    CHECK(calls_.updates_.empty());
 
     send_invite_from(caller, "rejected", kUri);
     CHECK(receive_response(caller) == rejection);
     CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count + 1);
+
+    CHECK(calls_.lifecycle_.size() == 4);
 
     send_invite("other-source", kUri);
     CHECK(receive_response(peer_).starts_with("SIP/2.0 503 "));
     send_invite_from(caller, "invalid", kUri, "Max-Forwards: 70\r\n", "INVITE", false);
     CHECK(receive_response(caller).starts_with("SIP/2.0 400 "));
     CHECK(concurrent_calls() == 2);
-    CHECK(calls_.started_ == 2);
+    CHECK(calls_.started_count() == 4);
 
     answer_invite(destination, first_invite, true);
     REQUIRE(receive_response(destination).starts_with("ACK "));
@@ -1121,20 +1134,29 @@ TEST_CASE_METHOD(IngressTest, "Initial INVITEs enforce global call capacity", "[
     send_invite_from(caller, "replacement", kUri, replaces);
     CHECK(receive_response(caller).starts_with("SIP/2.0 503 "));
     CHECK(concurrent_calls() == 2);
-    CHECK(calls_.started_ == 2);
+    CHECK(calls_.started_count() == 5);
 
     answer_invite(destination, second_invite, false);
     REQUIRE(receive_response(destination).starts_with("ACK "));
     REQUIRE(receive_response(caller).starts_with("SIP/2.0 486 "));
     REQUIRE(concurrent_calls() == 1);
+    const auto event_count = calls_.lifecycle_.size();
     send_invite_from(caller, "rejected", kUri);
     CHECK(receive_response(caller) == rejection);
     CHECK(concurrent_calls() == 1);
+    CHECK(calls_.lifecycle_.size() == event_count);
     send_invite_from(caller, "new", kUri);
     CHECK(receive_response(caller).starts_with("SIP/2.0 100 "));
     CHECK(receive_response(destination).starts_with("INVITE "));
     CHECK(concurrent_calls() == 2);
-    CHECK(calls_.started_ == 3);
+    CHECK(calls_.started_count() == 6);
+
+    disable_call_events();
+    const auto events_before_rejection = calls_.lifecycle_.size();
+    send_invite_from(caller, "no-event-sink", kUri);
+    CHECK(receive_response(caller).starts_with("SIP/2.0 503 "));
+    CHECK(concurrent_calls() == 2);
+    CHECK(calls_.lifecycle_.size() == events_before_rejection);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches

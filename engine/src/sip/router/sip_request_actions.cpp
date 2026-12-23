@@ -1,12 +1,15 @@
 #include "sip_request_actions.hpp"
 
 #include <array>
+#include <chrono>
+#include <format>
 
 #include <pjsip-ua/sip_replaces.h>
 #include <pjsip_ua.h>
 
 #include "sip/call/call_manager.hpp"
 #include "sip/call/call_session.hpp"
+#include "sip/call/i_call_event_sink.hpp"
 #include "sip/router/extract_utils.hpp"
 #include "core/utils/log.hpp"
 
@@ -248,6 +251,26 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
         Log::sip()->warn("[{}] rejecting INVITE: global call capacity exhausted", call_id);
         // Preserve the rejection for retransmissions even if capacity becomes available.
         respond_statefull(rx_data, PJSIP_SC_SERVICE_UNAVAILABLE);
+        if (ctx_->call_events_ != nullptr) {
+            const auto timestamp = std::format(
+                "{:%FT%TZ}",
+                std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now()));
+            ctx_->call_events_->send_call_started(
+                Protocols::CallStarted{
+                    .sip_call_id = call_id,
+                    .caller = extract_from_uri(rx_data),
+                    .callee = extract_request_uri(rx_data),
+                    .started_at = timestamp,
+                });
+            ctx_->call_events_->send_call_terminated(
+                Protocols::CallTerminated{
+                    .sip_call_id = call_id,
+                    .status = std::string(Protocols::CallStatus::kFailed),
+                    .failure_reason = "call-cap-exceeded",
+                    .ended_at = timestamp,
+                    .duration_seconds = std::nullopt,
+                });
+        }
         return nullptr;
     }
 

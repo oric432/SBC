@@ -11,7 +11,7 @@
 #include "sip/router/extract_utils.hpp"
 #include "sip/router/sip_request_actions.hpp"
 #include "sip/call/call_manager.hpp"
-#include "sip/call/i_call_event_sink.hpp"
+#include "recording_call_event_sink.hpp"
 #include "sip/call/call_session.hpp"
 #include "sip/call/offer_answer_actions.hpp"
 #include "sip/registrar/binding_store.hpp"
@@ -108,15 +108,6 @@ public:
 private:
     PjEndpoint endpoint_;
     pj_pool_t* pool_;
-};
-
-class RecordingCallEventSink final : public ICallEventSink {
-public:
-    void send_call_started(Protocols::CallStarted) override {}
-    void send_call_updated(Protocols::CallUpdated event) override { updates_.push_back(std::move(event)); }
-    void send_call_terminated(Protocols::CallTerminated) override {}
-
-    std::vector<Protocols::CallUpdated> updates_;
 };
 
 // Parses a raw SIP message into a real rx_data the same way PJSIP's transport
