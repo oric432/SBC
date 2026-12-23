@@ -248,29 +248,7 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
     }
 
     if (!call_manager_->has_capacity()) {
-        Log::sip()->warn("[{}] rejecting INVITE: global call capacity exhausted", call_id);
-        // Preserve the rejection for retransmissions even if capacity becomes available.
-        respond_statefull(rx_data, PJSIP_SC_SERVICE_UNAVAILABLE);
-        if (ctx_->call_events_ != nullptr) {
-            const auto timestamp = std::format(
-                "{:%FT%TZ}",
-                std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now()));
-            ctx_->call_events_->send_call_started(
-                Protocols::CallStarted{
-                    .sip_call_id = call_id,
-                    .caller = extract_from_uri(rx_data),
-                    .callee = extract_request_uri(rx_data),
-                    .started_at = timestamp,
-                });
-            ctx_->call_events_->send_call_terminated(
-                Protocols::CallTerminated{
-                    .sip_call_id = call_id,
-                    .status = std::string(Protocols::CallStatus::kFailed),
-                    .failure_reason = "call-cap-exceeded",
-                    .ended_at = timestamp,
-                    .duration_seconds = std::nullopt,
-                });
-        }
+        reject_at_capacity(rx_data, call_id);
         return nullptr;
     }
 
@@ -318,6 +296,31 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
     return session;
 }
 
+void SipRequestActions::reject_at_capacity(pjsip_rx_data* rx_data, const std::string& call_id) {
+    Log::sip()->warn("[{}] rejecting INVITE: global call capacity exhausted", call_id);
+    // Preserve the rejection for retransmissions even if capacity becomes available.
+    respond_stateful(rx_data, PJSIP_SC_SERVICE_UNAVAILABLE);
+    if (ctx_->call_events_ != nullptr) {
+        const auto timestamp =
+            std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now()));
+        ctx_->call_events_->send_call_started(
+            Protocols::CallStarted{
+                .sip_call_id = call_id,
+                .caller = extract_from_uri(rx_data),
+                .callee = extract_request_uri(rx_data),
+                .started_at = timestamp,
+            });
+        ctx_->call_events_->send_call_terminated(
+            Protocols::CallTerminated{
+                .sip_call_id = call_id,
+                .status = std::string(Protocols::CallStatus::kFailed),
+                .failure_reason = "call-cap-exceeded",
+                .ended_at = timestamp,
+                .duration_seconds = std::nullopt,
+            });
+    }
+}
+
 void SipRequestActions::handle_unmatched_dialog_request(pjsip_rx_data* rx_data) {
     // PJSIP absorbs requests for live dialogs before this handler is reached.
     if (call_manager_->find_by_call_id(extract_call_id(rx_data)) == nullptr) {
@@ -348,7 +351,7 @@ void SipRequestActions::respond_stateless(pjsip_rx_data* rx_data, int code) {
     }
 }
 
-void SipRequestActions::respond_statefull(pjsip_rx_data* rx_data, int code) {
+void SipRequestActions::respond_stateful(pjsip_rx_data* rx_data, int code) {
     const pj_status_t status =
         pjsip_endpt_respond(ctx_->endpt_, nullptr, rx_data, code, nullptr, nullptr, nullptr, nullptr);
     if (status != PJ_SUCCESS) {
