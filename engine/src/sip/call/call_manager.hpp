@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -32,6 +33,10 @@ public:
     CallManager& operator=(const CallManager&) = delete;
     CallManager(CallManager&&) = delete;
     CallManager& operator=(CallManager&&) = delete;
+
+    [[nodiscard]] std::size_t concurrent_call_count() const;
+    [[nodiscard]] bool has_capacity() const;
+    void set_max_concurrent_calls(int max_concurrent_calls) { max_concurrent_calls_ = max_concurrent_calls; }
 
     CallSession* create_session(
         const std::string& call_id,
@@ -91,6 +96,7 @@ private:
     std::vector<PendingReplacement> pending_replacements_;
     std::shared_ptr<RtpInactivityTimer> rtp_inactivity_timer_;
     int module_id_ = -1;
+    int max_concurrent_calls_ = 0;
 };
 
 } // namespace SbcEngine

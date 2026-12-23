@@ -146,6 +146,7 @@ void SbcApp::init_context(const PjsipConfig& config) {
     ctx_.pjmedia_endpoint_ = &pjmedia_endpoint_;
     ctx_.call_events_ = control_plane_client_.get();
     call_manager_.set_module_id(ctx_.module_id_);
+    call_manager_.set_max_concurrent_calls(config.max_concurrent_calls_);
 
     stack_.set_router(&router_);
 }

@@ -945,6 +945,7 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
+    manager.set_max_concurrent_calls(1);
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     pjsip_dialog caller_dialog{};
@@ -971,6 +972,8 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     session->apply_media_direction(Leg::kCallee, Sdp::MediaDirection::kInactive);
 
     session->discard_outbound_attempt();
+    CHECK(manager.concurrent_call_count() == 1);
+    CHECK_FALSE(manager.has_capacity());
 
     CHECK(caller_inv.mod_data[0] == session);
     CHECK(caller_dialog.mod_data[0] == session);
@@ -984,10 +987,14 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     CHECK(session->leg(Leg::kCallee).media_direction_ == Sdp::MediaDirection::kSendRecv);
 
     session->discard_outbound_attempt();
+    CHECK(manager.concurrent_call_count() == 1);
+    CHECK_FALSE(manager.has_capacity());
     CHECK(old_callee_inv.mod_data[0] == nullptr);
     CHECK(old_callee_dialog.mod_data[0] == nullptr);
 
     session->set_inv_callee(&replacement_callee_inv);
+    CHECK(manager.concurrent_call_count() == 1);
+    CHECK_FALSE(manager.has_capacity());
     CHECK(replacement_callee_inv.mod_data[0] == session);
     CHECK(replacement_callee_dialog.mod_data[0] == session);
 
@@ -1259,6 +1266,70 @@ TEST_CASE("CallSession reports media-peer changes before answer", "[call_session
 
     manager.schedule_remove("call-a");
     manager.purge_scheduled();
+}
+
+TEST_CASE("CallManager tracks capacity throughout the session lifecycle", "[call_manager][capacity]") {
+    boost::asio::io_context ioc;
+    const ScopedPool pool;
+    PjContext context;
+    context.endpt_ = pool.endpoint();
+    context.config_.max_concurrent_calls_ = 2;
+    CallManager manager;
+    manager.set_max_concurrent_calls(context.config_.max_concurrent_calls_);
+    auto request = parse_rdata(pool.get(), kInviteWithSdp);
+
+    CHECK(manager.concurrent_call_count() == 0);
+    CHECK(manager.has_capacity());
+
+    auto* first = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request);
+    REQUIRE(first != nullptr);
+    CallSessionTestAccess::negotiate(*first);
+    CHECK(manager.concurrent_call_count() == 1);
+    CHECK(manager.has_capacity());
+
+    auto* second = manager.create_session("call-b", &context, EngineStores{}, ioc.get_executor(), &request);
+    REQUIRE(second != nullptr);
+    CHECK(manager.concurrent_call_count() == 2);
+    CHECK_FALSE(manager.has_capacity());
+    CHECK(manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request) == first);
+    CHECK(manager.concurrent_call_count() == 2);
+
+    REQUIRE(first->setup_sm().process_event(Setup::ExchangeFinished{ExchangeOutcome::kCommitted}));
+    REQUIRE(first->setup_sm().is_established());
+    CHECK(manager.concurrent_call_count() == 2);
+    CHECK_FALSE(manager.has_capacity());
+
+    manager.schedule_remove("call-a");
+    CHECK(manager.concurrent_call_count() == 1);
+    CHECK(manager.has_capacity());
+    CHECK(first->setup_sm().is_established());
+    manager.schedule_remove("call-a");
+    CHECK(manager.concurrent_call_count() == 1);
+
+    REQUIRE(manager.create_session("call-c", &context, EngineStores{}, ioc.get_executor(), &request) != nullptr);
+    CHECK_FALSE(manager.has_capacity());
+    manager.purge_scheduled();
+    CHECK(manager.concurrent_call_count() == 2);
+    manager.schedule_remove("call-b");
+    manager.schedule_remove("call-c");
+    CHECK(manager.concurrent_call_count() == 0);
+    manager.purge_scheduled();
+}
+
+TEST_CASE("CallManager supports unlimited capacity", "[call_manager][capacity]") {
+    boost::asio::io_context ioc;
+    const ScopedPool pool;
+    PjContext context;
+    context.endpt_ = pool.endpoint();
+    CallManager manager;
+    auto request = parse_rdata(pool.get(), kInviteWithSdp);
+
+    for (int index = 0; index < 3; ++index) {
+        CHECK(manager.has_capacity());
+        REQUIRE(manager.create_session(std::to_string(index), &context, EngineStores{}, ioc.get_executor(), &request));
+    }
+    CHECK(manager.concurrent_call_count() == 3);
+    CHECK(manager.has_capacity());
 }
 
 TEST_CASE("CallManager links reciprocal media peers", "[call_manager][call_events]") {
