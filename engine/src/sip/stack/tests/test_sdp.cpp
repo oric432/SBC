@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -9,6 +10,7 @@
 
 #include <pjlib.h>
 
+#include "pj_endpoint.hpp"
 #include "protocols/supported_codecs.hpp"
 #include "sip/stack/sdp.hpp"
 
@@ -23,30 +25,23 @@ constexpr pj_size_t kPoolIncrement = 4096;
 // sdp.cpp's own internal ScopedPjInit used by is_valid_sdp().
 class ScopedPjPool {
 public:
-    ScopedPjPool() {
-        pj_init();
-        pj_caching_pool_init(&caching_pool_, &pj_pool_factory_default_policy, 0);
-        // Must run after pj_init()/pj_caching_pool_init() above, which populate
-        // caching_pool_.factory; a member initializer can't express that
-        // ordering since caching_pool_'s own init is a body statement too.
-        // NOLINTNEXTLINE(cppcoreguidelines-prefer-member-initializer)
-        pool_ = pj_pool_create(&caching_pool_.factory, "test_sdp", kPoolInitial, kPoolIncrement, nullptr);
+    ScopedPjPool()
+        : pool_(
+              pj_pool_create(caching_pool_.factory(), "test_sdp", kPoolInitial, kPoolIncrement, nullptr),
+              &pj_pool_release) {
+        REQUIRE(pool_ != nullptr);
     }
-    ~ScopedPjPool() {
-        pj_pool_release(pool_);
-        pj_caching_pool_destroy(&caching_pool_);
-        pj_shutdown();
-    }
+    ~ScopedPjPool() = default;
     ScopedPjPool(const ScopedPjPool&) = delete;
     ScopedPjPool& operator=(const ScopedPjPool&) = delete;
     ScopedPjPool(ScopedPjPool&&) = delete;
     ScopedPjPool& operator=(ScopedPjPool&&) = delete;
 
-    [[nodiscard]] pj_pool_t* pool() const { return pool_; }
+    [[nodiscard]] pj_pool_t* pool() const { return pool_.get(); }
 
 private:
-    pj_caching_pool caching_pool_{};
-    pj_pool_t* pool_ = nullptr;
+    PjCachingPool caching_pool_;
+    std::unique_ptr<pj_pool_t, decltype(&pj_pool_release)> pool_;
 };
 
 // clang-format off

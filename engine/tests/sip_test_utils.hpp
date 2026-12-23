@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstring>
+#include <memory>
 #include <string>
 
 #include "pj_endpoint.hpp"
@@ -13,19 +14,23 @@ inline constexpr pj_size_t kPoolIncrement = 4096;
 class ScopedPool {
 public:
     ScopedPool()
-        : pool_(pjsip_endpt_create_pool(endpoint_.get(), "extract_utils_test_pool", kPoolInitial, kPoolIncrement)) {}
-    ~ScopedPool() { pjsip_endpt_release_pool(endpoint_.get(), pool_); }
+        : pool_(
+              pjsip_endpt_create_pool(endpoint_.get(), "extract_utils_test_pool", kPoolInitial, kPoolIncrement),
+              &pj_pool_release) {
+        REQUIRE(pool_ != nullptr);
+    }
+    ~ScopedPool() = default;
     ScopedPool(const ScopedPool&) = delete;
     ScopedPool& operator=(const ScopedPool&) = delete;
     ScopedPool(ScopedPool&&) = delete;
     ScopedPool& operator=(ScopedPool&&) = delete;
 
-    [[nodiscard]] pj_pool_t* get() const { return pool_; }
+    [[nodiscard]] pj_pool_t* get() const { return pool_.get(); }
     [[nodiscard]] pjsip_endpoint* endpoint() const { return endpoint_.get(); }
 
 private:
     PjEndpoint endpoint_;
-    pj_pool_t* pool_;
+    std::unique_ptr<pj_pool_t, decltype(&pj_pool_release)> pool_;
 };
 
 // Keep the raw SIP buffer in the pool because PJSIP stores views into it.

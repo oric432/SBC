@@ -9,6 +9,7 @@
 #include <pjlib-util.h>
 
 #include "core/settings.hpp"
+#include "pj_endpoint.hpp"
 #include "sip/registrar/auth/register_auth_lockout_tracker.hpp"
 #include "sip/registrar/registrar_actions.hpp"
 #include "sip/registrar/users_store.hpp"
@@ -106,10 +107,6 @@ std::string authorization(
 class RegistrarAuthFixture {
 public:
     RegistrarAuthFixture() {
-        REQUIRE(pj_init() == PJ_SUCCESS);
-        REQUIRE(pjlib_util_init() == PJ_SUCCESS);
-        pj_caching_pool_init(&caching_pool_, &pj_pool_factory_default_policy, 0);
-        REQUIRE(pjsip_endpt_create(&caching_pool_.factory, "registrar_test", &endpoint_) == PJ_SUCCESS);
         users_.set_snapshot({
             .users =
                 {
@@ -119,11 +116,7 @@ public:
         });
     }
 
-    ~RegistrarAuthFixture() {
-        pjsip_endpt_destroy(endpoint_);
-        pj_caching_pool_destroy(&caching_pool_);
-        pj_shutdown();
-    }
+    ~RegistrarAuthFixture() = default;
 
     RegistrarAuthFixture(const RegistrarAuthFixture&) = delete;
     RegistrarAuthFixture& operator=(const RegistrarAuthFixture&) = delete;
@@ -149,10 +142,9 @@ public:
             to_aor,
             cseq,
             headers);
-        const auto release_pool = [this](pj_pool_t* pool) { pjsip_endpt_release_pool(endpoint_, pool); };
-        std::unique_ptr<pj_pool_t, decltype(release_pool)> pool(
-            pjsip_endpt_create_pool(endpoint_, "register", 4096, 4096),
-            release_pool);
+        std::unique_ptr<pj_pool_t, decltype(&pj_pool_release)> pool(
+            pjsip_endpt_create_pool(endpoint_.get(), "register", 4096, 4096),
+            &pj_pool_release);
         REQUIRE(pool != nullptr);
         pjsip_rx_data rdata{};
         rdata.tp_info.pool = pool.get();
@@ -197,8 +189,7 @@ public:
     }
 
 private:
-    pj_caching_pool caching_pool_{};
-    pjsip_endpoint* endpoint_ = nullptr;
+    PjEndpoint endpoint_{"registrar_test"};
     UsersStore users_;
     BindingStore bindings_;
     RegistrarConfig config_{.min_expires_s_ = 60, .max_expires_s_ = 120, .binding_sweep_interval_s_ = 0};
