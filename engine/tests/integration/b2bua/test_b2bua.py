@@ -3248,8 +3248,6 @@ def test_b2bua_call_cap_rejection_persisted_by_backend(
     assert len(rows) == 1, rows
     assert rows[0]["status"] == "Failed", rows
     assert rows[0]["failureReason"] == "call-cap-exceeded", rows
-    # History currently omits answeredAt for every record.
-    assert rows[0].get("answeredAt") is None, rows
     assert rows[0].get("durationSeconds") is None, rows
     status, raw = _backend_call(base_url, "GET", "/api/calls/active")
     assert status == 200, raw

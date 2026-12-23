@@ -336,6 +336,7 @@ TEST_CASE("CallManager supports unlimited capacity", "[call_manager][capacity]")
     }
     CHECK(manager.concurrent_call_count() == 3);
     manager.set_max_concurrent_calls(1);
+    CHECK_FALSE(manager.has_capacity());
     manager.set_max_concurrent_calls(-1);
     CHECK(manager.has_capacity());
 }
