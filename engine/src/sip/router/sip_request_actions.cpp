@@ -1,7 +1,6 @@
 #include "sip_request_actions.hpp"
 
 #include <array>
-#include <chrono>
 #include <format>
 
 #include <pjsip-ua/sip_replaces.h>
@@ -12,6 +11,7 @@
 #include "sip/call/i_call_event_sink.hpp"
 #include "sip/router/extract_utils.hpp"
 #include "core/utils/log.hpp"
+#include "core/utils/time.hpp"
 
 namespace SbcEngine {
 namespace {
@@ -301,8 +301,7 @@ void SipRequestActions::reject_at_capacity(pjsip_rx_data* rx_data, const std::st
     // Preserve the rejection for retransmissions even if capacity becomes available.
     respond_stateful(rx_data, PJSIP_SC_SERVICE_UNAVAILABLE);
     if (ctx_->call_events_ != nullptr) {
-        const auto timestamp =
-            std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now()));
+        const auto timestamp = iso8601_now();
         ctx_->call_events_->send_call_started(
             Protocols::CallStarted{
                 .sip_call_id = call_id,
