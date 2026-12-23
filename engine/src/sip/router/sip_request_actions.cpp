@@ -244,6 +244,13 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
         return nullptr;
     }
 
+    if (!call_manager_->has_capacity()) {
+        Log::sip()->warn("[{}] rejecting INVITE: global call capacity exhausted", call_id);
+        // Preserve the rejection for retransmissions even if capacity becomes available.
+        respond_statefull(rx_data, PJSIP_SC_SERVICE_UNAVAILABLE);
+        return nullptr;
+    }
+
     // Explicit contact, or PJSIP falls back to echoing the request's To-URI as
     // Contact — the caller's ACK (its Request-URI = our Contact) then targets
     // an address that doesn't exist and silently vanishes.
@@ -315,6 +322,14 @@ void SipRequestActions::respond_stateless(pjsip_rx_data* rx_data, int code) {
     const pj_status_t status = pjsip_endpt_respond_stateless(ctx_->endpt_, rx_data, code, nullptr, nullptr, nullptr);
     if (status != PJ_SUCCESS) {
         Log::sip()->error("[{}] stateless response {} failed ({})", extract_call_id(rx_data), code, status);
+    }
+}
+
+void SipRequestActions::respond_statefull(pjsip_rx_data* rx_data, int code) {
+    const pj_status_t status =
+        pjsip_endpt_respond(ctx_->endpt_, nullptr, rx_data, code, nullptr, nullptr, nullptr, nullptr);
+    if (status != PJ_SUCCESS) {
+        Log::sip()->error("[{}] stateful response {} failed ({})", extract_call_id(rx_data), code, status);
     }
 }
 } // namespace SbcEngine

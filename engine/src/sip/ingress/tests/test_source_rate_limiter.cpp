@@ -19,6 +19,7 @@
 #include "sip/call/i_call_event_sink.hpp"
 #include "sip/ingress/sip_request_validation.hpp"
 #include "sip/registrar/users_store.hpp"
+#include "sip/route_table/routes_store.hpp"
 #include "sip/router/message_router.hpp"
 
 namespace SbcEngine {
@@ -54,6 +55,9 @@ constexpr std::string_view kBadDigest =
 struct IngressTest {
     static constexpr int kRetryAfter = 7;
     static constexpr int kHardBurst = 3;
+    static constexpr std::string_view kOffer =
+        "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
+        "m=audio 4000 RTP/AVP 0\r\n";
 
     IngressTest()
         : peer_(io_context_, {boost::asio::ip::address_v4::loopback(), 0}) {
@@ -86,7 +90,7 @@ struct IngressTest {
         manager_.set_module_id(context_.module_id_);
         users_.set_snapshot(
             {.users = {{.username = "bob", .realm = "127.0.0.1", .ha1 = "d57d64789440163c3141fca252a7d1b7"}}});
-        const EngineStores stores{.routes_ = nullptr, .users_ = &users_, .bindings_ = nullptr};
+        const EngineStores stores{.routes_ = &routes_, .users_ = &users_, .bindings_ = nullptr};
         router_.emplace(&context_, &manager_, stores, &registrar_, io_context_.get_executor());
         stack_.set_router(&*router_);
 
@@ -123,31 +127,120 @@ struct IngressTest {
         std::string_view uri = "sip:bob@127.0.0.1",
         std::string_view max_forwards = "Max-Forwards: 70\r\n",
         std::string_view method = "INVITE") {
-        const auto peer_port = peer_.local_endpoint().port();
-        constexpr std::string_view kOffer =
-            "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
-            "m=audio 4000 RTP/AVP 0\r\n";
+        send_invite_from(peer_, call_id, uri, max_forwards, method);
+    }
+
+    void send_invite_from(
+        boost::asio::ip::udp::socket& sender,
+        std::string_view call_id,
+        std::string_view uri = "sip:bob@127.0.0.1",
+        std::string_view max_forwards = "Max-Forwards: 70\r\n",
+        std::string_view method = "INVITE",
+        bool include_offer = true) {
+        const auto source = sender.local_endpoint();
+        const auto offer = include_offer ? kOffer : std::string_view{};
         const auto request = std::format(
             "{} {} SIP/2.0\r\n"
-            "Via: SIP/2.0/UDP 127.0.0.1:{};branch=z9hG4bK-{};rport\r\n"
+            "Via: SIP/2.0/UDP {}:{};branch=z9hG4bK-{};rport\r\n"
             "From: <sip:alice@127.0.0.1>;tag=caller\r\n"
             "To: <sip:bob@127.0.0.1>\r\n"
             "Call-ID: {}\r\n"
             "CSeq: 1 {}\r\n"
-            "Contact: <sip:alice@127.0.0.1:{}>\r\n"
+            "Contact: <sip:alice@{}:{}>\r\n"
             "{}"
             "Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{}",
             method,
             uri,
-            peer_port,
+            source.address().to_string(),
+            source.port(),
             call_id,
             call_id,
             method,
-            peer_port,
+            source.address().to_string(),
+            source.port(),
             max_forwards,
-            kOffer.size(),
-            kOffer);
-        send_request(peer_, request);
+            offer.size(),
+            offer);
+        send_request(sender, request);
+    }
+
+    void configure_capacity(int limit, const boost::asio::ip::udp::socket& destination) {
+        manager_.set_max_concurrent_calls(limit);
+        REQUIRE(media_.init());
+        context_.pjmedia_endpoint_ = &media_;
+        REQUIRE(routes_.set_snapshot(
+            {.schema_version = 2,
+             .table_id = "capacity-test",
+             .version = 1,
+             .routes = {
+                 {.id = "test-route",
+                  .match = {.dest_pattern = "123", .source_cidr = {}, .source_user = std::nullopt},
+                  .action = Protocols::SipRouteAction::kRoute,
+                  .targets = {
+                      {.kind = Protocols::SipRouteTargetKind::kSip,
+                       .address = "127.0.0.1",
+                       .port = destination.local_endpoint().port(),
+                       .codec = std::nullopt}}}}}));
+    }
+
+    [[nodiscard]] std::size_t concurrent_calls() const { return manager_.concurrent_call_count(); }
+
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+    static std::string_view header_value(std::string_view message, std::string_view name) {
+        const auto prefix = std::format("\r\n{}: ", name);
+        const auto position = message.find(prefix);
+        REQUIRE(position != std::string_view::npos);
+        const auto start = position + prefix.size();
+        return message.substr(start, message.find("\r\n", start) - start);
+    }
+
+    void answer_invite(boost::asio::ip::udp::socket& sender, std::string_view invite, bool accept) {
+        const auto offer = accept ? kOffer : std::string_view{};
+        send_request(
+            sender,
+            std::format(
+                "SIP/2.0 {}\r\nVia: {}\r\nFrom: {}\r\nTo: {};tag=destination\r\n"
+                "Call-ID: {}\r\nCSeq: {}\r\nContact: <sip:bob@127.0.0.1:{}>\r\n"
+                "Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{}",
+                accept ? "200 OK" : "486 Busy Here",
+                header_value(invite, "Via"),
+                header_value(invite, "From"),
+                header_value(invite, "To"),
+                header_value(invite, "Call-ID"),
+                header_value(invite, "CSeq"),
+                sender.local_endpoint().port(),
+                offer.size(),
+                offer));
+    }
+
+    void send_dialog_request(
+        boost::asio::ip::udp::socket& sender,
+        std::string_view response,
+        std::string_view method,
+        int cseq,
+        std::string_view offer = {}) {
+        const auto source = sender.local_endpoint();
+        send_request(
+            sender,
+            std::format(
+                "{} sip:sbc@127.0.0.1:{} SIP/2.0\r\nVia: SIP/2.0/UDP {}:{};branch=z9hG4bK-dialog-{}-{};rport\r\n"
+                "From: {}\r\nTo: {}\r\nCall-ID: {}\r\nCSeq: {} {}\r\nMax-Forwards: 70\r\n"
+                "Contact: <sip:alice@{}:{}>\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{}",
+                method,
+                sip_port_,
+                source.address().to_string(),
+                source.port(),
+                method,
+                cseq,
+                header_value(response, "From"),
+                header_value(response, "To"),
+                header_value(response, "Call-ID"),
+                cseq,
+                method,
+                source.address().to_string(),
+                source.port(),
+                offer.size(),
+                offer));
     }
 
     void send_register(
@@ -214,9 +307,11 @@ private:
     pjsip_module transaction_observer_{};
     PjsipStack stack_;
     PjContext context_{};
+    PjmediaEndpoint media_;
     CallManager manager_;
     RegistrarConfig registrar_{};
     UsersStore users_;
+    RoutesStore routes_;
     std::optional<MessageRouter> router_;
     unsigned short sip_port_ = 0;
 };
@@ -958,6 +1053,88 @@ TEST_CASE_METHOD(
     CHECK(receive_response(peer_).starts_with("SIP/2.0 200 OK"));
     CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count);
     CHECK(calls_.started_ == 1);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE_METHOD(IngressTest, "Initial INVITEs enforce global call capacity", "[sip][capacity]") {
+    boost::asio::ip::udp::socket caller(io_context_, {boost::asio::ip::make_address_v4("127.0.0.3"), 0});
+    caller.non_blocking(true);
+    boost::asio::ip::udp::socket destination(io_context_, {boost::asio::ip::address_v4::loopback(), 0});
+    destination.non_blocking(true);
+    configure_capacity(2, destination);
+    constexpr std::string_view kUri = "sip:123@127.0.0.1";
+
+    send_invite_from(caller, "first", kUri);
+    REQUIRE(receive_response(caller).starts_with("SIP/2.0 100 "));
+    const auto first_invite = receive_response(destination);
+    REQUIRE(first_invite.starts_with("INVITE "));
+    REQUIRE(concurrent_calls() == 1);
+
+    send_invite_from(caller, "second", kUri);
+    REQUIRE(receive_response(caller).starts_with("SIP/2.0 100 "));
+    const auto second_invite = receive_response(destination);
+    REQUIRE(second_invite.starts_with("INVITE "));
+    REQUIRE(concurrent_calls() == 2);
+
+    send_invite_from(caller, "first", kUri);
+    CHECK(receive_response(caller).starts_with("SIP/2.0 100 "));
+    CHECK(concurrent_calls() == 2);
+    CHECK(calls_.started_ == 2);
+
+    const auto transaction_count = pjsip_tsx_layer_get_tsx_count();
+    send_invite_from(caller, "rejected", kUri);
+    const auto rejection = receive_response(caller);
+    REQUIRE(rejection.starts_with("SIP/2.0 503 "));
+    CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count + 1);
+    CHECK(concurrent_calls() == 2);
+    CHECK(calls_.started_ == 2);
+
+    send_invite_from(caller, "rejected", kUri);
+    CHECK(receive_response(caller) == rejection);
+    CHECK(pjsip_tsx_layer_get_tsx_count() == transaction_count + 1);
+
+    send_invite("other-source", kUri);
+    CHECK(receive_response(peer_).starts_with("SIP/2.0 503 "));
+    send_invite_from(caller, "invalid", kUri, "Max-Forwards: 70\r\n", "INVITE", false);
+    CHECK(receive_response(caller).starts_with("SIP/2.0 400 "));
+    CHECK(concurrent_calls() == 2);
+    CHECK(calls_.started_ == 2);
+
+    answer_invite(destination, first_invite, true);
+    REQUIRE(receive_response(destination).starts_with("ACK "));
+    const auto first_answer = receive_response(caller);
+    REQUIRE(first_answer.starts_with("SIP/2.0 200 "));
+    send_dialog_request(caller, first_answer, "ACK", 1);
+    send_dialog_request(caller, first_answer, "INVITE", 2, kOffer);
+    const auto reinvite_answer = receive_response(caller);
+    REQUIRE(reinvite_answer.starts_with("SIP/2.0 200 "));
+    send_dialog_request(caller, reinvite_answer, "ACK", 2);
+    CHECK(concurrent_calls() == 2);
+
+    const auto to_header = header_value(first_answer, "To");
+    constexpr std::string_view kTagPrefix = ";tag=";
+    const auto tag_position = to_header.find(kTagPrefix);
+    REQUIRE(tag_position != std::string_view::npos);
+    const auto replaces = std::format(
+        "Max-Forwards: 70\r\nReplaces: first;to-tag={};from-tag=caller\r\n",
+        to_header.substr(tag_position + kTagPrefix.size()));
+    send_invite_from(caller, "replacement", kUri, replaces);
+    CHECK(receive_response(caller).starts_with("SIP/2.0 503 "));
+    CHECK(concurrent_calls() == 2);
+    CHECK(calls_.started_ == 2);
+
+    answer_invite(destination, second_invite, false);
+    REQUIRE(receive_response(destination).starts_with("ACK "));
+    REQUIRE(receive_response(caller).starts_with("SIP/2.0 486 "));
+    REQUIRE(concurrent_calls() == 1);
+    send_invite_from(caller, "rejected", kUri);
+    CHECK(receive_response(caller) == rejection);
+    CHECK(concurrent_calls() == 1);
+    send_invite_from(caller, "new", kUri);
+    CHECK(receive_response(caller).starts_with("SIP/2.0 100 "));
+    CHECK(receive_response(destination).starts_with("INVITE "));
+    CHECK(concurrent_calls() == 2);
+    CHECK(calls_.started_ == 3);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches

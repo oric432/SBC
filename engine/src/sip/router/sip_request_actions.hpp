@@ -49,6 +49,7 @@ private:
         const pj_str_t& target_uri,
         bool early_only);
     void respond_stateless(pjsip_rx_data* rx_data, int code);
+    void respond_statefull(pjsip_rx_data* rx_data, int code);
 
     PjContext* ctx_;
     CallManager* call_manager_;
