@@ -15,7 +15,7 @@
 #include <spdlog/sinks/ringbuffer_sink.h>
 
 #include "core/utils/log.hpp"
-#include "sip/call/tests/ingress_test.hpp"
+#include "ingress_test.hpp"
 #include "sip/ingress/sip_request_validation.hpp"
 
 namespace SbcEngine {

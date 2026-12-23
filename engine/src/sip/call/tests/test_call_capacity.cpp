@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "call_session_test_access.hpp"
 #include "ingress_test.hpp"
 #include "sip_test_utils.hpp"
 

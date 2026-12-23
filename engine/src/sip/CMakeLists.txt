@@ -49,9 +49,10 @@ if(BUILD_TESTS)
     add_executable(sip_tests
         call/handlers/tests/test_mid_dialog_offer.cpp
         call/tests/test_call_capacity.cpp
-        call/tests/ingress_test.hpp
-        call/tests/pj_endpoint.hpp
-        call/tests/sip_test_utils.hpp
+        call/tests/call_session_test_access.hpp
+        ${CMAKE_SOURCE_DIR}/tests/ingress_test.hpp
+        ${CMAKE_SOURCE_DIR}/tests/pj_endpoint.hpp
+        ${CMAKE_SOURCE_DIR}/tests/sip_test_utils.hpp
         registrar/tests/test_binding_store.cpp
         registrar/tests/test_registrar_actions.cpp
         route_table/tests/test_routes_store.cpp
