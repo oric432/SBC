@@ -88,14 +88,20 @@ After making any code changes, you MUST complete the following checklist before 
 - Never call `process_event()` on a state machine from one of that same machine's actions; use `Sml::back::process<...>` so SML drains the follow-up event after the current transition returns.
 - An action may call `process_event()` on a different state machine only for an explicit, non-reentrant handoff. Confirm that the target machine cannot synchronously re-enter the source machine or invalidate the caller's state while its action is on the stack.
 
-## Route schema generation
+## Route and SIP user schema generation
 
-- Update [the C++ route protocol definitions](src/protocols/sip_routes.hpp) when changing the
-  route payload. From the repository root, run `(cd engine && just generate-schemas)` to build
-  the generator, then `./engine/build/tools/schema_generator` to write the checked-in schemas
-  under `schemas/`. The generator writes relative to its working directory, and the Just recipe
-  runs it from `engine/build`.
+- Change route rules, snapshots, and updates in [sip_routes.hpp](src/protocols/sip_routes.hpp)
+  and SIP users and their snapshots in [sip_registrar.hpp](src/protocols/sip_registrar.hpp).
+  Both use [max_calls.hpp](src/protocols/max_calls.hpp) for the optional call cap.
+- From the repository root, run `(cd engine && just generate-schemas)` to build the generator,
+  then `./engine/build/tools/schema_generator` to update the checked-in schemas. The Just
+  recipe runs the generator from `engine/build`, and output paths are relative to the working
+  directory. Check the rule, snapshot, and update schemas under `schemas/b2bua/` and both
+  `schemas/ws/sip_user.json` and `schemas/ws/sip_user_snapshot.json`.
 - Run the engine `sip_tests` CTest target to verify matcher changes against the shared vectors.
+- For admission or teardown changes, run the [capacity unit tests](src/sip/call/tests/test_call_capacity.cpp)
+  with `./build/src/sip/sip_tests '[capacity]'` and the focused SIPp suite with
+  `just test-b2bua -k call_cap`, both from `engine/`.
 
 ## Error Handling Guidelines
 

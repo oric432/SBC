@@ -50,6 +50,62 @@ See [Route schema and vector sync](../AGENTS.md#route-schema-and-vector-sync) fo
 contract and [B2BUA integration tests](tests/integration/b2bua/README.md#setup-failover-policy-and-invariants)
 for live SIP coverage.
 
+## Scoped call caps
+
+Set `max_calls` on a routing rule or SIP user in the control-plane snapshot to limit concurrent
+calls for that rule or account. Omit it to leave that scope unlimited. A supplied value must
+be a positive integer. Setting `max_calls` to `0` rejects the update and keeps the last valid
+configuration. For the engine-wide `max_concurrent_calls` setting in `[sip]`, zero disables the limit.
+
+This entry in `routes_snapshot.routes` allows four calls across both targets combined.
+
+```json
+{
+  "id": "support",
+  "match": {"dest_pattern": "123", "source_cidr": []},
+  "action": "route",
+  "priority": 1,
+  "max_calls": 4,
+  "targets": [
+    {"kind": "sip", "address": "192.0.2.10", "port": 5060},
+    {"kind": "sip", "address": "192.0.2.11", "port": 5060}
+  ],
+  "rewrite": {}
+}
+```
+
+This entry in `users_snapshot.users` limits Alice to two outgoing calls across all rules.
+
+```json
+{
+  "username": "alice",
+  "realm": "sbc.example",
+  "ha1": "0123456789abcdef0123456789abcdef",
+  "enabled": true,
+  "max_calls": 2
+}
+```
+
+The engine looks up the initial INVITE's source IP in its live registration bindings.
+The most recently refreshed matching binding supplies the caller's address of record
+(`username@realm`). The engine uses that full address to look up the enabled account and
+track its calls. A later registration change leaves existing calls assigned to their original account.
+
+When the engine creates a session for an admitted INVITE, it counts one call against the
+winning rule ID and one against the caller's account, if identified. The same slots cover
+setup, target retries, ringing, and the established call. The engine releases them when it
+removes the session after failure, cancellation, or hangup.
+
+The engine tracks calls even when a scope is unlimited. Adding or lowering a cap lets
+existing calls continue. The engine rejects new calls in that scope while its count is at
+or above the new limit.
+
+If any applicable cap is full, the engine rejects the INVITE with **503 Service Unavailable**
+and records `call-cap-exceeded` as the call history failure reason. The engine selects
+the winning rule before checking its quota. Because all targets share that quota, a full
+rule ends admission before the first outbound attempt. The engine neither tries another
+target nor considers a lower-ranked rule.
+
 ## SIP Replaces
 
 `INVITE` with RFC 3891 `Replaces` is best-effort across the SBC's independent SIP legs, not an atomic call swap. The SBC translates the matched dialog identity to the destination leg and keeps the old `CallSession` until the replacement setup commits, so a destination rejection leaves the old call intact. Once the destination accepts, however, RFC 3891 permits it to end its own replaced dialog with BYE (or CANCEL for an eligible early dialog) before the caller-facing replacement leg confirms. If that latter leg fails or is never ACKed, the destination-side old dialog cannot be restored; this is normal SIP behavior rather than a rollback failure.
@@ -83,7 +139,7 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 | `[sip]` | `rtp_inactivity_timeout_s` | `60` | Ends an established call after this many seconds without RTP from either leg; paused while media is held. `0` disables the check. |
 | `[sip]` | `max_hold_duration_s` | `0` | Ends an established call after this many consecutive seconds on hold, the hold timer is reset on hold / resume. `0` disables the limit. |
 | `[sip]` | `max_concurrent_calls` | `0` | Maximum number of concurrent calls across the engine. Non-positive values disable the limit. |
-| `[control_plane]` | `ws_url` | `"ws://127.0.0.1:3001/ws/engine"` | Websocket URL the engine connects to for its route table and (once it lands) SIP user snapshots. Plaintext `ws://` only -- TLS is out of scope for the whole engine today. |
+| `[control_plane]` | `ws_url` | `"ws://127.0.0.1:3001/ws/engine"` | WebSocket URL for route and SIP user snapshots. Plaintext `ws://` only -- TLS is out of scope for the whole engine today. |
 | `[control_plane]` | `connect_timeout_s` | `5` | Seconds to wait for each connect/handshake attempt before treating it as failed. |
 | `[control_plane]` | `retry_interval_s` | `5` | Seconds to wait between reconnect attempts. |
 | `[registrar]` | `min_expires_s` | `60` | Below this, a REGISTER is rejected with `423 Interval Too Brief` instead of granted a shorter expiry. |
