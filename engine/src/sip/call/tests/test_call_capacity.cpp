@@ -502,6 +502,29 @@ TEST_CASE_METHOD(CallCapacityTest, "An account shares capacity across routing ru
     admit_call_from(peer_, "carol-other-rule", kOtherUri);
 }
 
+TEST_CASE_METHOD(CallCapacityTest, "Call limits follow enabled accounts across snapshots", "[sip][capacity]") {
+    auto disabled = account("carol");
+    disabled.enabled = false;
+    auto bob = account();
+    bob.ha1 = "first";
+    users_.set_snapshot(
+        {.users = {disabled, bob, account("bob", "example.com", 3), account("bob", "other", std::nullopt)}});
+
+    CHECK_FALSE(users_.find_call_limit("carol", "example.com"));
+    CHECK_FALSE(users_.find_call_limit("Bob", "example.com"));
+    const auto limited = users_.find_call_limit("bob", "example.com");
+    CHECK((limited && limited->value_ == 1));
+    const auto user = users_.find("bob", "example.com");
+    CHECK((user && user->ha1 == "first"));
+    const auto unlimited = users_.find_call_limit("bob", "other");
+    CHECK((unlimited && !unlimited->value_));
+
+    users_.set_snapshot({.users = {account("carol")}});
+    CHECK_FALSE(users_.find_call_limit("bob", "example.com"));
+    CHECK_FALSE(users_.find("bob", "other"));
+    CHECK(users_.find_call_limit("carol", "example.com"));
+}
+
 TEST_CASE_METHOD(CallCapacityTest, "User call capacity is tracked by full AOR", "[sip][capacity]") {
     users_.set_snapshot({.users = {account(), account("bob", "other.example.com")}});
     bind(kBobAor, contact(caller_));

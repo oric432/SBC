@@ -1,9 +1,10 @@
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <shared_mutex>
 #include <string>
-#include <unordered_set>
+#include <unordered_map>
 
 #include "protocols/sip_registrar.hpp"
 
@@ -16,7 +17,7 @@ namespace SbcEngine {
 // swap RoutesStore uses, for the same reason.
 class UsersStore {
 public:
-    void set_snapshot(Protocols::SipUserSnapshot snapshot);
+    void set_snapshot(const Protocols::SipUserSnapshot& snapshot);
 
     // A "local domain" is any realm an enabled user is provisioned under.
     // With no users provisioned there are no local domains at all, so the
@@ -29,10 +30,21 @@ public:
     // either the same way: a lookup failure, not a special case).
     [[nodiscard]] std::optional<Protocols::SipUser> find(const std::string& username, const std::string& realm) const;
 
+    // An enabled unlimited account still owns a slot if a cap is added mid-call.
+    [[nodiscard]] std::optional<Protocols::MaxCalls> find_call_limit(
+        const std::string& username,
+        const std::string& realm) const;
+
 private:
+    struct UserKey {
+        std::reference_wrapper<const std::string> username_;
+        std::reference_wrapper<const std::string> realm_;
+    };
+
+    [[nodiscard]] const Protocols::SipUser* find_locked(UserKey key) const;
+
     mutable std::shared_mutex mutex_;
-    Protocols::SipUserSnapshot snapshot_;
-    std::unordered_set<std::string> local_realms_;
+    std::unordered_map<std::string, std::unordered_map<std::string, Protocols::SipUser>> users_by_realm_;
 };
 
 } // namespace SbcEngine
