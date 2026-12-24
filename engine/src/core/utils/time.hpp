@@ -11,4 +11,3 @@ inline std::string iso8601_now() {
 }
 
 } // namespace SbcEngine
-
