@@ -13,4 +13,3 @@ struct CallAdmission {
 };
 
 } // namespace SbcEngine
-
