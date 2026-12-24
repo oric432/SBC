@@ -1,14 +1,21 @@
 #include "sip_request_actions.hpp"
 
 #include <array>
+#include <chrono>
+#include <format>
 
 #include <pjsip-ua/sip_replaces.h>
 #include <pjsip_ua.h>
 
 #include "sip/call/call_manager.hpp"
 #include "sip/call/call_session.hpp"
+#include "sip/call/i_call_event_sink.hpp"
+#include "sip/registrar/binding_store.hpp"
+#include "sip/registrar/users_store.hpp"
+#include "sip/route_table/routes_store.hpp"
 #include "sip/router/extract_utils.hpp"
 #include "core/utils/log.hpp"
+#include "core/utils/time.hpp"
 
 namespace SbcEngine {
 namespace {
@@ -205,6 +212,32 @@ std::expected<std::optional<ReplacementTarget>, std::string> SipRequestActions::
     return target;
 }
 
+SipRequestActions::RouteSelection SipRequestActions::select_route(pjsip_rx_data* rx_data) const {
+    if (stores_.routes_ == nullptr) {
+        return {};
+    }
+    const auto source_address = extract_source_address(rx_data);
+    std::optional<RegisteredSource> source;
+    if (stores_.bindings_ != nullptr) {
+        const auto now = std::chrono::steady_clock::now();
+        if (auto aor = stores_.bindings_->find_aor_by_source_address(source_address, now)) {
+            if (auto parts = parse_aor(*aor)) {
+                source = RegisteredSource{.aor_ = std::move(*aor), .parts_ = std::move(*parts)};
+            }
+        }
+    }
+    auto decision = stores_.routes_->decide(
+        RouteQuery{
+            .destination_ = extract_uri_user(extract_request_uri(rx_data)),
+            .source_address_ = source_address,
+            .source_user_ = source ? std::optional{source->parts_.username_} : std::nullopt,
+        });
+    if (decision.kind_ != RouteDecision::Kind::kRoute) {
+        return {};
+    }
+    return {.rule_ = std::move(decision.rule_), .source_ = std::move(source)};
+}
+
 CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
     auto replacement_result = resolve_replacement(rx_data);
     if (!replacement_result.has_value()) {
@@ -244,6 +277,29 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
         return nullptr;
     }
 
+    if (!call_manager_->has_capacity()) {
+        reject_at_capacity(rx_data, call_id, "global");
+        return nullptr;
+    }
+
+    auto [route, source] = select_route(rx_data);
+    if (route && !call_manager_->has_rule_capacity(route->id, route->max_calls)) {
+        reject_at_capacity(rx_data, call_id, std::format("route rule {}", route->id));
+        return nullptr;
+    }
+
+    std::optional<std::string> caller_aor;
+    if (route && source && stores_.users_ != nullptr) {
+        const auto& [username, realm] = source->parts_;
+        if (const auto limit = stores_.users_->find_call_limit(username, realm)) {
+            if (!call_manager_->has_user_capacity(source->aor_, *limit)) {
+                reject_at_capacity(rx_data, call_id, std::format("account {}", source->aor_));
+                return nullptr;
+            }
+            caller_aor = std::move(source->aor_);
+        }
+    }
+
     // Explicit contact, or PJSIP falls back to echoing the request's To-URI as
     // Contact — the caller's ACK (its Request-URI = our Contact) then targets
     // an address that doesn't exist and silently vanishes.
@@ -279,13 +335,43 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
     pjsip_dlg_dec_lock(dlg);
 
     // Retain replacement context before MessageRouter starts the normal setup state machine.
-    CallSession* session = call_manager_->create_session(call_id, ctx_, stores_, executor_, rx_data);
+    CallSession* session = call_manager_->create_session(
+        call_id,
+        ctx_,
+        stores_,
+        executor_,
+        rx_data,
+        CallAdmission{.selected_route_ = std::move(route), .caller_aor_ = std::move(caller_aor)});
     session->set_replacement_target(std::move(replacement_target));
     session->set_inv_caller(inv);
 
     Log::call()->info("[{}] invite: {} -> {}", call_id, session->caller_uri(), session->request_uri());
 
     return session;
+}
+
+void SipRequestActions::reject_at_capacity(pjsip_rx_data* rx_data, const std::string& call_id, std::string_view scope) {
+    Log::sip()->warn("[{}] rejecting INVITE: call capacity exhausted ({})", call_id, scope);
+    // Preserve the rejection for retransmissions even if capacity becomes available.
+    respond_stateful(rx_data, PJSIP_SC_SERVICE_UNAVAILABLE);
+    if (ctx_->call_events_ != nullptr) {
+        const auto timestamp = iso8601_now();
+        ctx_->call_events_->send_call_started(
+            Protocols::CallStarted{
+                .sip_call_id = call_id,
+                .caller = extract_from_uri(rx_data),
+                .callee = extract_request_uri(rx_data),
+                .started_at = timestamp,
+            });
+        ctx_->call_events_->send_call_terminated(
+            Protocols::CallTerminated{
+                .sip_call_id = call_id,
+                .status = std::string(Protocols::CallStatus::kFailed),
+                .failure_reason = "call-cap-exceeded",
+                .ended_at = timestamp,
+                .duration_seconds = std::nullopt,
+            });
+    }
 }
 
 void SipRequestActions::handle_unmatched_dialog_request(pjsip_rx_data* rx_data) {
@@ -315,6 +401,14 @@ void SipRequestActions::respond_stateless(pjsip_rx_data* rx_data, int code) {
     const pj_status_t status = pjsip_endpt_respond_stateless(ctx_->endpt_, rx_data, code, nullptr, nullptr, nullptr);
     if (status != PJ_SUCCESS) {
         Log::sip()->error("[{}] stateless response {} failed ({})", extract_call_id(rx_data), code, status);
+    }
+}
+
+void SipRequestActions::respond_stateful(pjsip_rx_data* rx_data, int code) {
+    const pj_status_t status =
+        pjsip_endpt_respond(ctx_->endpt_, nullptr, rx_data, code, nullptr, nullptr, nullptr, nullptr);
+    if (status != PJ_SUCCESS) {
+        Log::sip()->error("[{}] stateful response {} failed ({})", extract_call_id(rx_data), code, status);
     }
 }
 } // namespace SbcEngine

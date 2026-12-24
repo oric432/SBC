@@ -1,13 +1,13 @@
 #include "call_session.hpp"
 
 #include <chrono>
-#include <format>
 
 #include "net/rtp/media_bridge.hpp"
 #include "sip/call/call_manager.hpp"
 #include "sip/call/i_call_event_sink.hpp"
 #include "sip/router/extract_utils.hpp"
 #include "core/utils/log.hpp"
+#include "core/utils/time.hpp"
 #include "sip/sm/leg.hpp"
 #include "sip/stack/sdp.hpp"
 
@@ -16,10 +16,6 @@ namespace SbcEngine {
 namespace {
 constexpr pj_size_t kPoolInitial = 4096;
 constexpr pj_size_t kPoolIncrement = 4096;
-
-std::string iso8601_now() {
-    return std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now()));
-}
 } // namespace
 
 CallSession::CallSession(
@@ -28,7 +24,8 @@ CallSession::CallSession(
     CallManager* call_manager,
     const EngineStores& stores,
     const boost::asio::any_io_executor& executor,
-    pjsip_rx_data* rdata)
+    pjsip_rx_data* rdata,
+    CallAdmission admission)
     : call_id_(std::move(call_id))
     , ctx_(ctx)
     , call_manager_(call_manager)
@@ -43,6 +40,7 @@ CallSession::CallSession(
     , request_uri_(extract_request_uri(rdata))
     , caller_uri_(extract_from_uri(rdata))
     , caller_display_name_(extract_from_display_name(rdata))
+    , admission_(std::move(admission))
     , setup_actions_(*this, stores)
     , dialog_actions_(*this)
     , setup_sm_(setup_actions_, call_id_)

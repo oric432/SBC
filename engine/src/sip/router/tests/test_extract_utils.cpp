@@ -1,7 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
-#include <cstring>
 #include <vector>
 
 #include <pjlib-util.h>
@@ -11,7 +11,9 @@
 #include "sip/router/extract_utils.hpp"
 #include "sip/router/sip_request_actions.hpp"
 #include "sip/call/call_manager.hpp"
-#include "sip/call/i_call_event_sink.hpp"
+#include "recording_call_event_sink.hpp"
+#include "sip/call/tests/call_session_test_access.hpp"
+#include "sip_test_utils.hpp"
 #include "sip/call/call_session.hpp"
 #include "sip/call/offer_answer_actions.hpp"
 #include "sip/registrar/binding_store.hpp"
@@ -21,20 +23,11 @@
 
 namespace SbcEngine {
 
-struct CallSessionTestAccess {
-    static void establish(CallSession& session) { session.setup_sm_.set_state_for_test_only<Setup::Established>(); }
-    static void negotiate(CallSession& session) { session.setup_sm_.set_state_for_test_only<Setup::Negotiating>(); }
-
-    static std::optional<std::chrono::steady_clock::time_point>& hold_started_at(CallSession& session) {
-        return session.hold_started_at_;
-    }
-
-    static std::size_t outbound_attempt_timeout_count(const CallSession& session) {
-        return session.outbound_attempt_timer_.timeout_count_;
-    }
-};
-
 struct SipRequestActionsTestAccess {
+    static auto select_route(const SipRequestActions& actions, pjsip_rx_data* request) {
+        return actions.select_route(request).rule_;
+    }
+
     static std::optional<int> replacement_rejection_code(const pjsip_inv_session& invite, bool early_only) {
         return SipRequestActions::replacement_rejection_code(&invite, early_only);
     }
@@ -59,96 +52,6 @@ struct OfferAnswerActionsTestAccess {
 };
 
 namespace {
-
-constexpr pj_size_t kPoolInitial = 4096;
-constexpr pj_size_t kPoolIncrement = 4096;
-
-// The parser needs a live endpoint, and PJSIP shares module objects across endpoints.
-class PjEndpoint {
-public:
-    PjEndpoint() noexcept {
-        pj_init();
-        pjlib_util_init();
-        pj_caching_pool_init(&caching_pool_, &pj_pool_factory_default_policy, 0);
-        pjsip_endpt_create(&caching_pool_.factory, "extract_utils_test", &endpt_);
-        pjsip_replaces_init_module(endpt_);
-    }
-    ~PjEndpoint() {
-        if (endpt_ != nullptr) {
-            pjsip_endpt_destroy(endpt_);
-        }
-        pj_caching_pool_destroy(&caching_pool_);
-        pj_shutdown();
-    }
-    PjEndpoint(const PjEndpoint&) = delete;
-    PjEndpoint& operator=(const PjEndpoint&) = delete;
-    PjEndpoint(PjEndpoint&&) = delete;
-    PjEndpoint& operator=(PjEndpoint&&) = delete;
-
-    [[nodiscard]] pjsip_endpoint* get() const { return endpt_; }
-
-private:
-    pj_caching_pool caching_pool_{};
-    pjsip_endpoint* endpt_ = nullptr;
-};
-
-class ScopedPool {
-public:
-    ScopedPool()
-        : pool_(pjsip_endpt_create_pool(endpoint_.get(), "extract_utils_test_pool", kPoolInitial, kPoolIncrement)) {}
-    ~ScopedPool() { pjsip_endpt_release_pool(endpoint_.get(), pool_); }
-    ScopedPool(const ScopedPool&) = delete;
-    ScopedPool& operator=(const ScopedPool&) = delete;
-    ScopedPool(ScopedPool&&) = delete;
-    ScopedPool& operator=(ScopedPool&&) = delete;
-
-    [[nodiscard]] pj_pool_t* get() const { return pool_; }
-    [[nodiscard]] pjsip_endpoint* endpoint() const { return endpoint_.get(); }
-
-private:
-    PjEndpoint endpoint_;
-    pj_pool_t* pool_;
-};
-
-class RecordingCallEventSink final : public ICallEventSink {
-public:
-    void send_call_started(Protocols::CallStarted) override {}
-    void send_call_updated(Protocols::CallUpdated event) override { updates_.push_back(std::move(event)); }
-    void send_call_terminated(Protocols::CallTerminated) override {}
-
-    std::vector<Protocols::CallUpdated> updates_;
-};
-
-// Parses a raw SIP message into a real rx_data the same way PJSIP's transport
-// layer does. The transport sets msg_buf/len before pjsip_parse_rdata(), which
-// then populates msg_info.cid/max_fwd/etc.
-//
-// The parser stores header/body fields as pj_str_t views directly into the
-// buffer it was given (zero-copy), so that buffer must outlive the returned
-// rdata — copy it into `pool` (same lifetime as the parsed message) rather
-// than handing in a stack/temporary buffer.
-pjsip_rx_data parse_rdata(pj_pool_t* pool, const std::string& raw) {
-    pjsip_rx_data rdata{};
-    rdata.tp_info.pool = pool;
-    auto* buf = static_cast<char*>(pj_pool_alloc(pool, raw.size() + 1));
-    std::memcpy(buf, raw.c_str(), raw.size() + 1);
-    rdata.msg_info.msg_buf = buf;
-    rdata.msg_info.len = static_cast<int>(raw.size());
-    pjsip_parse_rdata(buf, raw.size(), &rdata);
-    return rdata;
-}
-
-constexpr const char* kInviteWithSdp = "INVITE sip:bob@example.com SIP/2.0\r\n"
-                                       "Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bKabc123\r\n"
-                                       "Max-Forwards: 70\r\n"
-                                       "To: <sip:bob@example.com>\r\n"
-                                       "From: <sip:alice@example.com>;tag=abc\r\n"
-                                       "Call-ID: abc123@127.0.0.1\r\n"
-                                       "CSeq: 1 INVITE\r\n"
-                                       "Content-Type: application/sdp\r\n"
-                                       "Content-Length: 5\r\n"
-                                       "\r\n"
-                                       "v=0\r\n";
 
 constexpr const char* kInviteWithDisplayName = "INVITE sip:bob@example.com SIP/2.0\r\n"
                                                "Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bKabc123\r\n"
@@ -418,7 +321,7 @@ TEST_CASE("replacement teardown runs after the replacement transition", "[sip_re
     context.endpt_ = pool.endpoint();
     CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
-    auto* old_session = manager.create_session("old-call", &context, EngineStores{}, ioc.get_executor(), &request);
+    auto* old_session = manager.create_session("old-call", &context, EngineStores{}, ioc.get_executor(), &request, {});
 
     SECTION("early UAS old session remains active") {
         CallSessionTestAccess::negotiate(*old_session);
@@ -524,25 +427,55 @@ TEST_CASE("make_aor composes user@host", "[extract_utils]") {
     CHECK(make_aor("alice", "sbc.local") == "alice@sbc.local");
 }
 
-TEST_CASE("extract_user_from_aor extracts the user from a bare AOR", "[extract_utils]") {
-    CHECK(extract_user_from_aor("alice@sbc.local") == "alice");
-    CHECK(extract_user_from_aor("sbc.local").empty());
-    CHECK(extract_user_from_aor("@sbc.local").empty());
+TEST_CASE("parse_aor splits a bare AOR at the last separator", "[extract_utils]") {
+    const auto caller = parse_aor("alice@sales@example.com");
+    CHECK((caller && caller->username_ == "alice@sales"));
+    CHECK((caller && caller->realm_ == "example.com"));
+    CHECK_FALSE(parse_aor("sbc.local"));
+    CHECK_FALSE(parse_aor("@sbc.local"));
+    CHECK_FALSE(parse_aor("alice@"));
 }
+
+namespace {
+
+struct RouteSelectionFixture {
+    boost::asio::io_context ioc_;
+    ScopedPool pool_;
+    PjContext context_;
+    RoutesStore routes_;
+    UsersStore users_;
+    BindingStore bindings_;
+    pjsip_rx_data request_ = parse_rdata(pool_.get(), kInviteWithSdp);
+    CallManager manager_;
+
+    CallSession* create_session(const std::string& call_id, Protocols::SipRouteSnapshot snapshot) {
+        const auto installed = routes_.set_snapshot(std::move(snapshot));
+        REQUIRE(installed);
+        context_.endpt_ = pool_.endpoint();
+        const EngineStores stores{.routes_ = &routes_, .users_ = &users_, .bindings_ = &bindings_};
+        const SipRequestActions actions{&context_, &manager_, stores, ioc_.get_executor()};
+        auto route = SipRequestActionsTestAccess::select_route(actions, &request_);
+        return manager_.create_session(
+            call_id,
+            &context_,
+            stores,
+            ioc_.get_executor(),
+            &request_,
+            CallAdmission{.selected_route_ = std::move(route), .caller_aor_ = std::nullopt});
+    }
+};
+
+} // namespace
 
 TEST_CASE("SetupActions matches a route source user from a registered AOR", "[setup_actions]") {
     constexpr int kRoutePort = 5070;
     constexpr char kSourceAddress[] = "198.51.100.25";
-    boost::asio::io_context ioc;
-    const ScopedPool pool;
-    PjContext context;
-    context.endpt_ = pool.endpoint();
-    RoutesStore routes;
+    RouteSelectionFixture fixture;
     Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
     snapshot.routes.emplace_back(
         Protocols::SipRouteRule{
             .id = "alice-source",
-            .match = {.dest_pattern = "bob", .source_cidr = {}, .source_user = "alice"},
+            .match = {.dest_pattern = "bob", .source_cidr = {}, .source_user = "alice@sales"},
             .action = Protocols::SipRouteAction::kRoute,
             .priority = 1,
             .targets =
@@ -561,15 +494,17 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
                     },
                 },
         });
-    REQUIRE(routes.set_snapshot(std::move(snapshot)));
-    UsersStore users;
-    BindingStore bindings;
+    auto fallback = snapshot.routes.front();
+    fallback.id = "fallback";
+    fallback.match.source_user.reset();
+    snapshot.routes.front().max_calls.value_ = 1;
+    snapshot.routes.push_back(std::move(fallback));
     const auto now = std::chrono::steady_clock::now();
     REQUIRE(
-        bindings.apply_contacts(
-            "alice@sbc.local",
+        fixture.bindings_.apply_contacts(
+            "alice@sales@example.com",
             {Binding{
-                .contact_uri_ = "sip:alice@192.0.2.25",
+                .contact_uri_ = "sip:alice%40sales@192.0.2.25",
                 .source_address_ = kSourceAddress,
                 .source_port_ = 5060,
                 .transport_ = "udp",
@@ -579,15 +514,12 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
                 .refreshed_at_ = now,
                 .mirrored_at_ = {},
             }}) == BindingStore::ApplyResult::kApplied);
-    CallManager manager;
-    auto request = parse_rdata(pool.get(), kInviteWithSdp);
-    std::memcpy(request.pkt_info.src_name, kSourceAddress, sizeof(kSourceAddress));
-    auto* session = manager.create_session(
-        "source-user-route",
-        &context,
-        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
-        ioc.get_executor(),
-        &request);
+    std::ranges::copy(kSourceAddress, std::data(fixture.request_.pkt_info.src_name));
+    auto* session = fixture.create_session("source-user-route", std::move(snapshot));
+    const auto& route = session->selected_route();
+    REQUIRE(route);
+    CHECK(route->id == "alice-source");
+    CHECK(route->max_calls.value_ == 1);
 
     session->setup_actions().begin_setup();
     const auto resolution = session->setup_actions().resolve_route();
@@ -598,16 +530,10 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
     const auto successor = session->setup_actions().resolve_route(1);
     CHECK(successor.kind_ == RouteResolution::Kind::kFound);
     CHECK(successor.attempt_.destination_ == "sip:bob@203.0.113.11:5070");
-    manager.schedule_remove("source-user-route");
-    manager.purge_scheduled();
 }
 
 TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", "[setup_actions]") {
-    boost::asio::io_context ioc;
-    const ScopedPool pool;
-    PjContext context;
-    context.endpt_ = pool.endpoint();
-    RoutesStore routes;
+    RouteSelectionFixture fixture;
     Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
     snapshot.routes.emplace_back(
         Protocols::SipRouteRule{
@@ -631,17 +557,7 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
             .rewrite =
                 {.strip_prefix = "b", .add_prefix = "9", .from_rewrite = std::nullopt, .to_rewrite = std::nullopt},
         });
-    REQUIRE(routes.set_snapshot(std::move(snapshot)));
-    UsersStore users;
-    BindingStore bindings;
-    CallManager manager;
-    auto request = parse_rdata(pool.get(), kInviteWithSdp);
-    auto* session = manager.create_session(
-        "ordered-route",
-        &context,
-        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
-        ioc.get_executor(),
-        &request);
+    auto* session = fixture.create_session("ordered-route", std::move(snapshot));
 
     session->setup_actions().begin_setup();
     const auto first = session->setup_actions().resolve_route(0);
@@ -657,17 +573,11 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
     CHECK(second.attempt_.destination_ == "sip:9ob@203.0.113.11:5080");
     CHECK(second.attempt_.failoverable_);
     CHECK(session->setup_actions().resolve_route(2).kind_ == RouteResolution::Kind::kFailed);
-    manager.schedule_remove("ordered-route");
-    manager.purge_scheduled();
 }
 
 TEST_CASE("SetupActions applies route user rewrites only to outbound requests", "[setup_actions]") {
     const auto resolve_destination = [](Protocols::SipRouteRewrite rewrite) {
-        boost::asio::io_context ioc;
-        const ScopedPool pool;
-        PjContext context;
-        context.endpt_ = pool.endpoint();
-        RoutesStore routes;
+        RouteSelectionFixture fixture;
         Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
         snapshot.routes.emplace_back(
             Protocols::SipRouteRule{
@@ -682,23 +592,11 @@ TEST_CASE("SetupActions applies route user rewrites only to outbound requests", 
                       .codec = std::nullopt}},
                 .rewrite = std::move(rewrite),
             });
-        REQUIRE(routes.set_snapshot(std::move(snapshot)));
-        UsersStore users;
-        BindingStore bindings;
-        CallManager manager;
-        auto request = parse_rdata(pool.get(), kInviteWithSdp);
-        auto* session = manager.create_session(
-            "rewrite-route",
-            &context,
-            EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
-            ioc.get_executor(),
-            &request);
+        auto* session = fixture.create_session("rewrite-route", std::move(snapshot));
 
         session->setup_actions().begin_setup();
         const auto resolution = session->setup_actions().resolve_route();
         REQUIRE(resolution.kind_ == RouteResolution::Kind::kFound);
-        manager.schedule_remove("rewrite-route");
-        manager.purge_scheduled();
         return resolution.attempt_.destination_;
     };
 
@@ -721,11 +619,7 @@ TEST_CASE("SetupActions applies route user rewrites only to outbound requests", 
 
 TEST_CASE("SetupActions resolves a registered route target through its live binding", "[setup_actions]") {
     constexpr int kRegisteredPort = 5070;
-    boost::asio::io_context ioc;
-    const ScopedPool pool;
-    PjContext context;
-    context.endpt_ = pool.endpoint();
-    RoutesStore routes;
+    RouteSelectionFixture fixture;
     Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
     snapshot.routes.emplace_back(
         Protocols::SipRouteRule{
@@ -739,12 +633,9 @@ TEST_CASE("SetupActions resolves a registered route target through its live bind
                 .codec = std::nullopt,
             }},
         });
-    REQUIRE(routes.set_snapshot(std::move(snapshot)));
-    UsersStore users;
-    BindingStore bindings;
     const auto now = std::chrono::steady_clock::now();
     REQUIRE(
-        bindings.apply_contacts(
+        fixture.bindings_.apply_contacts(
             "alice@sbc.local",
             {Binding{
                 .contact_uri_ = "sip:alice@192.0.2.25",
@@ -757,14 +648,7 @@ TEST_CASE("SetupActions resolves a registered route target through its live bind
                 .refreshed_at_ = now,
                 .mirrored_at_ = {},
             }}) == BindingStore::ApplyResult::kApplied);
-    CallManager manager;
-    auto request = parse_rdata(pool.get(), kInviteWithSdp);
-    auto* session = manager.create_session(
-        "registered-route",
-        &context,
-        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
-        ioc.get_executor(),
-        &request);
+    auto* session = fixture.create_session("registered-route", std::move(snapshot));
 
     session->setup_actions().begin_setup();
     const auto resolution = session->setup_actions().resolve_route();
@@ -774,16 +658,10 @@ TEST_CASE("SetupActions resolves a registered route target through its live bind
     CHECK(resolution.attempt_.timeout_ms_ == 4000);
     CHECK(resolution.attempt_.destination_ == "sip:bob@198.51.100.25:5070");
     CHECK_FALSE(resolution.attempt_.failoverable_);
-    manager.schedule_remove("registered-route");
-    manager.purge_scheduled();
 }
 
 TEST_CASE("SetupActions fails registered route targets without a live binding", "[setup_actions]") {
-    boost::asio::io_context ioc;
-    const ScopedPool pool;
-    PjContext context;
-    context.endpt_ = pool.endpoint();
-    RoutesStore routes;
+    RouteSelectionFixture fixture;
     Protocols::SipRouteSnapshot snapshot{.schema_version = 2, .table_id = "test", .version = 1, .routes = {}};
     snapshot.routes.emplace_back(
         Protocols::SipRouteRule{
@@ -797,17 +675,7 @@ TEST_CASE("SetupActions fails registered route targets without a live binding", 
                 .codec = std::nullopt,
             }},
         });
-    REQUIRE(routes.set_snapshot(std::move(snapshot)));
-    UsersStore users;
-    BindingStore bindings;
-    CallManager manager;
-    auto request = parse_rdata(pool.get(), kInviteWithSdp);
-    auto* session = manager.create_session(
-        "expired-registered-route",
-        &context,
-        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
-        ioc.get_executor(),
-        &request);
+    auto* session = fixture.create_session("expired-registered-route", std::move(snapshot));
 
     session->setup_actions().begin_setup();
     const auto missing_resolution = session->setup_actions().resolve_route();
@@ -815,7 +683,7 @@ TEST_CASE("SetupActions fails registered route targets without a live binding", 
 
     const auto now = std::chrono::steady_clock::now();
     REQUIRE(
-        bindings.apply_contacts(
+        fixture.bindings_.apply_contacts(
             "alice@sbc.local",
             {Binding{
                 .contact_uri_ = "sip:alice@192.0.2.25",
@@ -831,17 +699,11 @@ TEST_CASE("SetupActions fails registered route targets without a live binding", 
     const auto expired_resolution = session->setup_actions().resolve_route();
 
     CHECK(expired_resolution.kind_ == RouteResolution::Kind::kFailed);
-    manager.schedule_remove("expired-registered-route");
-    manager.purge_scheduled();
 }
 
 TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][call_session]") {
     constexpr int kTestRoutePort = 5060;
-    boost::asio::io_context ioc;
-    const ScopedPool pool;
-    PjContext context;
-    context.endpt_ = pool.endpoint();
-    RoutesStore routes;
+    RouteSelectionFixture fixture;
     Protocols::SipRouteSnapshot snapshot;
     snapshot.schema_version = 2;
     snapshot.routes.emplace_back(
@@ -860,33 +722,23 @@ TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][
                     },
                 },
         });
-    REQUIRE(routes.set_snapshot(std::move(snapshot)));
-    UsersStore users;
-    BindingStore bindings;
-    CallManager manager;
-    auto request = parse_rdata(pool.get(), kInviteWithSdp);
     // No signaling legs are installed: the malformed offer must be rejected
     // before outbound creation. This exercises the synchronous exchange-result handling,
     // real exchange actions, both runners, and deferred session retirement.
-    auto* session = manager.create_session(
-        "exchange-reject",
-        &context,
-        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
-        ioc.get_executor(),
-        &request);
+    auto* session = fixture.create_session("exchange-reject", std::move(snapshot));
     session->setup_sm().process_event(Setup::Requested{});
     REQUIRE(session->setup_sm().is_done());
     REQUIRE_FALSE(session->setup_sm().is_established());
     REQUIRE_FALSE(session->has_exchange());
     REQUIRE(session->negotiated_offer().empty());
     REQUIRE(session->negotiated_answer().empty());
-    REQUIRE(manager.find_by_call_id("exchange-reject") == nullptr);
+    REQUIRE(fixture.manager_.find_by_call_id("exchange-reject") == nullptr);
     // Retired session remains alive until the event pump purges it. Late
     // callbacks cannot revive its released exchange or publish a commit.
     REQUIRE_FALSE(session->setup_sm().process_event(Setup::ExchangeFinished{ExchangeOutcome::kCommitted}));
     REQUIRE_FALSE(session->has_exchange());
     REQUIRE_FALSE(session->setup_sm().is_established());
-    manager.purge_scheduled();
+    fixture.manager_.purge_scheduled();
 }
 
 TEST_CASE("CallSession releases a leg's mod_data slot on destruction", "[call_session]") {
@@ -915,7 +767,8 @@ TEST_CASE("CallSession releases a leg's mod_data slot on destruction", "[call_se
         &context,
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
-        &request);
+        &request,
+        {});
     session->set_inv_caller(&caller_inv);
     session->set_inv_callee(&callee_inv);
     REQUIRE(caller_inv.mod_data[0] == session);
@@ -935,7 +788,7 @@ TEST_CASE("CallSession releases a leg's mod_data slot on destruction", "[call_se
     CHECK(callee_dialog.mod_data[0] == nullptr);
 }
 
-TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call_session]") {
+TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call_session][call_manager][capacity]") {
     boost::asio::io_context ioc;
     const ScopedPool pool;
     PjContext context;
@@ -945,6 +798,7 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
+    manager.set_max_concurrent_calls(1);
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     pjsip_dialog caller_dialog{};
@@ -962,15 +816,21 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
         &context,
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
-        &request);
+        &request,
+        {});
     session->set_inv_caller(&caller_inv);
     session->set_inv_callee(&old_callee_inv);
     session->leg(Leg::kCallee).disconnected_ = true;
-    session->leg(Leg::kCallee).codec_ = Sdp::AudioCodecInfo{.payload_type_ = 0, .name_ = "PCMU", .clock_rate_ = 8000};
-    session->leg(Leg::kCallee).dtmf_pt_ = 101;
+    constexpr int kPcmuClockRate = 8000;
+    constexpr int kDtmfPayloadType = 101;
+    session->leg(Leg::kCallee).codec_ =
+        Sdp::AudioCodecInfo{.payload_type_ = 0, .name_ = "PCMU", .clock_rate_ = kPcmuClockRate};
+    session->leg(Leg::kCallee).dtmf_pt_ = kDtmfPayloadType;
     session->apply_media_direction(Leg::kCallee, Sdp::MediaDirection::kInactive);
 
     session->discard_outbound_attempt();
+    CHECK(manager.concurrent_call_count() == 1);
+    CHECK_FALSE(manager.has_capacity());
 
     CHECK(caller_inv.mod_data[0] == session);
     CHECK(caller_dialog.mod_data[0] == session);
@@ -984,10 +844,14 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     CHECK(session->leg(Leg::kCallee).media_direction_ == Sdp::MediaDirection::kSendRecv);
 
     session->discard_outbound_attempt();
+    CHECK(manager.concurrent_call_count() == 1);
+    CHECK_FALSE(manager.has_capacity());
     CHECK(old_callee_inv.mod_data[0] == nullptr);
     CHECK(old_callee_dialog.mod_data[0] == nullptr);
 
     session->set_inv_callee(&replacement_callee_inv);
+    CHECK(manager.concurrent_call_count() == 1);
+    CHECK_FALSE(manager.has_capacity());
     CHECK(replacement_callee_inv.mod_data[0] == session);
     CHECK(replacement_callee_dialog.mod_data[0] == session);
 
@@ -1015,7 +879,8 @@ TEST_CASE("CallSession invalidates replaced outbound attempt generations", "[cal
         &context,
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
-        &request);
+        &request,
+        {});
 
     using namespace std::chrono_literals;
 
@@ -1053,7 +918,8 @@ TEST_CASE("CallSession reports only active outbound attempt deadlines", "[call_s
         &context,
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
-        &request);
+        &request,
+        {});
 
     using namespace std::chrono_literals;
     const pj_time_val no_wait{};
@@ -1102,7 +968,8 @@ TEST_CASE("CallSession pauses RTP inactivity during hold and restarts it on resu
         &context,
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
-        &request);
+        &request,
+        {});
 
     using namespace std::chrono_literals;
     constexpr auto timeout = 60s;
@@ -1162,7 +1029,8 @@ TEST_CASE("CallSession tracks consecutive hold periods and cancels expiry on ter
         &context,
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
-        &request);
+        &request,
+        {});
 
     using namespace std::chrono_literals;
     auto& hold_started_at = CallSessionTestAccess::hold_started_at(*session);
@@ -1239,7 +1107,7 @@ TEST_CASE("CallSession reports media-peer changes before answer", "[call_session
     context.call_events_ = &events;
     CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
-    auto* session = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request);
+    auto* session = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request, {});
 
     session->report_media_peer("call-b");
     REQUIRE(events.updates_.size() == 1);
@@ -1270,8 +1138,8 @@ TEST_CASE("CallManager links reciprocal media peers", "[call_manager][call_event
     context.call_events_ = &events;
     CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
-    auto* first = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request);
-    auto* second = manager.create_session("call-b", &context, EngineStores{}, ioc.get_executor(), &request);
+    auto* first = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request, {});
+    auto* second = manager.create_session("call-b", &context, EngineStores{}, ioc.get_executor(), &request, {});
 
     first->report_call_answered();
     second->report_call_answered();

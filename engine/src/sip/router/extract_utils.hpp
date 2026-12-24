@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -61,8 +62,11 @@ std::string extract_uri_host(const std::string& uri);
 // agree on this format or routing to a registered user silently breaks.
 std::string make_aor(const std::string& user, const std::string& host);
 
-// Extracts the username from a bare BindingStore AOR (`user@domain`). Returns
-// empty when the AOR has no username or domain separator.
-std::string extract_user_from_aor(const std::string& aor);
+struct AorParts {
+    std::string username_;
+    std::string realm_;
+};
+
+std::optional<AorParts> parse_aor(const std::string& aor);
 
 } // namespace SbcEngine

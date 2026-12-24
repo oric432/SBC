@@ -67,7 +67,6 @@ private:
     int caller_failure_status_code_ = PJSIP_SC_REQUEST_TIMEOUT;
     std::string_view failure_status_ = Protocols::CallStatus::kFailed;
     std::string failure_reason_;
-    std::optional<Protocols::SipRouteRule> selected_route_;
     std::optional<RouteAttempt> current_attempt_;
     std::optional<AttemptFailure> last_attempt_failure_;
 };

@@ -1,5 +1,6 @@
 #include "call_manager.hpp"
 
+#include <cassert>
 #include <utility>
 
 #include "core/utils/log.hpp"
@@ -10,19 +11,68 @@
 
 namespace SbcEngine {
 
+namespace {
+
+bool has_scope_capacity(
+    const std::unordered_map<std::string, std::size_t>& counts,
+    const std::string& key,
+    const Protocols::MaxCalls& limit) {
+    if (!limit.value_) {
+        return true;
+    }
+    const auto count = counts.find(key);
+    return count == counts.end() || std::cmp_less(count->second, *limit.value_);
+}
+
+void release_slot(std::unordered_map<std::string, std::size_t>& counts, const std::string& key) {
+    const auto iter = counts.find(key);
+    if (iter == counts.end() || iter->second == 0) {
+        assert(false && "An active session must own a quota slot");
+        return;
+    }
+    if (--iter->second == 0) {
+        counts.erase(iter);
+    }
+}
+
+} // namespace
+
 CallManager::CallManager() = default;
 
 CallManager::~CallManager() = default;
+
+std::size_t CallManager::concurrent_call_count() const {
+    return sessions_.size();
+}
+
+bool CallManager::has_capacity() const {
+    return max_concurrent_calls_ <= 0 || std::cmp_less(concurrent_call_count(), max_concurrent_calls_);
+}
+
+bool CallManager::has_rule_capacity(const std::string& rule_id, const Protocols::MaxCalls& limit) const {
+    return has_scope_capacity(active_calls_by_rule_, rule_id, limit);
+}
+
+bool CallManager::has_user_capacity(const std::string& aor, const Protocols::MaxCalls& limit) const {
+    return has_scope_capacity(active_calls_by_aor_, aor, limit);
+}
 
 CallSession* CallManager::create_session(
     const std::string& call_id,
     PjContext* ctx,
     const EngineStores& stores,
     const boost::asio::any_io_executor& executor,
-    pjsip_rx_data* rdata) {
+    pjsip_rx_data* rdata,
+    CallAdmission admission) {
     auto [iter, inserted] = sessions_.try_emplace(call_id);
     if (inserted) {
-        iter->second = std::make_unique<CallSession>(call_id, ctx, this, stores, executor, rdata);
+        iter->second = std::make_unique<CallSession>(call_id, ctx, this, stores, executor, rdata, std::move(admission));
+        if (const auto& route = iter->second->selected_route()) {
+            ++active_calls_by_rule_[route->id];
+        }
+        if (const auto& aor = iter->second->caller_aor()) {
+            ++active_calls_by_aor_[*aor];
+        }
     }
     return iter->second.get();
 }
@@ -145,6 +195,14 @@ void CallManager::schedule_remove(const std::string& call_id) {
     }
     retired_sessions_.push_back(std::move(iter->second));
     sessions_.erase(iter);
+
+    const auto& retired = retired_sessions_.back();
+    if (const auto& route = retired->selected_route()) {
+        release_slot(active_calls_by_rule_, route->id);
+    }
+    if (const auto& aor = retired->caller_aor()) {
+        release_slot(active_calls_by_aor_, *aor);
+    }
 }
 
 void CallManager::purge_scheduled() {

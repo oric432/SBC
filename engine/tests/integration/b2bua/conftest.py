@@ -144,18 +144,22 @@ def register_probe_user(registered_user):
 
 @pytest.fixture(scope="session")
 def sip_users(request, register_lockout_users, register_probe_user) -> list[SipUserFixture]:
-    users = [*register_lockout_users, register_probe_user]
+    limits = getattr(request, "param", {})
+    users = [
+        replace(user, max_calls=limits[user.username]) if user.username in limits else user
+        for user in [*register_lockout_users, register_probe_user]
+    ]
     if request.config.getoption("--demo"):
         _provision_sip_users(request.config.getoption("--live-backend-url"), users)
     return users
 
 
 @pytest.fixture(scope="session")
-def initial_routes(ports: Ports, registered_user: SipUserFixture) -> list[RouteRule]:
+def initial_routes(request, ports: Ports, registered_user: SipUserFixture) -> list[RouteRule]:
     callee = RouteTarget(kind="sip", address=ports.local_ip, port=ports.callee_port)
     first_target = RouteTarget(kind="sip", address=ports.local_ip, port=ports.first_target_port, timeout_ms=300)
     failover_targets = (first_target, RouteTarget(kind="sip", address=ports.local_ip, port=ports.callee_port, timeout_ms=1000))
-    return [
+    routes = [
         RouteRule(id="allowed-service", dest_pattern="service", priority=20, targets=(callee,)),
         RouteRule(
             id="rewrite-request-uri",
@@ -222,6 +226,17 @@ def initial_routes(ports: Ports, registered_user: SipUserFixture) -> list[RouteR
             targets=(RouteTarget(kind="registered", address=f"{registered_user.username}@{registered_user.realm}"),),
         ),
     ]
+    if hasattr(request, "param"):
+        routes.append(
+            RouteRule(
+                id="limited",
+                dest_pattern="limited",
+                priority=20,
+                targets=(replace(first_target, timeout_ms=10000), callee),
+                max_calls=request.param,
+            )
+        )
+    return routes
 
 
 @pytest.fixture(scope="session")

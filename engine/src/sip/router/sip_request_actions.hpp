@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include <boost/asio/any_io_executor.hpp>
 #include <pjsip.h>
@@ -9,6 +10,7 @@
 #include "sip/call/call_session.hpp"
 #include "sip/call/pj_context.hpp"
 #include "sip/engine_stores.hpp"
+#include "sip/router/extract_utils.hpp"
 
 namespace SbcEngine {
 class CallManager;
@@ -48,7 +50,20 @@ private:
         const pj_str_t& remote_tag,
         const pj_str_t& target_uri,
         bool early_only);
+    struct RegisteredSource {
+        std::string aor_;
+        AorParts parts_;
+    };
+
+    struct RouteSelection {
+        std::optional<Protocols::SipRouteRule> rule_;
+        std::optional<RegisteredSource> source_;
+    };
+
+    [[nodiscard]] RouteSelection select_route(pjsip_rx_data* rx_data) const;
+    void reject_at_capacity(pjsip_rx_data* rx_data, const std::string& call_id, std::string_view scope);
     void respond_stateless(pjsip_rx_data* rx_data, int code);
+    void respond_stateful(pjsip_rx_data* rx_data, int code);
 
     PjContext* ctx_;
     CallManager* call_manager_;

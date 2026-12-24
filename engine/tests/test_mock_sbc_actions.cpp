@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <optional>
+
 #include "mock_sbc_actions.hpp"
 
 using namespace SbcEngine;
@@ -8,7 +10,7 @@ TEST_CASE("Mock setup actions record calls and reset", "[sbc_mock]") {
     MockSetupActions actions;
 
     REQUIRE(actions.resolve_route().kind_ == RouteResolution::Kind::kFound);
-    actions.start_exchange(RouteAttempt{.destination_ = "callee"});
+    actions.start_exchange(RouteAttempt{.destination_ = "callee", .required_codec_ = std::nullopt});
     REQUIRE(actions.was_called("resolve_route"));
     REQUIRE(actions.was_called("start_exchange:callee"));
 

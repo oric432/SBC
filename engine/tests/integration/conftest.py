@@ -58,6 +58,7 @@ class RouteRule:
     source_user: str | None = None
     strip_prefix: str | None = None
     add_prefix: str | None = None
+    max_calls: int | None = None
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,7 @@ class SipUserFixture:
     realm: str
     password: str
     enabled: bool = True
+    max_calls: int | None = None
 
     @property
     def ha1(self) -> str:
@@ -202,6 +204,7 @@ class RoutesStubServer:
                                 },
                                 "action": rule.action,
                                 "priority": rule.priority,
+                                **({"max_calls": rule.max_calls} if rule.max_calls is not None else {}),
                                 "targets": [
                                     {
                                         "kind": target.kind,
@@ -227,6 +230,7 @@ class RoutesStubServer:
                                 "realm": user.realm,
                                 "ha1": user.ha1,
                                 "enabled": user.enabled,
+                                **({"max_calls": user.max_calls} if user.max_calls is not None else {}),
                             }
                             for user in users
                         ],
