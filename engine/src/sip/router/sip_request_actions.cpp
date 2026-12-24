@@ -217,21 +217,25 @@ SipRequestActions::RouteSelection SipRequestActions::select_route(pjsip_rx_data*
         return {};
     }
     const auto source_address = extract_source_address(rx_data);
-    auto source_aor =
-        stores_.bindings_ != nullptr
-            ? stores_.bindings_->find_aor_by_source_address(source_address, std::chrono::steady_clock::now())
-            : std::nullopt;
-    auto source = source_aor.and_then(parse_aor);
+    std::optional<RegisteredSource> source;
+    if (stores_.bindings_ != nullptr) {
+        const auto now = std::chrono::steady_clock::now();
+        if (auto aor = stores_.bindings_->find_aor_by_source_address(source_address, now)) {
+            if (auto parts = parse_aor(*aor)) {
+                source = RegisteredSource{.aor_ = std::move(*aor), .parts_ = std::move(*parts)};
+            }
+        }
+    }
     auto decision = stores_.routes_->decide(
         RouteQuery{
             .destination_ = extract_uri_user(extract_request_uri(rx_data)),
             .source_address_ = source_address,
-            .source_user_ = source ? std::optional{source->username_} : std::nullopt,
+            .source_user_ = source ? std::optional{source->parts_.username_} : std::nullopt,
         });
     if (decision.kind_ != RouteDecision::Kind::kRoute) {
         return {};
     }
-    return {.rule_ = std::move(decision.rule_), .source_aor_ = std::move(source_aor), .source_ = std::move(source)};
+    return {.rule_ = std::move(decision.rule_), .source_ = std::move(source)};
 }
 
 CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
@@ -278,20 +282,21 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
         return nullptr;
     }
 
-    auto [route, source_aor, source] = select_route(rx_data);
+    auto [route, source] = select_route(rx_data);
     if (route && !call_manager_->has_rule_capacity(route->id, route->max_calls)) {
         reject_at_capacity(rx_data, call_id, std::format("route rule {}", route->id));
         return nullptr;
     }
 
     std::optional<std::string> caller_aor;
-    if (route && source_aor && source && stores_.users_ != nullptr) {
-        if (const auto limit = stores_.users_->find_call_limit(source->username_, source->realm_)) {
-            if (!call_manager_->has_user_capacity(*source_aor, *limit)) {
-                reject_at_capacity(rx_data, call_id, std::format("account {}", *source_aor));
+    if (route && source && stores_.users_ != nullptr) {
+        const auto& [username, realm] = source->parts_;
+        if (const auto limit = stores_.users_->find_call_limit(username, realm)) {
+            if (!call_manager_->has_user_capacity(source->aor_, *limit)) {
+                reject_at_capacity(rx_data, call_id, std::format("account {}", source->aor_));
                 return nullptr;
             }
-            caller_aor = std::move(source_aor);
+            caller_aor = std::move(source->aor_);
         }
     }
 

@@ -50,10 +50,14 @@ private:
         const pj_str_t& remote_tag,
         const pj_str_t& target_uri,
         bool early_only);
+    struct RegisteredSource {
+        std::string aor_;
+        AorParts parts_;
+    };
+
     struct RouteSelection {
         std::optional<Protocols::SipRouteRule> rule_;
-        std::optional<std::string> source_aor_;
-        std::optional<AorParts> source_;
+        std::optional<RegisteredSource> source_;
     };
 
     [[nodiscard]] RouteSelection select_route(pjsip_rx_data* rx_data) const;
