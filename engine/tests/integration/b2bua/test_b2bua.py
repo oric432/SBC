@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from .conftest import PCAP_PATHS, _backend_call, fetch_control_plane_calls, start_sipp, stop_sipp
+from .conftest import PCAP_PATHS, SipUserFixture, _backend_call, fetch_control_plane_calls, start_sipp, stop_sipp
 from .scenarios import SCENARIOS
 
 _log = logging.getLogger("integration.b2bua")
@@ -3244,6 +3244,27 @@ def test_b2bua_user_call_cap(
         _end_call_from_caller(alice, callee, active.incoming, active.outgoing_call_id)
         _assert_call_cap_recovery(alice, callee, destination="123")
         _assert_call_cap_history(routes_stub_server, rejected_id)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 10}}], indirect=True, scope="function")
+@pytest.mark.parametrize(
+    "sip_users", [[SipUserFixture("alice@sales", "example.com", "secret123", max_calls=1)]], scope="session"
+)
+def test_b2bua_user_call_cap_with_at_in_username(
+    sbc_engine, sip_users, call_cap_peers, render_register, run_sipp_register, routes_stub_server,
+):
+    caller, callee = call_cap_peers
+    user = sip_users[0]
+    registration = render_register(
+        "alice_sales", user=user, username=urllib.parse.quote(user.username), digest_username=user.username
+    )
+    run_sipp_register(registration)
+    active = _start_raw_call(caller, callee, confirm=True)
+    rejected = _reject_at_call_cap(caller)
+    callee.assert_no_request("INVITE")
+    _assert_call_cap_history(routes_stub_server, rejected.call_id)
+    _end_call_from_caller(caller, callee, active.incoming, active.outgoing_call_id)
 
 
 @pytest.fixture

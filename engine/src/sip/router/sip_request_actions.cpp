@@ -238,7 +238,7 @@ std::optional<Protocols::SipUser> SipRequestActions::find_caller(const std::opti
     if (!source_aor || stores_.users_ == nullptr) {
         return std::nullopt;
     }
-    const auto separator = source_aor->find('@');
+    const auto separator = source_aor->rfind('@');
     if (separator == std::string::npos) {
         return std::nullopt;
     }
