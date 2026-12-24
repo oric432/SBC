@@ -24,6 +24,10 @@
 namespace SbcEngine {
 
 struct SipRequestActionsTestAccess {
+    static auto select_route(const SipRequestActions& actions, pjsip_rx_data* request) {
+        return actions.select_route(request);
+    }
+
     static std::optional<int> replacement_rejection_code(const pjsip_inv_session& invite, bool early_only) {
         return SipRequestActions::replacement_rejection_code(&invite, early_only);
     }
@@ -481,12 +485,16 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
     CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     std::memcpy(request.pkt_info.src_name, kSourceAddress, sizeof(kSourceAddress));
+    const EngineStores stores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings};
     auto* session = manager.create_session(
         "source-user-route",
         &context,
-        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        stores,
         ioc.get_executor(),
-        &request);
+        &request,
+        SipRequestActionsTestAccess::select_route(
+            SipRequestActions(&context, &manager, stores, ioc.get_executor()),
+            &request));
 
     session->setup_actions().begin_setup();
     const auto resolution = session->setup_actions().resolve_route();
@@ -535,12 +543,16 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
     BindingStore bindings;
     CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    const EngineStores stores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings};
     auto* session = manager.create_session(
         "ordered-route",
         &context,
-        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        stores,
         ioc.get_executor(),
-        &request);
+        &request,
+        SipRequestActionsTestAccess::select_route(
+            SipRequestActions(&context, &manager, stores, ioc.get_executor()),
+            &request));
 
     session->setup_actions().begin_setup();
     const auto first = session->setup_actions().resolve_route(0);
@@ -586,12 +598,16 @@ TEST_CASE("SetupActions applies route user rewrites only to outbound requests", 
         BindingStore bindings;
         CallManager manager;
         auto request = parse_rdata(pool.get(), kInviteWithSdp);
+        const EngineStores stores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings};
         auto* session = manager.create_session(
             "rewrite-route",
             &context,
-            EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+            stores,
             ioc.get_executor(),
-            &request);
+            &request,
+            SipRequestActionsTestAccess::select_route(
+                SipRequestActions(&context, &manager, stores, ioc.get_executor()),
+                &request));
 
         session->setup_actions().begin_setup();
         const auto resolution = session->setup_actions().resolve_route();
@@ -658,12 +674,16 @@ TEST_CASE("SetupActions resolves a registered route target through its live bind
             }}) == BindingStore::ApplyResult::kApplied);
     CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    const EngineStores stores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings};
     auto* session = manager.create_session(
         "registered-route",
         &context,
-        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        stores,
         ioc.get_executor(),
-        &request);
+        &request,
+        SipRequestActionsTestAccess::select_route(
+            SipRequestActions(&context, &manager, stores, ioc.get_executor()),
+            &request));
 
     session->setup_actions().begin_setup();
     const auto resolution = session->setup_actions().resolve_route();
@@ -701,12 +721,16 @@ TEST_CASE("SetupActions fails registered route targets without a live binding", 
     BindingStore bindings;
     CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    const EngineStores stores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings};
     auto* session = manager.create_session(
         "expired-registered-route",
         &context,
-        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        stores,
         ioc.get_executor(),
-        &request);
+        &request,
+        SipRequestActionsTestAccess::select_route(
+            SipRequestActions(&context, &manager, stores, ioc.get_executor()),
+            &request));
 
     session->setup_actions().begin_setup();
     const auto missing_resolution = session->setup_actions().resolve_route();
@@ -767,12 +791,16 @@ TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][
     // No signaling legs are installed: the malformed offer must be rejected
     // before outbound creation. This exercises the synchronous exchange-result handling,
     // real exchange actions, both runners, and deferred session retirement.
+    const EngineStores stores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings};
     auto* session = manager.create_session(
         "exchange-reject",
         &context,
-        EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
+        stores,
         ioc.get_executor(),
-        &request);
+        &request,
+        SipRequestActionsTestAccess::select_route(
+            SipRequestActions(&context, &manager, stores, ioc.get_executor()),
+            &request));
     session->setup_sm().process_event(Setup::Requested{});
     REQUIRE(session->setup_sm().is_done());
     REQUIRE_FALSE(session->setup_sm().is_established());

@@ -22,15 +22,28 @@ bool CallManager::has_capacity() const {
     return max_concurrent_calls_ <= 0 || std::cmp_less(concurrent_call_count(), max_concurrent_calls_);
 }
 
+bool CallManager::has_rule_capacity(const Protocols::SipRouteRule& rule) const {
+    if (!rule.max_calls.value_) {
+        return true;
+    }
+    const auto count = active_calls_by_rule_.find(rule.id);
+    return count == active_calls_by_rule_.end() || std::cmp_less(count->second, *rule.max_calls.value_);
+}
+
 CallSession* CallManager::create_session(
     const std::string& call_id,
     PjContext* ctx,
     const EngineStores& stores,
     const boost::asio::any_io_executor& executor,
-    pjsip_rx_data* rdata) {
+    pjsip_rx_data* rdata,
+    std::optional<Protocols::SipRouteRule> selected_route) {
     auto [iter, inserted] = sessions_.try_emplace(call_id);
     if (inserted) {
-        iter->second = std::make_unique<CallSession>(call_id, ctx, this, stores, executor, rdata);
+        iter->second =
+            std::make_unique<CallSession>(call_id, ctx, this, stores, executor, rdata, std::move(selected_route));
+        if (const auto& route = iter->second->selected_route()) {
+            ++active_calls_by_rule_[route->id];
+        }
     }
     return iter->second.get();
 }
@@ -151,7 +164,14 @@ void CallManager::schedule_remove(const std::string& call_id) {
             session->clear_media_peer(call_id);
         }
     }
+    const auto& route = iter->second->selected_route();
     retired_sessions_.push_back(std::move(iter->second));
+    if (route) {
+        const auto count = active_calls_by_rule_.find(route->id);
+        if (--count->second == 0) {
+            active_calls_by_rule_.erase(count);
+        }
+    }
     sessions_.erase(iter);
 }
 

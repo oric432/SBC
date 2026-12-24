@@ -48,7 +48,8 @@ private:
         const pj_str_t& remote_tag,
         const pj_str_t& target_uri,
         bool early_only);
-    void reject_at_capacity(pjsip_rx_data* rx_data, const std::string& call_id);
+    [[nodiscard]] std::optional<Protocols::SipRouteRule> select_route(pjsip_rx_data* rx_data) const;
+    void reject_at_capacity(pjsip_rx_data* rx_data, const std::string& call_id, const Protocols::SipRouteRule* rule);
     void respond_stateless(pjsip_rx_data* rx_data, int code);
     void respond_stateful(pjsip_rx_data* rx_data, int code);
 

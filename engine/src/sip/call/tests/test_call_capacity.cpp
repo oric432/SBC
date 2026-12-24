@@ -22,26 +22,47 @@ struct CallCapacityTest : IngressTest {
         , destination_(io_context_, {boost::asio::ip::address_v4::loopback(), 0}) {
         caller_.non_blocking(true);
         destination_.non_blocking(true);
-        configure_capacity(kCapacity, destination_);
-    }
-
-    void configure_capacity(int limit, const boost::asio::ip::udp::socket& destination) {
-        manager_.set_max_concurrent_calls(limit);
+        manager_.set_max_concurrent_calls(kCapacity);
         REQUIRE(media_.init());
         context_.pjmedia_endpoint_ = &media_;
+        configure_routes();
+    }
+
+    void configure_routes(std::optional<int> limit = std::nullopt, int failover_port = 0) {
+        const Protocols::SipRouteTarget target{
+            .kind = Protocols::SipRouteTargetKind::kSip,
+            .address = "127.0.0.1",
+            .port = destination_.local_endpoint().port(),
+            .codec = std::nullopt,
+        };
+        Protocols::SipRouteRule primary{
+            .id = "test-route",
+            .match = {.dest_pattern = "123", .source_cidr = {}, .source_user = std::nullopt},
+            .action = Protocols::SipRouteAction::kRoute,
+            .targets = {target},
+            .max_calls = {.value_ = limit},
+        };
+        if (failover_port > 0) {
+            auto successor = target;
+            successor.port = failover_port;
+            primary.targets.push_back(successor);
+        }
         REQUIRE(routes_.set_snapshot(
             {.schema_version = 2,
              .table_id = "capacity-test",
-             .version = 1,
+             .version = routes_.version() + 1,
              .routes = {
-                 {.id = "test-route",
+                 primary,
+                 {.id = "lower-ranked",
                   .match = {.dest_pattern = "123", .source_cidr = {}, .source_user = std::nullopt},
                   .action = Protocols::SipRouteAction::kRoute,
-                  .targets = {
-                      {.kind = Protocols::SipRouteTargetKind::kSip,
-                       .address = "127.0.0.1",
-                       .port = destination.local_endpoint().port(),
-                       .codec = std::nullopt}}}}}));
+                  .priority = 1,
+                  .targets = {target}},
+                 {.id = "other-route",
+                  .match = {.dest_pattern = "456", .source_cidr = {}, .source_user = std::nullopt},
+                  .action = Protocols::SipRouteAction::kRoute,
+                  .targets = {target},
+                  .max_calls = {.value_ = 1}}}}));
     }
 
     [[nodiscard]] std::size_t concurrent_calls() const { return manager_.concurrent_call_count(); }
@@ -57,19 +78,29 @@ struct CallCapacityTest : IngressTest {
     }
 
     void answer_invite(boost::asio::ip::udp::socket& sender, std::string_view invite, bool accept) {
-        const auto offer = accept ? kOffer : std::string_view{};
+        respond_to_request(sender, invite, accept ? "200 OK" : "486 Busy Here", accept ? kOffer : std::string_view{});
+    }
+
+    void respond_to_request(
+        boost::asio::ip::udp::socket& sender,
+        std::string_view request,
+        std::string_view status,
+        std::string_view offer = {}) {
+        const auto to_header = header_value(request, "To");
+        const std::string_view tag = to_header.contains(";tag=") ? "" : ";tag=destination";
         send_request(
             sender,
             std::format(
-                "SIP/2.0 {}\r\nVia: {}\r\nFrom: {}\r\nTo: {};tag=destination\r\n"
+                "SIP/2.0 {}\r\nVia: {}\r\nFrom: {}\r\nTo: {}{}\r\n"
                 "Call-ID: {}\r\nCSeq: {}\r\nContact: <sip:bob@127.0.0.1:{}>\r\n"
                 "Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{}",
-                accept ? "200 OK" : "486 Busy Here",
-                header_value(invite, "Via"),
-                header_value(invite, "From"),
-                header_value(invite, "To"),
-                header_value(invite, "Call-ID"),
-                header_value(invite, "CSeq"),
+                status,
+                header_value(request, "Via"),
+                header_value(request, "From"),
+                to_header,
+                tag,
+                header_value(request, "Call-ID"),
+                header_value(request, "CSeq"),
                 sender.local_endpoint().port(),
                 offer.size(),
                 offer));
@@ -105,9 +136,9 @@ struct CallCapacityTest : IngressTest {
                 offer));
     }
 
-    std::string admit_call(std::string_view call_id) {
+    std::string admit_call(std::string_view call_id, std::string_view uri = kUri) {
         const auto before = concurrent_calls();
-        send_invite_from(caller_, call_id, kUri);
+        send_invite_from(caller_, call_id, uri);
         REQUIRE(receive_response(caller_).starts_with("SIP/2.0 100 "));
         auto invite = receive_response(destination_);
         REQUIRE(invite.starts_with("INVITE "));
@@ -273,6 +304,113 @@ TEST_CASE_METHOD(CallCapacityTest, "Capacity rejection works without an event si
     CHECK(receive_response(caller_).starts_with("SIP/2.0 503 "));
     CHECK(concurrent_calls() == kCapacity);
     CHECK(calls_.lifecycle_.size() == events_before_rejection);
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "Only the winning route may admit an INVITE", "[sip][capacity]") {
+    configure_routes(1);
+    admit_call("first");
+
+    send_invite_from(caller_, "rejected", kUri);
+    CHECK(receive_response(caller_).starts_with("SIP/2.0 503 "));
+    REQUIRE(calls_.lifecycle_.size() == 3);
+    const auto* terminated = std::get_if<Protocols::CallTerminated>(&calls_.lifecycle_.at(2));
+    REQUIRE(terminated != nullptr);
+    CHECK(terminated->sip_call_id == "rejected");
+    CHECK(terminated->failure_reason == "call-cap-exceeded");
+
+    admit_call("other", "sip:456@127.0.0.1");
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "Route failover keeps exactly one slot under the original rule", "[sip][capacity]") {
+    boost::asio::ip::udp::socket successor(io_context_, {boost::asio::ip::address_v4::loopback(), 0});
+    successor.non_blocking(true);
+    configure_routes(1, successor.local_endpoint().port());
+    const auto invite = admit_call("first");
+
+    configure_routes(1);
+    respond_to_request(destination_, invite, "503 Service Unavailable");
+    REQUIRE(receive_response(destination_).starts_with("ACK "));
+    REQUIRE(receive_response(successor).starts_with("INVITE "));
+
+    send_invite_from(caller_, "full", kUri);
+    REQUIRE(receive_response(caller_).starts_with("SIP/2.0 503 "));
+
+    configure_routes(2);
+    admit_call("second");
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "A route slot is released when its call ends", "[sip][capacity]") {
+    configure_routes(1);
+    const auto invite = admit_call("first");
+
+    SECTION("setup failure releases the slot and the rejected transaction stays rejected") {
+        send_invite_from(caller_, "rejected", kUri);
+        const auto rejection = receive_response(caller_);
+        REQUIRE(rejection.starts_with("SIP/2.0 503 "));
+        REQUIRE(calls_.lifecycle_.size() == 3);
+
+        answer_invite(destination_, invite, false);
+        REQUIRE(receive_response(destination_).starts_with("ACK "));
+        REQUIRE(receive_response(caller_).starts_with("SIP/2.0 486 "));
+
+        const auto event_count = calls_.lifecycle_.size();
+        send_invite_from(caller_, "rejected", kUri);
+        CHECK(receive_response(caller_) == rejection);
+        CHECK(calls_.lifecycle_.size() == event_count);
+    }
+
+    SECTION("CANCEL releases the slot after the outbound attempt ends") {
+        respond_to_request(destination_, invite, "100 Trying");
+        send_invite_from(caller_, "first", kUri, "Max-Forwards: 70\r\n", "CANCEL", false);
+        REQUIRE(receive_response(caller_).starts_with("SIP/2.0 200 "));
+        REQUIRE(receive_response(caller_).starts_with("SIP/2.0 487 "));
+        const auto cancel = receive_response(destination_);
+        REQUIRE(cancel.starts_with("CANCEL "));
+        respond_to_request(destination_, cancel, "200 OK");
+        respond_to_request(destination_, invite, "487 Request Terminated");
+        REQUIRE(receive_response(destination_).starts_with("ACK "));
+    }
+
+    SECTION("established teardown releases the slot") {
+        const auto answer = establish_dialog(invite);
+        send_invite_from(caller_, "full", kUri);
+        REQUIRE(receive_response(caller_).starts_with("SIP/2.0 503 "));
+
+        send_dialog_request(caller_, answer, "BYE", 2);
+        REQUIRE(receive_response(caller_).starts_with("SIP/2.0 200 "));
+        const auto bye = receive_response(destination_);
+        REQUIRE(bye.starts_with("BYE "));
+        respond_to_request(destination_, bye, "200 OK");
+    }
+
+    REQUIRE(concurrent_calls() == 0);
+    admit_call("next");
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "Live route cap changes count calls already in progress", "[sip][capacity]") {
+    manager_.set_max_concurrent_calls(0);
+
+    SECTION("adding a cap") {
+        configure_routes();
+    }
+    SECTION("lowering a cap") {
+        configure_routes(2);
+    }
+
+    const auto invite = admit_call("first");
+    configure_routes(1);
+    send_invite_from(caller_, "full", kUri);
+    REQUIRE(receive_response(caller_).starts_with("SIP/2.0 503 "));
+    REQUIRE(concurrent_calls() == 1);
+
+    const auto answer = establish_dialog(invite);
+    send_dialog_request(caller_, answer, "BYE", 2);
+    REQUIRE(receive_response(caller_).starts_with("SIP/2.0 200 "));
+    const auto bye = receive_response(destination_);
+    REQUIRE(bye.starts_with("BYE "));
+    respond_to_request(destination_, bye, "200 OK");
+    REQUIRE(concurrent_calls() == 0);
+    admit_call("next");
 }
 
 TEST_CASE("CallManager tracks capacity throughout the session lifecycle", "[call_manager][capacity]") {

@@ -64,7 +64,8 @@ public:
         CallManager* call_manager,
         const EngineStores& stores,
         const boost::asio::any_io_executor& executor,
-        pjsip_rx_data* rdata);
+        pjsip_rx_data* rdata,
+        std::optional<Protocols::SipRouteRule> selected_route = std::nullopt);
     ~CallSession();
 
     CallSession(const CallSession&) = delete;
@@ -76,6 +77,8 @@ public:
     [[nodiscard]] PjContext* ctx() const { return ctx_; }
     [[nodiscard]] CallManager* call_manager() const { return call_manager_; }
     [[nodiscard]] pj_pool_t* pool() const { return pool_; }
+
+    [[nodiscard]] const std::optional<Protocols::SipRouteRule>& selected_route() const { return selected_route_; }
 
     SetupActions& setup_actions() { return setup_actions_; }
     DialogActions& dialog_actions() { return dialog_actions_; }
@@ -227,6 +230,7 @@ private:
     std::optional<std::string> media_peer_call_id_;
 
     // Actions must outlive (so precede) the runners whose machines reference them.
+    std::optional<Protocols::SipRouteRule> selected_route_;
     SetupActions setup_actions_;
     DialogActions dialog_actions_;
 
