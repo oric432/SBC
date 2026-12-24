@@ -31,7 +31,10 @@ struct CallCapacityTest : IngressTest {
         configure_routes();
     }
 
-    void configure_routes(std::optional<int> limit = std::nullopt, int failover_port = 0) {
+    void configure_routes(
+        std::optional<int> limit = std::nullopt,
+        int failover_port = 0,
+        std::optional<std::string> source_user = std::nullopt) {
         const Protocols::SipRouteTarget target{
             .kind = Protocols::SipRouteTargetKind::kSip,
             .address = "127.0.0.1",
@@ -40,7 +43,7 @@ struct CallCapacityTest : IngressTest {
         };
         Protocols::SipRouteRule primary{
             .id = "test-route",
-            .match = {.dest_pattern = "123", .source_cidr = {}, .source_user = std::nullopt},
+            .match = {.dest_pattern = "123", .source_cidr = {}, .source_user = std::move(source_user)},
             .action = Protocols::SipRouteAction::kRoute,
             .targets = {target},
             .max_calls = {.value_ = limit},
@@ -450,6 +453,21 @@ TEST_CASE_METHOD(CallCapacityTest, "Live route cap changes count calls already i
     respond_to_request(destination_, bye, "200 OK");
     REQUIRE(concurrent_calls() == 0);
     admit_call("next");
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "A username containing @ selects the capped source rule", "[sip][capacity]") {
+    constexpr auto kAor = "alice@sales@example.com";
+    configure_routes(1, 0, "alice@sales");
+    users_.set_snapshot({.users = {account("alice@sales", "example.com", std::nullopt)}});
+    bind(kAor, contact(caller_));
+
+    admit_call("first");
+    const auto* session = manager_.find_by_call_id("first");
+    REQUIRE(session != nullptr);
+    const auto& route = session->selected_route();
+    CHECK((route && route->id == "test-route"));
+    CHECK(session->caller_aor() == kAor);
+    reject_call(caller_, "rule-full");
 }
 
 TEST_CASE_METHOD(CallCapacityTest, "An account shares capacity across routing rules", "[sip][capacity]") {

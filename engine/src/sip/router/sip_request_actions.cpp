@@ -218,31 +218,26 @@ SipRequestActions::RouteSelection SipRequestActions::select_route(pjsip_rx_data*
         stores_.bindings_ != nullptr
             ? stores_.bindings_->find_aor_by_source_address(source_address, std::chrono::steady_clock::now())
             : std::nullopt;
-    if (stores_.routes_ == nullptr) {
-        return {.rule_ = std::nullopt, .source_aor_ = std::move(source_aor)};
+    const auto source = source_aor.and_then(parse_aor);
+    RouteSelection selection;
+    if (stores_.routes_ != nullptr) {
+        auto decision = stores_.routes_->decide(
+            RouteQuery{
+                .destination_ = extract_uri_user(extract_request_uri(rx_data)),
+                .source_address_ = source_address,
+                .source_user_ = source ? std::optional{source->username_} : std::nullopt,
+            });
+        if (decision.kind_ == RouteDecision::Kind::kRoute) {
+            selection.rule_ = std::move(decision.rule_);
+        }
     }
-
-    auto decision = stores_.routes_->decide(
-        RouteQuery{
-            .destination_ = extract_uri_user(extract_request_uri(rx_data)),
-            .source_address_ = source_address,
-            .source_user_ = source_aor ? std::optional{extract_user_from_aor(*source_aor)} : std::nullopt,
-        });
-    return {
-        .rule_ = decision.kind_ == RouteDecision::Kind::kRoute ? std::move(decision.rule_) : std::nullopt,
-        .source_aor_ = std::move(source_aor),
-    };
-}
-
-std::optional<Protocols::SipUser> SipRequestActions::find_caller(const std::optional<std::string>& source_aor) const {
-    if (!source_aor || stores_.users_ == nullptr) {
-        return std::nullopt;
+    if (source && stores_.users_ != nullptr) {
+        if (const auto caller = stores_.users_->find(source->username_, source->realm_)) {
+            selection.caller_aor_ = std::move(source_aor);
+            selection.user_limit_ = caller->max_calls.value_;
+        }
     }
-    const auto separator = source_aor->rfind('@');
-    if (separator == std::string::npos) {
-        return std::nullopt;
-    }
-    return stores_.users_->find(source_aor->substr(0, separator), source_aor->substr(separator + 1));
+    return selection;
 }
 
 CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
@@ -289,16 +284,14 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
         return nullptr;
     }
 
-    auto [route, source_aor] = select_route(rx_data);
+    auto [route, caller_aor, user_limit] = select_route(rx_data);
     if (route && !call_manager_->has_rule_capacity(*route)) {
         reject_at_capacity(rx_data, call_id, std::format("route rule {}", route->id));
         return nullptr;
     }
 
-    const auto caller = find_caller(source_aor);
-    if (route && source_aor && caller && caller->max_calls.value_ &&
-        !call_manager_->has_user_capacity(*source_aor, *caller->max_calls.value_)) {
-        reject_at_capacity(rx_data, call_id, std::format("account {}", *source_aor));
+    if (route && caller_aor && user_limit && !call_manager_->has_user_capacity(*caller_aor, *user_limit)) {
+        reject_at_capacity(rx_data, call_id, std::format("account {}", *caller_aor));
         return nullptr;
     }
 
@@ -337,14 +330,9 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
     pjsip_dlg_dec_lock(dlg);
 
     // Retain replacement context before MessageRouter starts the normal setup state machine.
-    CallSession* session = call_manager_->create_session(
-        call_id,
-        ctx_,
-        stores_,
-        executor_,
-        rx_data,
-        std::move(route),
-        caller ? std::move(source_aor) : std::nullopt);
+    CallSession* session =
+        call_manager_
+            ->create_session(call_id, ctx_, stores_, executor_, rx_data, std::move(route), std::move(caller_aor));
     session->set_replacement_target(std::move(replacement_target));
     session->set_inv_caller(inv);
 

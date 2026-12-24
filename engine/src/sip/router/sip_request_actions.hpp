@@ -4,8 +4,6 @@
 #include <string>
 #include <string_view>
 
-#include "protocols/sip_registrar.hpp"
-
 #include <boost/asio/any_io_executor.hpp>
 #include <pjsip.h>
 
@@ -53,11 +51,11 @@ private:
         bool early_only);
     struct RouteSelection {
         std::optional<Protocols::SipRouteRule> rule_;
-        std::optional<std::string> source_aor_;
+        std::optional<std::string> caller_aor_;
+        std::optional<int> user_limit_;
     };
 
     [[nodiscard]] RouteSelection select_route(pjsip_rx_data* rx_data) const;
-    [[nodiscard]] std::optional<Protocols::SipUser> find_caller(const std::optional<std::string>& source_aor) const;
     void reject_at_capacity(pjsip_rx_data* rx_data, const std::string& call_id, std::string_view scope);
     void respond_stateless(pjsip_rx_data* rx_data, int code);
     void respond_stateful(pjsip_rx_data* rx_data, int code);

@@ -427,11 +427,13 @@ TEST_CASE("make_aor composes user@host", "[extract_utils]") {
     CHECK(make_aor("alice", "sbc.local") == "alice@sbc.local");
 }
 
-TEST_CASE("extract_user_from_aor extracts the user from a bare AOR", "[extract_utils]") {
-    CHECK(extract_user_from_aor("alice@sbc.local") == "alice");
-    CHECK(extract_user_from_aor("alice@sales@example.com") == "alice@sales");
-    CHECK(extract_user_from_aor("sbc.local").empty());
-    CHECK(extract_user_from_aor("@sbc.local").empty());
+TEST_CASE("parse_aor splits a bare AOR at the last separator", "[extract_utils]") {
+    const auto caller = parse_aor("alice@sales@example.com");
+    CHECK((caller && caller->username_ == "alice@sales"));
+    CHECK((caller && caller->realm_ == "example.com"));
+    CHECK_FALSE(parse_aor("sbc.local"));
+    CHECK_FALSE(parse_aor("@sbc.local"));
+    CHECK_FALSE(parse_aor("alice@"));
 }
 
 TEST_CASE("SetupActions matches a route source user from a registered AOR", "[setup_actions]") {
