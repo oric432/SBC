@@ -65,7 +65,8 @@ public:
         const EngineStores& stores,
         const boost::asio::any_io_executor& executor,
         pjsip_rx_data* rdata,
-        std::optional<Protocols::SipRouteRule> selected_route = std::nullopt);
+        std::optional<Protocols::SipRouteRule> selected_route = std::nullopt,
+        std::optional<std::string> caller_aor = std::nullopt);
     ~CallSession();
 
     CallSession(const CallSession&) = delete;
@@ -79,6 +80,8 @@ public:
     [[nodiscard]] pj_pool_t* pool() const { return pool_; }
 
     [[nodiscard]] const std::optional<Protocols::SipRouteRule>& selected_route() const { return selected_route_; }
+
+    [[nodiscard]] const std::optional<std::string>& caller_aor() const { return caller_aor_; }
 
     SetupActions& setup_actions() { return setup_actions_; }
     DialogActions& dialog_actions() { return dialog_actions_; }
@@ -231,6 +234,7 @@ private:
 
     // Actions must outlive (so precede) the runners whose machines reference them.
     std::optional<Protocols::SipRouteRule> selected_route_;
+    std::optional<std::string> caller_aor_;
     SetupActions setup_actions_;
     DialogActions dialog_actions_;
 

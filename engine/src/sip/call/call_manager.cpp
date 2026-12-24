@@ -30,19 +30,35 @@ bool CallManager::has_rule_capacity(const Protocols::SipRouteRule& rule) const {
     return count == active_calls_by_rule_.end() || std::cmp_less(count->second, *rule.max_calls.value_);
 }
 
+bool CallManager::has_user_capacity(const std::string& aor, int limit) const {
+    const auto count = active_calls_by_aor_.find(aor);
+    return count == active_calls_by_aor_.end() || std::cmp_less(count->second, limit);
+}
+
 CallSession* CallManager::create_session(
     const std::string& call_id,
     PjContext* ctx,
     const EngineStores& stores,
     const boost::asio::any_io_executor& executor,
     pjsip_rx_data* rdata,
-    std::optional<Protocols::SipRouteRule> selected_route) {
+    std::optional<Protocols::SipRouteRule> selected_route,
+    std::optional<std::string> caller_aor) {
     auto [iter, inserted] = sessions_.try_emplace(call_id);
     if (inserted) {
-        iter->second =
-            std::make_unique<CallSession>(call_id, ctx, this, stores, executor, rdata, std::move(selected_route));
+        iter->second = std::make_unique<CallSession>(
+            call_id,
+            ctx,
+            this,
+            stores,
+            executor,
+            rdata,
+            std::move(selected_route),
+            std::move(caller_aor));
         if (const auto& route = iter->second->selected_route()) {
             ++active_calls_by_rule_[route->id];
+        }
+        if (const auto& aor = iter->second->caller_aor()) {
+            ++active_calls_by_aor_[*aor];
         }
     }
     return iter->second.get();
@@ -165,11 +181,18 @@ void CallManager::schedule_remove(const std::string& call_id) {
         }
     }
     const auto& route = iter->second->selected_route();
+    const auto& aor = iter->second->caller_aor();
     retired_sessions_.push_back(std::move(iter->second));
     if (route) {
         const auto count = active_calls_by_rule_.find(route->id);
         if (--count->second == 0) {
             active_calls_by_rule_.erase(count);
+        }
+    }
+    if (aor) {
+        const auto count = active_calls_by_aor_.find(*aor);
+        if (--count->second == 0) {
+            active_calls_by_aor_.erase(count);
         }
     }
     sessions_.erase(iter);

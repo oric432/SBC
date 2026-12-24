@@ -25,7 +25,7 @@ namespace SbcEngine {
 
 struct SipRequestActionsTestAccess {
     static auto select_route(const SipRequestActions& actions, pjsip_rx_data* request) {
-        return actions.select_route(request);
+        return actions.select_route(request).rule_;
     }
 
     static std::optional<int> replacement_rejection_code(const pjsip_inv_session& invite, bool early_only) {

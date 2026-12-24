@@ -15,10 +15,13 @@ namespace {
 
 struct CallCapacityTest : IngressTest {
     static constexpr std::string_view kUri = "sip:123@127.0.0.1";
+    static constexpr std::string_view kOtherUri = "sip:456@127.0.0.1";
+    static constexpr auto kBobAor = "bob@example.com";
     static constexpr int kCapacity = 2;
 
     CallCapacityTest()
-        : caller_(io_context_, {boost::asio::ip::make_address_v4("127.0.0.3"), 0})
+        : IngressTest(true)
+        , caller_(io_context_, {boost::asio::ip::make_address_v4("127.0.0.3"), 0})
         , destination_(io_context_, {boost::asio::ip::address_v4::loopback(), 0}) {
         caller_.non_blocking(true);
         destination_.non_blocking(true);
@@ -63,6 +66,37 @@ struct CallCapacityTest : IngressTest {
                   .action = Protocols::SipRouteAction::kRoute,
                   .targets = {target},
                   .max_calls = {.value_ = 1}}}}));
+    }
+
+    static Protocols::SipUser
+    account(std::string username = "bob", std::string realm = "example.com", std::optional<int> limit = 1) {
+        return {.username = std::move(username), .realm = std::move(realm), .ha1 = {}, .max_calls = {.value_ = limit}};
+    }
+
+    static Binding contact(const boost::asio::ip::udp::socket& sender) {
+        const auto source = sender.local_endpoint();
+        const auto now = std::chrono::steady_clock::now();
+        return {
+            .contact_uri_ = std::format("sip:device@{}:{}", source.address().to_string(), source.port()),
+            .source_address_ = source.address().to_string(),
+            .source_port_ = source.port(),
+            .call_id_ = "registration",
+            .cseq_ = 1,
+            .expires_at_ = now + std::chrono::minutes(1),
+            .refreshed_at_ = now,
+            .mirrored_at_ = {},
+        };
+    }
+
+    void bind(const std::string& aor, const Binding& binding) {
+        REQUIRE(bindings_.apply_contacts(aor, {binding}) == BindingStore::ApplyResult::kApplied);
+    }
+
+    void reject_call(boost::asio::ip::udp::socket& sender, std::string_view call_id, std::string_view uri = kUri) {
+        const auto before = concurrent_calls();
+        send_invite_from(sender, call_id, uri);
+        REQUIRE(receive_response(sender).starts_with("SIP/2.0 503 "));
+        CHECK(concurrent_calls() == before);
     }
 
     [[nodiscard]] std::size_t concurrent_calls() const { return manager_.concurrent_call_count(); }
@@ -137,9 +171,14 @@ struct CallCapacityTest : IngressTest {
     }
 
     std::string admit_call(std::string_view call_id, std::string_view uri = kUri) {
+        return admit_call_from(caller_, call_id, uri);
+    }
+
+    std::string
+    admit_call_from(boost::asio::ip::udp::socket& sender, std::string_view call_id, std::string_view uri = kUri) {
         const auto before = concurrent_calls();
-        send_invite_from(caller_, call_id, uri);
-        REQUIRE(receive_response(caller_).starts_with("SIP/2.0 100 "));
+        send_invite_from(sender, call_id, uri);
+        REQUIRE(receive_response(sender).starts_with("SIP/2.0 100 "));
         auto invite = receive_response(destination_);
         REQUIRE(invite.starts_with("INVITE "));
         REQUIRE(concurrent_calls() == before + 1);
@@ -411,6 +450,151 @@ TEST_CASE_METHOD(CallCapacityTest, "Live route cap changes count calls already i
     respond_to_request(destination_, bye, "200 OK");
     REQUIRE(concurrent_calls() == 0);
     admit_call("next");
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "An account shares capacity across routing rules", "[sip][capacity]") {
+    users_.set_snapshot({.users = {account(), account("carol")}});
+    bind(kBobAor, contact(caller_));
+    bind("carol@example.com", contact(peer_));
+
+    admit_call("bob-first");
+    reject_call(caller_, "bob-other-rule", kOtherUri);
+    admit_call_from(peer_, "carol-other-rule", kOtherUri);
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "User call capacity is tracked by full AOR", "[sip][capacity]") {
+    users_.set_snapshot({.users = {account(), account("bob", "other.example.com")}});
+    bind(kBobAor, contact(caller_));
+    admit_call("first");
+
+    SECTION("two contacts share the same account quota") {
+        bind(kBobAor, contact(peer_));
+        reject_call(peer_, "second-contact");
+    }
+
+    SECTION("the same username in a different realm has a separate quota") {
+        bind("bob@other.example.com", contact(peer_));
+        admit_call_from(peer_, "other-realm");
+    }
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "User capacity follows the shared-IP binding tie-break", "[sip][capacity]") {
+    users_.set_snapshot({.users = {account(), account("alice", "127.0.0.1"), account("carol")}});
+    auto binding = contact(caller_);
+    bind("carol@example.com", binding);
+    bind(kBobAor, binding);
+    const auto invite = admit_call("first");
+    REQUIRE(invite.contains("sip:alice@127.0.0.1"));
+    CHECK_FALSE(manager_.has_user_capacity(kBobAor, 1));
+    CHECK(manager_.has_user_capacity("alice@127.0.0.1", 1));
+    reject_call(caller_, "same-source");
+
+    ++binding.cseq_;
+    binding.refreshed_at_ += std::chrono::milliseconds(1);
+    bind("carol@example.com", binding);
+    admit_call("after-refresh");
+    CHECK_FALSE(manager_.has_user_capacity("carol@example.com", 1));
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "User capacity requires a live binding and an enabled account", "[sip][capacity]") {
+    auto bob = account();
+    users_.set_snapshot({.users = {bob}});
+    auto binding = contact(caller_);
+    bind(kBobAor, binding);
+    admit_call("registered");
+
+    SECTION("expired binding") {
+        ++binding.cseq_;
+        binding.expires_at_ = binding.refreshed_at_ - std::chrono::seconds(1);
+        binding.refreshed_at_ -= std::chrono::seconds(2);
+        bind(kBobAor, binding);
+    }
+    SECTION("disabled account") {
+        bob.enabled = false;
+        users_.set_snapshot({.users = {bob}});
+    }
+    SECTION("missing account") {
+        users_.set_snapshot({});
+    }
+
+    admit_call("unattributed", kOtherUri);
+    const auto* session = manager_.find_by_call_id("unattributed");
+    REQUIRE(session != nullptr);
+    CHECK_FALSE(session->caller_aor());
+    manager_.set_max_concurrent_calls(0);
+    reject_call(caller_, "rule-full", kOtherUri);
+    manager_.set_max_concurrent_calls(kCapacity);
+    reject_call(caller_, "global-full");
+}
+
+TEST_CASE_METHOD(
+    CallCapacityTest,
+    "Each call limit rejects independently without consuming capacity",
+    "[sip][capacity]") {
+    auto bob = account("bob", "example.com", 2);
+    std::optional<int> rule_limit = 2;
+    SECTION("global cap") {
+        manager_.set_max_concurrent_calls(1);
+    }
+    SECTION("rule cap") {
+        rule_limit = 1;
+    }
+    SECTION("user cap") {
+        bob.max_calls.value_ = 1;
+    }
+
+    configure_routes(rule_limit);
+    users_.set_snapshot({.users = {bob}});
+    bind(kBobAor, contact(caller_));
+    const auto invite = admit_call("first");
+    reject_call(caller_, "rejected");
+
+    answer_invite(destination_, invite, false);
+    REQUIRE(receive_response(destination_).starts_with("ACK "));
+    REQUIRE(receive_response(caller_).starts_with("SIP/2.0 486 "));
+    REQUIRE(concurrent_calls() == 0);
+
+    configure_routes(1);
+    manager_.set_max_concurrent_calls(1);
+    users_.set_snapshot({.users = {account()}});
+    admit_call("next");
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "User slots survive registration changes until call teardown", "[sip][capacity]") {
+    users_.set_snapshot({.users = {account()}});
+    auto binding = contact(caller_);
+    bind(kBobAor, binding);
+    const auto answer = establish_dialog(admit_call("first"));
+
+    SECTION("registration expires") {
+        ++binding.cseq_;
+        binding.expires_at_ = binding.refreshed_at_ - std::chrono::seconds(1);
+        binding.refreshed_at_ -= std::chrono::seconds(2);
+        bind(kBobAor, binding);
+    }
+    SECTION("registration is removed") {
+        bindings_.remove_all(kBobAor);
+    }
+
+    CHECK_FALSE(manager_.has_user_capacity(kBobAor, 1));
+    send_dialog_request(caller_, answer, "BYE", 2);
+    REQUIRE(receive_response(caller_).starts_with("SIP/2.0 200 "));
+    const auto bye = receive_response(destination_);
+    REQUIRE(bye.starts_with("BYE "));
+    respond_to_request(destination_, bye, "200 OK");
+
+    auto renewed = contact(caller_);
+    renewed.cseq_ = binding.cseq_ + 1;
+    bind(kBobAor, renewed);
+    admit_call("next");
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "Adding a user cap counts a call already in progress", "[sip][capacity]") {
+    users_.set_snapshot({.users = {account("bob", "example.com", std::nullopt)}});
+    bind(kBobAor, contact(caller_));
+    admit_call("first");
+    users_.set_snapshot({.users = {account()}});
+    reject_call(caller_, "over-new-cap", kOtherUri);
 }
 
 TEST_CASE("CallManager tracks capacity throughout the session lifecycle", "[call_manager][capacity]") {

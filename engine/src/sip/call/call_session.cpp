@@ -25,7 +25,8 @@ CallSession::CallSession(
     const EngineStores& stores,
     const boost::asio::any_io_executor& executor,
     pjsip_rx_data* rdata,
-    std::optional<Protocols::SipRouteRule> selected_route)
+    std::optional<Protocols::SipRouteRule> selected_route,
+    std::optional<std::string> caller_aor)
     : call_id_(std::move(call_id))
     , ctx_(ctx)
     , call_manager_(call_manager)
@@ -41,6 +42,7 @@ CallSession::CallSession(
     , caller_uri_(extract_from_uri(rdata))
     , caller_display_name_(extract_from_display_name(rdata))
     , selected_route_(std::move(selected_route))
+    , caller_aor_(std::move(caller_aor))
     , setup_actions_(*this, stores)
     , dialog_actions_(*this)
     , setup_sm_(setup_actions_, call_id_)

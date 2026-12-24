@@ -11,6 +11,7 @@
 #include "sip/call/call_session.hpp"
 #include "sip/call/i_call_event_sink.hpp"
 #include "sip/registrar/binding_store.hpp"
+#include "sip/registrar/users_store.hpp"
 #include "sip/route_table/routes_store.hpp"
 #include "sip/router/extract_utils.hpp"
 #include "core/utils/log.hpp"
@@ -211,22 +212,37 @@ std::expected<std::optional<ReplacementTarget>, std::string> SipRequestActions::
     return target;
 }
 
-std::optional<Protocols::SipRouteRule> SipRequestActions::select_route(pjsip_rx_data* rx_data) const {
-    if (stores_.routes_ == nullptr) {
-        return std::nullopt;
-    }
+SipRequestActions::RouteSelection SipRequestActions::select_route(pjsip_rx_data* rx_data) const {
     const auto source_address = extract_source_address(rx_data);
-    const auto source_aor =
+    auto source_aor =
         stores_.bindings_ != nullptr
             ? stores_.bindings_->find_aor_by_source_address(source_address, std::chrono::steady_clock::now())
             : std::nullopt;
+    if (stores_.routes_ == nullptr) {
+        return {.rule_ = std::nullopt, .source_aor_ = std::move(source_aor)};
+    }
+
     auto decision = stores_.routes_->decide(
         RouteQuery{
             .destination_ = extract_uri_user(extract_request_uri(rx_data)),
             .source_address_ = source_address,
             .source_user_ = source_aor ? std::optional{extract_user_from_aor(*source_aor)} : std::nullopt,
         });
-    return decision.kind_ == RouteDecision::Kind::kRoute ? std::move(decision.rule_) : std::nullopt;
+    return {
+        .rule_ = decision.kind_ == RouteDecision::Kind::kRoute ? std::move(decision.rule_) : std::nullopt,
+        .source_aor_ = std::move(source_aor),
+    };
+}
+
+std::optional<Protocols::SipUser> SipRequestActions::find_caller(const std::optional<std::string>& source_aor) const {
+    if (!source_aor || stores_.users_ == nullptr) {
+        return std::nullopt;
+    }
+    const auto separator = source_aor->find('@');
+    if (separator == std::string::npos) {
+        return std::nullopt;
+    }
+    return stores_.users_->find(source_aor->substr(0, separator), source_aor->substr(separator + 1));
 }
 
 CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
@@ -269,13 +285,20 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
     }
 
     if (!call_manager_->has_capacity()) {
-        reject_at_capacity(rx_data, call_id, nullptr);
+        reject_at_capacity(rx_data, call_id, "global");
         return nullptr;
     }
 
-    auto route = select_route(rx_data);
+    auto [route, source_aor] = select_route(rx_data);
     if (route && !call_manager_->has_rule_capacity(*route)) {
-        reject_at_capacity(rx_data, call_id, &*route);
+        reject_at_capacity(rx_data, call_id, std::format("route rule {}", route->id));
+        return nullptr;
+    }
+
+    const auto caller = find_caller(source_aor);
+    if (source_aor && caller && caller->max_calls.value_ &&
+        !call_manager_->has_user_capacity(*source_aor, *caller->max_calls.value_)) {
+        reject_at_capacity(rx_data, call_id, std::format("account {}", *source_aor));
         return nullptr;
     }
 
@@ -314,7 +337,14 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
     pjsip_dlg_dec_lock(dlg);
 
     // Retain replacement context before MessageRouter starts the normal setup state machine.
-    CallSession* session = call_manager_->create_session(call_id, ctx_, stores_, executor_, rx_data, std::move(route));
+    CallSession* session = call_manager_->create_session(
+        call_id,
+        ctx_,
+        stores_,
+        executor_,
+        rx_data,
+        std::move(route),
+        caller ? std::move(source_aor) : std::nullopt);
     session->set_replacement_target(std::move(replacement_target));
     session->set_inv_caller(inv);
 
@@ -323,16 +353,8 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
     return session;
 }
 
-void SipRequestActions::reject_at_capacity(
-    pjsip_rx_data* rx_data,
-    const std::string& call_id,
-    const Protocols::SipRouteRule* rule) {
-    if (rule != nullptr) {
-        Log::sip()->warn("[{}] rejecting INVITE: call capacity exhausted for route rule {}", call_id, rule->id);
-    }
-    else {
-        Log::sip()->warn("[{}] rejecting INVITE: global call capacity exhausted", call_id);
-    }
+void SipRequestActions::reject_at_capacity(pjsip_rx_data* rx_data, const std::string& call_id, std::string_view scope) {
+    Log::sip()->warn("[{}] rejecting INVITE: call capacity exhausted ({})", call_id, scope);
     // Preserve the rejection for retransmissions even if capacity becomes available.
     respond_stateful(rx_data, PJSIP_SC_SERVICE_UNAVAILABLE);
     if (ctx_->call_events_ != nullptr) {
