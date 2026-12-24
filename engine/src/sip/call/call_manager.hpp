@@ -14,6 +14,7 @@
 #include <pjsip.h>
 #include <pjsip_ua.h>
 
+#include "protocols/max_calls.hpp"
 #include "protocols/sip_routes.hpp"
 #include "sip/engine_stores.hpp"
 
@@ -39,8 +40,8 @@ public:
 
     [[nodiscard]] std::size_t concurrent_call_count() const;
     [[nodiscard]] bool has_capacity() const;
-    [[nodiscard]] bool has_rule_capacity(const Protocols::SipRouteRule& rule) const;
-    [[nodiscard]] bool has_user_capacity(const std::string& aor, int limit) const;
+    [[nodiscard]] bool has_rule_capacity(const std::string& rule_id, const Protocols::MaxCalls& limit) const;
+    [[nodiscard]] bool has_user_capacity(const std::string& aor, const Protocols::MaxCalls& limit) const;
     void set_max_concurrent_calls(int max_concurrent_calls) {
         max_concurrent_calls_ = std::max(0, max_concurrent_calls);
     }

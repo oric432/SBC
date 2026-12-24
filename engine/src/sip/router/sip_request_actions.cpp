@@ -279,16 +279,15 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
     }
 
     auto [route, source_aor, source] = select_route(rx_data);
-    if (route && !call_manager_->has_rule_capacity(*route)) {
+    if (route && !call_manager_->has_rule_capacity(route->id, route->max_calls)) {
         reject_at_capacity(rx_data, call_id, std::format("route rule {}", route->id));
         return nullptr;
     }
 
     std::optional<std::string> caller_aor;
-    if (route && source && stores_.users_ != nullptr) {
+    if (route && source_aor && source && stores_.users_ != nullptr) {
         if (const auto caller = stores_.users_->find(source->username_, source->realm_)) {
-            if (const auto limit = caller->max_calls.value_;
-                limit && !call_manager_->has_user_capacity(*source_aor, *limit)) {
+            if (!call_manager_->has_user_capacity(*source_aor, caller->max_calls)) {
                 reject_at_capacity(rx_data, call_id, std::format("account {}", *source_aor));
                 return nullptr;
             }

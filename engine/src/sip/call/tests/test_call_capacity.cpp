@@ -525,15 +525,16 @@ TEST_CASE_METHOD(CallCapacityTest, "User capacity follows the shared-IP binding 
     bind(kBobAor, binding);
     const auto invite = admit_call("first");
     REQUIRE(invite.contains("sip:alice@127.0.0.1"));
-    CHECK_FALSE(manager_.has_user_capacity(kBobAor, 1));
-    CHECK(manager_.has_user_capacity("alice@127.0.0.1", 1));
+    const Protocols::MaxCalls limit{.value_ = 1};
+    CHECK_FALSE(manager_.has_user_capacity(kBobAor, limit));
+    CHECK(manager_.has_user_capacity("alice@127.0.0.1", limit));
     reject_call(caller_, "same-source");
 
     ++binding.cseq_;
     binding.refreshed_at_ += std::chrono::milliseconds(1);
     bind("carol@example.com", binding);
     admit_call("after-refresh");
-    CHECK_FALSE(manager_.has_user_capacity("carol@example.com", 1));
+    CHECK_FALSE(manager_.has_user_capacity("carol@example.com", limit));
 }
 
 TEST_CASE_METHOD(CallCapacityTest, "User capacity requires a live binding and an enabled account", "[sip][capacity]") {
@@ -616,7 +617,7 @@ TEST_CASE_METHOD(CallCapacityTest, "User slots survive registration changes unti
         bindings_.remove_all(kBobAor);
     }
 
-    CHECK_FALSE(manager_.has_user_capacity(kBobAor, 1));
+    CHECK_FALSE(manager_.has_user_capacity(kBobAor, {.value_ = 1}));
     send_dialog_request(caller_, answer, "BYE", 2);
     REQUIRE(receive_response(caller_).starts_with("SIP/2.0 200 "));
     const auto bye = receive_response(destination_);
@@ -648,19 +649,20 @@ TEST_CASE("CallManager tracks capacity throughout the session lifecycle", "[call
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     const std::string aor = "bob@example.com";
-    const Protocols::SipRouteRule rule{.id = "test-route", .targets = {}, .max_calls = {.value_ = 2}};
+    const Protocols::SipRouteRule rule{.id = "test-route", .targets = {}};
     const auto create = [&](const std::string& call_id) {
         return manager.create_session(call_id, &context, EngineStores{}, ioc.get_executor(), &request, rule, aor);
     };
     const auto check_capacity = [&](std::size_t active) {
         CHECK(manager.concurrent_call_count() == active);
         CHECK(manager.has_capacity() == (active < 2));
-        auto capped_rule = rule;
+        CHECK(manager.has_rule_capacity(rule.id, {}));
+        CHECK(manager.has_user_capacity(aor, {}));
         for (const int limit : {1, 2}) {
-            capped_rule.max_calls.value_ = limit;
+            const Protocols::MaxCalls cap{.value_ = limit};
             const bool available = std::cmp_less(active, limit);
-            CHECK(manager.has_rule_capacity(capped_rule) == available);
-            CHECK(manager.has_user_capacity(aor, limit) == available);
+            CHECK(manager.has_rule_capacity(rule.id, cap) == available);
+            CHECK(manager.has_user_capacity(aor, cap) == available);
         }
     };
 

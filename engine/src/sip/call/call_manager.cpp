@@ -13,6 +13,17 @@ namespace SbcEngine {
 
 namespace {
 
+bool has_scope_capacity(
+    const std::unordered_map<std::string, std::size_t>& counts,
+    const std::string& key,
+    const Protocols::MaxCalls& limit) {
+    if (!limit.value_) {
+        return true;
+    }
+    const auto count = counts.find(key);
+    return count == counts.end() || std::cmp_less(count->second, *limit.value_);
+}
+
 void release_slot(std::unordered_map<std::string, std::size_t>& counts, const std::string& key) {
     const auto iter = counts.find(key);
     if (iter == counts.end() || iter->second == 0) {
@@ -38,17 +49,12 @@ bool CallManager::has_capacity() const {
     return max_concurrent_calls_ <= 0 || std::cmp_less(concurrent_call_count(), max_concurrent_calls_);
 }
 
-bool CallManager::has_rule_capacity(const Protocols::SipRouteRule& rule) const {
-    if (!rule.max_calls.value_) {
-        return true;
-    }
-    const auto count = active_calls_by_rule_.find(rule.id);
-    return count == active_calls_by_rule_.end() || std::cmp_less(count->second, *rule.max_calls.value_);
+bool CallManager::has_rule_capacity(const std::string& rule_id, const Protocols::MaxCalls& limit) const {
+    return has_scope_capacity(active_calls_by_rule_, rule_id, limit);
 }
 
-bool CallManager::has_user_capacity(const std::string& aor, int limit) const {
-    const auto count = active_calls_by_aor_.find(aor);
-    return count == active_calls_by_aor_.end() || std::cmp_less(count->second, limit);
+bool CallManager::has_user_capacity(const std::string& aor, const Protocols::MaxCalls& limit) const {
+    return has_scope_capacity(active_calls_by_aor_, aor, limit);
 }
 
 CallSession* CallManager::create_session(
