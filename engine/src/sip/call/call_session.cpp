@@ -1,13 +1,13 @@
 #include "call_session.hpp"
 
 #include <chrono>
-#include <format>
 
 #include "net/rtp/media_bridge.hpp"
 #include "sip/call/call_manager.hpp"
 #include "sip/call/i_call_event_sink.hpp"
 #include "sip/router/extract_utils.hpp"
 #include "core/utils/log.hpp"
+#include "core/utils/time.hpp"
 #include "sip/sm/leg.hpp"
 #include "sip/stack/sdp.hpp"
 
@@ -16,10 +16,6 @@ namespace SbcEngine {
 namespace {
 constexpr pj_size_t kPoolInitial = 4096;
 constexpr pj_size_t kPoolIncrement = 4096;
-
-std::string iso8601_now() {
-    return std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now()));
-}
 } // namespace
 
 CallSession::CallSession(
