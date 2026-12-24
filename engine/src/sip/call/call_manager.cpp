@@ -1,5 +1,6 @@
 #include "call_manager.hpp"
 
+#include <cassert>
 #include <utility>
 
 #include "core/utils/log.hpp"
@@ -9,6 +10,21 @@
 #include "sip/sm/events.hpp"
 
 namespace SbcEngine {
+
+namespace {
+
+void release_slot(std::unordered_map<std::string, std::size_t>& counts, const std::string& key) {
+    const auto iter = counts.find(key);
+    if (iter == counts.end() || iter->second == 0) {
+        assert(false && "An active session must own a quota slot");
+        return;
+    }
+    if (--iter->second == 0) {
+        counts.erase(iter);
+    }
+}
+
+} // namespace
 
 CallManager::CallManager() = default;
 
@@ -180,22 +196,16 @@ void CallManager::schedule_remove(const std::string& call_id) {
             session->clear_media_peer(call_id);
         }
     }
-    const auto& route = iter->second->selected_route();
-    const auto& aor = iter->second->caller_aor();
     retired_sessions_.push_back(std::move(iter->second));
-    if (route) {
-        const auto count = active_calls_by_rule_.find(route->id);
-        if (--count->second == 0) {
-            active_calls_by_rule_.erase(count);
-        }
-    }
-    if (aor) {
-        const auto count = active_calls_by_aor_.find(*aor);
-        if (--count->second == 0) {
-            active_calls_by_aor_.erase(count);
-        }
-    }
     sessions_.erase(iter);
+
+    const auto& retired = retired_sessions_.back();
+    if (const auto& route = retired->selected_route()) {
+        release_slot(active_calls_by_rule_, route->id);
+    }
+    if (const auto& aor = retired->caller_aor()) {
+        release_slot(active_calls_by_aor_, *aor);
+    }
 }
 
 void CallManager::purge_scheduled() {

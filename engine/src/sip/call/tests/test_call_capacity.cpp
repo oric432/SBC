@@ -2,6 +2,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -636,6 +637,7 @@ TEST_CASE_METHOD(CallCapacityTest, "Adding a user cap counts a call already in p
     reject_call(caller_, "over-new-cap", kOtherUri);
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
 TEST_CASE("CallManager tracks capacity throughout the session lifecycle", "[call_manager][capacity]") {
     boost::asio::io_context ioc;
     const ScopedPool pool;
@@ -645,41 +647,51 @@ TEST_CASE("CallManager tracks capacity throughout the session lifecycle", "[call
     manager.set_max_concurrent_calls(2);
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
-    CHECK(manager.concurrent_call_count() == 0);
-    CHECK(manager.has_capacity());
+    const std::string aor = "bob@example.com";
+    const Protocols::SipRouteRule rule{.id = "test-route", .targets = {}, .max_calls = {.value_ = 2}};
+    const auto create = [&](const std::string& call_id) {
+        return manager.create_session(call_id, &context, EngineStores{}, ioc.get_executor(), &request, rule, aor);
+    };
+    const auto check_capacity = [&](std::size_t active) {
+        CHECK(manager.concurrent_call_count() == active);
+        CHECK(manager.has_capacity() == (active < 2));
+        auto capped_rule = rule;
+        for (const int limit : {1, 2}) {
+            capped_rule.max_calls.value_ = limit;
+            const bool available = std::cmp_less(active, limit);
+            CHECK(manager.has_rule_capacity(capped_rule) == available);
+            CHECK(manager.has_user_capacity(aor, limit) == available);
+        }
+    };
 
-    auto* first = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request);
+    check_capacity(0);
+    auto* first = create("call-a");
     REQUIRE(first != nullptr);
     CallSessionTestAccess::negotiate(*first);
-    CHECK(manager.concurrent_call_count() == 1);
-    CHECK(manager.has_capacity());
+    check_capacity(1);
+    CHECK(create("call-a") == first);
+    check_capacity(1);
 
-    auto* second = manager.create_session("call-b", &context, EngineStores{}, ioc.get_executor(), &request);
-    REQUIRE(second != nullptr);
-    CHECK(manager.concurrent_call_count() == 2);
-    CHECK_FALSE(manager.has_capacity());
-    CHECK(manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request) == first);
-    CHECK(manager.concurrent_call_count() == 2);
+    REQUIRE(create("call-b") != nullptr);
+    check_capacity(2);
 
     REQUIRE(first->setup_sm().process_event(Setup::ExchangeFinished{ExchangeOutcome::kCommitted}));
     REQUIRE(first->setup_sm().is_established());
-    CHECK(manager.concurrent_call_count() == 2);
-    CHECK_FALSE(manager.has_capacity());
+    check_capacity(2);
 
     manager.schedule_remove("call-a");
-    CHECK(manager.concurrent_call_count() == 1);
-    CHECK(manager.has_capacity());
+    check_capacity(1);
     CHECK(first->setup_sm().is_established());
     manager.schedule_remove("call-a");
-    CHECK(manager.concurrent_call_count() == 1);
+    check_capacity(1);
 
-    REQUIRE(manager.create_session("call-c", &context, EngineStores{}, ioc.get_executor(), &request) != nullptr);
-    CHECK_FALSE(manager.has_capacity());
+    REQUIRE(create("call-c") != nullptr);
+    check_capacity(2);
     manager.purge_scheduled();
-    CHECK(manager.concurrent_call_count() == 2);
+    check_capacity(2);
     manager.schedule_remove("call-b");
     manager.schedule_remove("call-c");
-    CHECK(manager.concurrent_call_count() == 0);
+    check_capacity(0);
     manager.purge_scheduled();
 }
 
