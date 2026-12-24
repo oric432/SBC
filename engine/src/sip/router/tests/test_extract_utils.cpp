@@ -429,6 +429,7 @@ TEST_CASE("make_aor composes user@host", "[extract_utils]") {
 
 TEST_CASE("extract_user_from_aor extracts the user from a bare AOR", "[extract_utils]") {
     CHECK(extract_user_from_aor("alice@sbc.local") == "alice");
+    CHECK(extract_user_from_aor("alice@sales@example.com") == "alice@sales");
     CHECK(extract_user_from_aor("sbc.local").empty());
     CHECK(extract_user_from_aor("@sbc.local").empty());
 }
@@ -445,7 +446,7 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
     snapshot.routes.emplace_back(
         Protocols::SipRouteRule{
             .id = "alice-source",
-            .match = {.dest_pattern = "bob", .source_cidr = {}, .source_user = "alice"},
+            .match = {.dest_pattern = "bob", .source_cidr = {}, .source_user = "alice@sales"},
             .action = Protocols::SipRouteAction::kRoute,
             .priority = 1,
             .targets =
@@ -464,15 +465,20 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
                     },
                 },
         });
+    auto fallback = snapshot.routes.front();
+    fallback.id = "fallback";
+    fallback.match.source_user.reset();
+    snapshot.routes.front().max_calls.value_ = 1;
+    snapshot.routes.push_back(std::move(fallback));
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
     BindingStore bindings;
     const auto now = std::chrono::steady_clock::now();
     REQUIRE(
         bindings.apply_contacts(
-            "alice@sbc.local",
+            "alice@sales@example.com",
             {Binding{
-                .contact_uri_ = "sip:alice@192.0.2.25",
+                .contact_uri_ = "sip:alice%40sales@192.0.2.25",
                 .source_address_ = kSourceAddress,
                 .source_port_ = 5060,
                 .transport_ = "udp",
@@ -486,15 +492,14 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     std::memcpy(request.pkt_info.src_name, kSourceAddress, sizeof(kSourceAddress));
     const EngineStores stores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings};
-    auto* session = manager.create_session(
-        "source-user-route",
-        &context,
-        stores,
-        ioc.get_executor(),
-        &request,
-        SipRequestActionsTestAccess::select_route(
-            SipRequestActions(&context, &manager, stores, ioc.get_executor()),
-            &request));
+    auto route = SipRequestActionsTestAccess::select_route(
+        SipRequestActions(&context, &manager, stores, ioc.get_executor()),
+        &request);
+    REQUIRE(route);
+    CHECK(route->id == "alice-source");
+    CHECK(route->max_calls.value_ == 1);
+    auto* session =
+        manager.create_session("source-user-route", &context, stores, ioc.get_executor(), &request, std::move(route));
 
     session->setup_actions().begin_setup();
     const auto resolution = session->setup_actions().resolve_route();

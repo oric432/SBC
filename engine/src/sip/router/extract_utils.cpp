@@ -273,7 +273,7 @@ std::string make_aor(const std::string& user, const std::string& host) {
 }
 
 std::string extract_user_from_aor(const std::string& aor) {
-    const std::size_t at_pos = aor.find('@');
+    const std::size_t at_pos = aor.rfind('@');
     if (at_pos == std::string::npos) {
         return {};
     }
