@@ -296,7 +296,7 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
     }
 
     const auto caller = find_caller(source_aor);
-    if (source_aor && caller && caller->max_calls.value_ &&
+    if (route && source_aor && caller && caller->max_calls.value_ &&
         !call_manager_->has_user_capacity(*source_aor, *caller->max_calls.value_)) {
         reject_at_capacity(rx_data, call_id, std::format("account {}", *source_aor));
         return nullptr;

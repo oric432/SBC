@@ -3239,6 +3239,16 @@ def test_b2bua_user_call_cap(
     with closing(_RawSipPeer(ports.sbc_port, local_ip=bob_ip)) as bob:
         active = _start_raw_call(alice, callee, confirm=True)
         rejected_id = reject_scoped_call("123")
+        for destination in ("blocked", "unmatched-call-cap"):
+            denied = alice.invite(destination=destination)
+            denied.final = alice.final_response("INVITE", denied.call_id).text
+            assert _sip_status(denied.final) == 403, denied.final
+            alice.ack(denied)
+            terminated = routes_stub_server.wait_for_call_terminated(denied.call_id)
+            assert terminated["status"] == "Failed", terminated
+            request_uri = denied.invite.split()[1]
+            assert terminated["failure_reason"] == f"route policy rejected {request_uri}", terminated
+
         callee.assert_no_request("INVITE")
         _assert_call_cap_recovery(bob, callee, destination="123")
         _end_call_from_caller(alice, callee, active.incoming, active.outgoing_call_id)
