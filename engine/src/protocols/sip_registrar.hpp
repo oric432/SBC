@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include <glaze/glaze.hpp>
+#include "max_calls.hpp"
 
 // NOLINTBEGIN(readability-identifier-naming)
 
@@ -19,12 +20,17 @@ struct SipUser {
     std::string realm;
     std::string ha1;
     bool enabled{true};
+    MaxCalls max_calls{};
 
     struct glaze_json_schema {
         glz::schema username{.description = "SIP AOR username"};
         glz::schema realm{.description = "Digest realm, also the local domain this user belongs to"};
         glz::schema ha1{.description = "MD5(username:realm:password) hex digest, never the plaintext password"};
         glz::schema enabled{.description = "Disabled users are rejected as if they didn't exist"};
+        glz::schema max_calls{
+            .description = "Maximum concurrent calls attributed to this account across all routing rules. Supply a positive integer or omit for unlimited.",
+            .minimum = 1,
+        };
     };
 };
 
@@ -68,5 +74,8 @@ struct RegistrationEvent {
 };
 
 } // namespace SbcEngine::Protocols
+
+template <>
+struct glz::meta<SbcEngine::Protocols::SipUser> : SbcEngine::Protocols::MaxCallsObjectMetadata {};
 
 // NOLINTEND(readability-identifier-naming)

@@ -98,6 +98,13 @@
                      ],
                      "description": "Codec negotiated with the caller"
                   },
+                  "media_peer_call_id": {
+                     "type": [
+                        "string",
+                        "null"
+                     ],
+                     "description": "Caller-facing SIP Call-ID of the SBC call whose RTP relay this call is joined to"
+                  },
                   "route": {
                      "type": [
                         "string",
@@ -241,6 +248,11 @@
                               ],
                               "description": "Dialed-number and source matching conditions"
                            },
+                           "max_calls": {
+                              "$ref": "#/$defs/SbcEngine::Protocols::MaxCalls",
+                              "description": "Maximum concurrent calls across all targets in this rule. Supply a positive integer or omit for unlimited.",
+                              "minimum": 1
+                           },
                            "priority": {
                               "$ref": "#/$defs/int32_t",
                               "description": "Evaluation tiebreaker after match specificity and source ranking"
@@ -321,9 +333,9 @@
                                     },
                                     "timeout_ms": {
                                        "$ref": "#/$defs/int32_t",
-                                       "description": "Per-target failover timeout in milliseconds; defaults to 4 when omitted",
-                                       "default": 4,
-                                       "minimum": 1
+                                       "description": "Per-target failover timeout in milliseconds; zero uses the 4000 default",
+                                       "default": 4000,
+                                       "minimum": 0
                                     }
                                  },
                                  "additionalProperties": false,
@@ -408,6 +420,11 @@
                               "type": "string",
                               "description": "MD5(username:realm:password) hex digest, never the plaintext password"
                            },
+                           "max_calls": {
+                              "$ref": "#/$defs/SbcEngine::Protocols::MaxCalls",
+                              "description": "Maximum concurrent calls attributed to this account across all routing rules. Supply a positive integer or omit for unlimited.",
+                              "minimum": 1
+                           },
                            "realm": {
                               "type": "string",
                               "description": "Digest realm, also the local domain this user belongs to"
@@ -442,6 +459,11 @@
    },
    "additionalProperties": false,
    "$defs": {
+      "SbcEngine::Protocols::MaxCalls": {
+         "type": "integer",
+         "minimum": -2147483648,
+         "maximum": 2147483647
+      },
       "int32_t": {
          "type": "integer",
          "minimum": -2147483648,

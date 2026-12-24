@@ -7,6 +7,7 @@
 #include <vector>
 #include <glaze/glaze.hpp>
 #include "api.hpp"
+#include "max_calls.hpp"
 #include "supported_codecs.hpp"
 
 // NOLINTBEGIN(readability-identifier-naming)
@@ -76,6 +77,7 @@ struct SipRouteRule {
     int priority{};
     std::vector<SipRouteTarget> targets;
     SipRouteRewrite rewrite{};
+    MaxCalls max_calls{};
 
     struct glaze_json_schema {
         glz::schema id{.description = "Stable, immutable identifier for this route rule"};
@@ -84,6 +86,10 @@ struct SipRouteRule {
         glz::schema priority{.description = "Evaluation tiebreaker after match specificity and source ranking"};
         glz::schema targets{.description = "Ordered route targets; one to five entries"};
         glz::schema rewrite{.description = "Dialed-number rewriting configuration"};
+        glz::schema max_calls{
+            .description = "Maximum concurrent calls across all targets in this rule. Supply a positive integer or omit for unlimited.",
+            .minimum = 1,
+        };
     };
 };
 
@@ -135,5 +141,8 @@ struct glz::meta<SbcEngine::Protocols::SipRouteAction> {
     using enum SbcEngine::Protocols::SipRouteAction;
     static constexpr auto value = glz::enumerate("route", kRoute, "reject", kReject);
 };
+
+template <>
+struct glz::meta<SbcEngine::Protocols::SipRouteRule> : SbcEngine::Protocols::MaxCallsObjectMetadata {};
 
 // NOLINTEND(readability-identifier-naming)

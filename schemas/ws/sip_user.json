@@ -9,6 +9,11 @@
          "type": "string",
          "description": "MD5(username:realm:password) hex digest, never the plaintext password"
       },
+      "max_calls": {
+         "$ref": "#/$defs/SbcEngine::Protocols::MaxCalls",
+         "description": "Maximum concurrent calls attributed to this account across all routing rules. Supply a positive integer or omit for unlimited.",
+         "minimum": 1
+      },
       "realm": {
          "type": "string",
          "description": "Digest realm, also the local domain this user belongs to"
@@ -19,6 +24,13 @@
       }
    },
    "additionalProperties": false,
+   "$defs": {
+      "SbcEngine::Protocols::MaxCalls": {
+         "type": "integer",
+         "minimum": -2147483648,
+         "maximum": 2147483647
+      }
+   },
    "required": [
       "username",
       "realm",
