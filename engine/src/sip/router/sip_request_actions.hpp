@@ -10,6 +10,7 @@
 #include "sip/call/call_session.hpp"
 #include "sip/call/pj_context.hpp"
 #include "sip/engine_stores.hpp"
+#include "sip/router/extract_utils.hpp"
 
 namespace SbcEngine {
 class CallManager;
@@ -51,8 +52,8 @@ private:
         bool early_only);
     struct RouteSelection {
         std::optional<Protocols::SipRouteRule> rule_;
-        std::optional<std::string> caller_aor_;
-        std::optional<int> user_limit_;
+        std::optional<std::string> source_aor_;
+        std::optional<AorParts> source_;
     };
 
     [[nodiscard]] RouteSelection select_route(pjsip_rx_data* rx_data) const;

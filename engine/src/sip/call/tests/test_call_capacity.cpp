@@ -59,6 +59,10 @@ struct CallCapacityTest : IngressTest {
              .version = routes_.version() + 1,
              .routes = {
                  primary,
+                 {.id = "blocked",
+                  .match = {.dest_pattern = "789", .source_cidr = {}, .source_user = std::nullopt},
+                  .action = Protocols::SipRouteAction::kReject,
+                  .targets = {}},
                  {.id = "lower-ranked",
                   .match = {.dest_pattern = "123", .source_cidr = {}, .source_user = std::nullopt},
                   .action = Protocols::SipRouteAction::kRoute,
@@ -468,6 +472,23 @@ TEST_CASE_METHOD(CallCapacityTest, "A username containing @ selects the capped s
     CHECK((route && route->id == "test-route"));
     CHECK(session->caller_aor() == kAor);
     reject_call(caller_, "rule-full");
+}
+
+TEST_CASE_METHOD(CallCapacityTest, "Routing rejects destinations even when the caller is at quota", "[sip][capacity]") {
+    users_.set_snapshot({.users = {account()}});
+    bind(kBobAor, contact(caller_));
+    admit_call("first");
+
+    SECTION("explicit rejection") {
+        send_invite_from(caller_, "blocked", "sip:789@127.0.0.1");
+    }
+    SECTION("no matching rule") {
+        send_invite_from(caller_, "unmatched", "sip:999@127.0.0.1");
+    }
+
+    REQUIRE(receive_response(caller_).starts_with("SIP/2.0 100 "));
+    CHECK(receive_response(caller_).starts_with("SIP/2.0 403 "));
+    CHECK(concurrent_calls() == 1);
 }
 
 TEST_CASE_METHOD(CallCapacityTest, "An account shares capacity across routing rules", "[sip][capacity]") {
