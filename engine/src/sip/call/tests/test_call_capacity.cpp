@@ -674,7 +674,13 @@ TEST_CASE("CallManager tracks capacity throughout the session lifecycle", "[call
     const std::string aor = "bob@example.com";
     const Protocols::SipRouteRule rule{.id = "test-route", .targets = {}};
     const auto create = [&](const std::string& call_id) {
-        return manager.create_session(call_id, &context, EngineStores{}, ioc.get_executor(), &request, rule, aor);
+        return manager.create_session(
+            call_id,
+            &context,
+            EngineStores{},
+            ioc.get_executor(),
+            &request,
+            CallAdmission{.selected_route_ = rule, .caller_aor_ = aor});
     };
     const auto check_capacity = [&](std::size_t active) {
         CHECK(manager.concurrent_call_count() == active);
@@ -730,7 +736,8 @@ TEST_CASE("CallManager supports unlimited capacity", "[call_manager][capacity]")
 
     for (int index = 0; index < 3; ++index) {
         CHECK(manager.has_capacity());
-        REQUIRE(manager.create_session(std::to_string(index), &context, EngineStores{}, ioc.get_executor(), &request));
+        REQUIRE(
+            manager.create_session(std::to_string(index), &context, EngineStores{}, ioc.get_executor(), &request, {}));
     }
     CHECK(manager.concurrent_call_count() == 3);
     manager.set_max_concurrent_calls(1);

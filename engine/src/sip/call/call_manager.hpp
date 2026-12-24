@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cstddef>
 #include <memory>
-#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -15,7 +14,7 @@
 #include <pjsip_ua.h>
 
 #include "protocols/max_calls.hpp"
-#include "protocols/sip_routes.hpp"
+#include "sip/call/call_admission.hpp"
 #include "sip/engine_stores.hpp"
 
 namespace SbcEngine {
@@ -52,8 +51,7 @@ public:
         const EngineStores& stores,
         const boost::asio::any_io_executor& executor,
         pjsip_rx_data* rdata,
-        std::optional<Protocols::SipRouteRule> selected_route = std::nullopt,
-        std::optional<std::string> caller_aor = std::nullopt);
+        CallAdmission admission);
     CallSession* find_by_call_id(const std::string& call_id);
     CallSession* find_by_inv(pjsip_inv_session* inv);
     CallSession* find_by_dialog(pjsip_dialog* dialog);

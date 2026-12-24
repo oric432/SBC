@@ -63,19 +63,10 @@ CallSession* CallManager::create_session(
     const EngineStores& stores,
     const boost::asio::any_io_executor& executor,
     pjsip_rx_data* rdata,
-    std::optional<Protocols::SipRouteRule> selected_route,
-    std::optional<std::string> caller_aor) {
+    CallAdmission admission) {
     auto [iter, inserted] = sessions_.try_emplace(call_id);
     if (inserted) {
-        iter->second = std::make_unique<CallSession>(
-            call_id,
-            ctx,
-            this,
-            stores,
-            executor,
-            rdata,
-            std::move(selected_route),
-            std::move(caller_aor));
+        iter->second = std::make_unique<CallSession>(call_id, ctx, this, stores, executor, rdata, std::move(admission));
         if (const auto& route = iter->second->selected_route()) {
             ++active_calls_by_rule_[route->id];
         }

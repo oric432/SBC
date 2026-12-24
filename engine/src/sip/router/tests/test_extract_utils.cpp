@@ -321,7 +321,7 @@ TEST_CASE("replacement teardown runs after the replacement transition", "[sip_re
     context.endpt_ = pool.endpoint();
     CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
-    auto* old_session = manager.create_session("old-call", &context, EngineStores{}, ioc.get_executor(), &request);
+    auto* old_session = manager.create_session("old-call", &context, EngineStores{}, ioc.get_executor(), &request, {});
 
     SECTION("early UAS old session remains active") {
         CallSessionTestAccess::negotiate(*old_session);
@@ -500,8 +500,13 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
     REQUIRE(route);
     CHECK(route->id == "alice-source");
     CHECK(route->max_calls.value_ == 1);
-    auto* session =
-        manager.create_session("source-user-route", &context, stores, ioc.get_executor(), &request, std::move(route));
+    auto* session = manager.create_session(
+        "source-user-route",
+        &context,
+        stores,
+        ioc.get_executor(),
+        &request,
+        CallAdmission{.selected_route_ = std::move(route), .caller_aor_ = std::nullopt});
 
     session->setup_actions().begin_setup();
     const auto resolution = session->setup_actions().resolve_route();
@@ -557,9 +562,12 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
         stores,
         ioc.get_executor(),
         &request,
-        SipRequestActionsTestAccess::select_route(
-            SipRequestActions(&context, &manager, stores, ioc.get_executor()),
-            &request));
+        CallAdmission{
+            .selected_route_ = SipRequestActionsTestAccess::select_route(
+                SipRequestActions(&context, &manager, stores, ioc.get_executor()),
+                &request),
+            .caller_aor_ = std::nullopt,
+        });
 
     session->setup_actions().begin_setup();
     const auto first = session->setup_actions().resolve_route(0);
@@ -612,9 +620,12 @@ TEST_CASE("SetupActions applies route user rewrites only to outbound requests", 
             stores,
             ioc.get_executor(),
             &request,
-            SipRequestActionsTestAccess::select_route(
-                SipRequestActions(&context, &manager, stores, ioc.get_executor()),
-                &request));
+            CallAdmission{
+                .selected_route_ = SipRequestActionsTestAccess::select_route(
+                    SipRequestActions(&context, &manager, stores, ioc.get_executor()),
+                    &request),
+                .caller_aor_ = std::nullopt,
+            });
 
         session->setup_actions().begin_setup();
         const auto resolution = session->setup_actions().resolve_route();
@@ -688,9 +699,12 @@ TEST_CASE("SetupActions resolves a registered route target through its live bind
         stores,
         ioc.get_executor(),
         &request,
-        SipRequestActionsTestAccess::select_route(
-            SipRequestActions(&context, &manager, stores, ioc.get_executor()),
-            &request));
+        CallAdmission{
+            .selected_route_ = SipRequestActionsTestAccess::select_route(
+                SipRequestActions(&context, &manager, stores, ioc.get_executor()),
+                &request),
+            .caller_aor_ = std::nullopt,
+        });
 
     session->setup_actions().begin_setup();
     const auto resolution = session->setup_actions().resolve_route();
@@ -735,9 +749,12 @@ TEST_CASE("SetupActions fails registered route targets without a live binding", 
         stores,
         ioc.get_executor(),
         &request,
-        SipRequestActionsTestAccess::select_route(
-            SipRequestActions(&context, &manager, stores, ioc.get_executor()),
-            &request));
+        CallAdmission{
+            .selected_route_ = SipRequestActionsTestAccess::select_route(
+                SipRequestActions(&context, &manager, stores, ioc.get_executor()),
+                &request),
+            .caller_aor_ = std::nullopt,
+        });
 
     session->setup_actions().begin_setup();
     const auto missing_resolution = session->setup_actions().resolve_route();
@@ -805,9 +822,12 @@ TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][
         stores,
         ioc.get_executor(),
         &request,
-        SipRequestActionsTestAccess::select_route(
-            SipRequestActions(&context, &manager, stores, ioc.get_executor()),
-            &request));
+        CallAdmission{
+            .selected_route_ = SipRequestActionsTestAccess::select_route(
+                SipRequestActions(&context, &manager, stores, ioc.get_executor()),
+                &request),
+            .caller_aor_ = std::nullopt,
+        });
     session->setup_sm().process_event(Setup::Requested{});
     REQUIRE(session->setup_sm().is_done());
     REQUIRE_FALSE(session->setup_sm().is_established());
@@ -849,7 +869,8 @@ TEST_CASE("CallSession releases a leg's mod_data slot on destruction", "[call_se
         &context,
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
-        &request);
+        &request,
+        {});
     session->set_inv_caller(&caller_inv);
     session->set_inv_callee(&callee_inv);
     REQUIRE(caller_inv.mod_data[0] == session);
@@ -897,7 +918,8 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
         &context,
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
-        &request);
+        &request,
+        {});
     session->set_inv_caller(&caller_inv);
     session->set_inv_callee(&old_callee_inv);
     session->leg(Leg::kCallee).disconnected_ = true;
@@ -959,7 +981,8 @@ TEST_CASE("CallSession invalidates replaced outbound attempt generations", "[cal
         &context,
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
-        &request);
+        &request,
+        {});
 
     using namespace std::chrono_literals;
 
@@ -997,7 +1020,8 @@ TEST_CASE("CallSession reports only active outbound attempt deadlines", "[call_s
         &context,
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
-        &request);
+        &request,
+        {});
 
     using namespace std::chrono_literals;
     const pj_time_val no_wait{};
@@ -1046,7 +1070,8 @@ TEST_CASE("CallSession pauses RTP inactivity during hold and restarts it on resu
         &context,
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
-        &request);
+        &request,
+        {});
 
     using namespace std::chrono_literals;
     constexpr auto timeout = 60s;
@@ -1106,7 +1131,8 @@ TEST_CASE("CallSession tracks consecutive hold periods and cancels expiry on ter
         &context,
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
-        &request);
+        &request,
+        {});
 
     using namespace std::chrono_literals;
     auto& hold_started_at = CallSessionTestAccess::hold_started_at(*session);
@@ -1183,7 +1209,7 @@ TEST_CASE("CallSession reports media-peer changes before answer", "[call_session
     context.call_events_ = &events;
     CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
-    auto* session = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request);
+    auto* session = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request, {});
 
     session->report_media_peer("call-b");
     REQUIRE(events.updates_.size() == 1);
@@ -1214,8 +1240,8 @@ TEST_CASE("CallManager links reciprocal media peers", "[call_manager][call_event
     context.call_events_ = &events;
     CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
-    auto* first = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request);
-    auto* second = manager.create_session("call-b", &context, EngineStores{}, ioc.get_executor(), &request);
+    auto* first = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request, {});
+    auto* second = manager.create_session("call-b", &context, EngineStores{}, ioc.get_executor(), &request, {});
 
     first->report_call_answered();
     second->report_call_answered();
