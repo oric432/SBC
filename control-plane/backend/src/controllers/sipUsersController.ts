@@ -16,20 +16,29 @@ import { broadcastSnapshot } from '../ws/engineChannel';
 const computeHa1 = (username: string, realm: string, password: string): string =>
   createHash('md5').update(`${username}:${realm}:${password}`).digest('hex');
 
-type SipUserRow = { id: number; username: string; realm: string; ha1: string; enabled: boolean };
+type SipUserRow = typeof sipUsers.$inferSelect;
 
 const toPublicUser = (row: SipUserRow): SipUserPublic => ({
   id: row.id,
   username: row.username,
   realm: row.realm,
   enabled: row.enabled,
+  ...(row.maxCalls === null ? {} : { max_calls: row.maxCalls }),
 });
 
 // Shared by the engine websocket channel (ws/engineChannel.ts), which is the
 // only thing that ever sees ha1 outside this module.
 export const getUsersSnapshot = async (): Promise<SipUserSnapshot> => {
   const rows = await db.select().from(sipUsers);
-  return { users: rows.map((row) => ({ username: row.username, realm: row.realm, ha1: row.ha1, enabled: row.enabled })) };
+  return {
+    users: rows.map((row) => ({
+      username: row.username,
+      realm: row.realm,
+      ha1: row.ha1,
+      enabled: row.enabled,
+      ...(row.maxCalls === null ? {} : { max_calls: row.maxCalls }),
+    })),
+  };
 };
 
 export const getSipUsers = async (_req: Request, res: Response) => {
@@ -38,10 +47,10 @@ export const getSipUsers = async (_req: Request, res: Response) => {
 };
 
 export const createSipUser = async (req: Request, res: Response) => {
-  const { username, realm, password, enabled } = req.body;
+  const { username, realm, password, enabled, max_calls } = req.body;
   const ha1 = computeHa1(username, realm, password);
 
-  const [created] = await db.insert(sipUsers).values({ username, realm, ha1, enabled }).returning();
+  const [created] = await db.insert(sipUsers).values({ username, realm, ha1, enabled, maxCalls: max_calls }).returning();
 
   logger.info(`SIP user created: ${username}@${realm}`);
   void broadcastSnapshot();
@@ -51,7 +60,7 @@ export const createSipUser = async (req: Request, res: Response) => {
 
 export const updateSipUser = async (req: Request, res: Response) => {
   const id = Number(req.params.id);
-  const { password, enabled } = req.body;
+  const { password, enabled, max_calls } = req.body;
 
   const [current] = await db.select().from(sipUsers).where(eq(sipUsers.id, id));
   if (!current) {
@@ -63,6 +72,7 @@ export const updateSipUser = async (req: Request, res: Response) => {
     .set({
       ha1: password ? computeHa1(current.username, current.realm, password) : current.ha1,
       enabled: enabled ?? current.enabled,
+      maxCalls: max_calls === undefined ? current.maxCalls : max_calls,
     })
     .where(eq(sipUsers.id, id))
     .returning();
