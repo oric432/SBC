@@ -148,4 +148,58 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
   }
   migrate();
   assert.deepEqual((await readMigrationHistory()).rows, migrationHistory);
+
+  await t.test('fresh db:push schema enters migration tracking without changing data', async () => {
+    await client.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public; DROP SCHEMA drizzle CASCADE');
+    execFileSync(process.execPath, ['node_modules/drizzle-kit/bin.cjs', 'push', '--force'], {
+      env: { ...process.env, DATABASE_URL: connectionString.href },
+      stdio: 'pipe',
+    });
+    await client.query(`
+      INSERT INTO route_tables VALUES ('default', 9);
+      INSERT INTO route_rules (id, table_id, priority, action, dest_pattern, source_cidr, max_calls)
+        VALUES ('pushed', 'default', 1, 'reject', '*', '{}', 7);
+      INSERT INTO sip_users (username, realm, ha1, max_calls)
+        VALUES ('bob', 'example.test', 'existing-ha1', 3);
+    `);
+    const readData = async () => ({
+      rules: (await client.query('SELECT * FROM route_rules')).rows,
+      users: (await client.query('SELECT * FROM sip_users')).rows,
+      versions: await readVersions(),
+    });
+    const before = await readData();
+
+    // Extra columns and malformed cap definitions must still fail without recording history.
+    await client.query('ALTER TABLE route_rules ALTER COLUMN max_calls DROP NOT NULL');
+    assert.throws(migrate, (error) => /columns differ/.test(error.stderr.toString()));
+    await client.query('ALTER TABLE route_rules ALTER COLUMN max_calls SET NOT NULL');
+    await client.query('ALTER TABLE sip_users ALTER COLUMN max_calls SET DEFAULT 1');
+    assert.throws(migrate, (error) => /sip_users max_calls differs/.test(error.stderr.toString()));
+    await client.query('ALTER TABLE sip_users ALTER COLUMN max_calls SET DEFAULT 0');
+    await client.query('ALTER TABLE route_rules ADD COLUMN unexpected text');
+    assert.throws(migrate, (error) => /columns differ/.test(error.stderr.toString()));
+    await client.query('ALTER TABLE route_rules DROP COLUMN unexpected');
+    assert.equal((await client.query("SELECT to_regclass('drizzle.__drizzle_migrations') AS history")).rows[0].history, null);
+
+    migrate();
+    const history = (await readMigrationHistory()).rows;
+    assert.deepEqual(history, migrationHistory);
+    assert.deepEqual(await readData(), before);
+    migrate();
+    assert.deepEqual((await readMigrationHistory()).rows, history);
+    assert.deepEqual(await readData(), before);
+    assert.equal((await client.query("SELECT to_regclass('public.route_rules_legacy') AS archive")).rows[0].archive, null);
+
+    // The original, untracked v2 layout must still receive the cap migration normally.
+    await client.query(`
+      DROP SCHEMA drizzle CASCADE;
+      ALTER TABLE route_rules DROP COLUMN max_calls;
+      ALTER TABLE sip_users DROP COLUMN max_calls;
+    `);
+    migrate();
+    assert.deepEqual((await readMigrationHistory()).rows, history);
+    assert.equal((await client.query('SELECT max_calls FROM route_rules')).rows[0].max_calls, 0);
+    assert.equal((await client.query('SELECT max_calls FROM sip_users')).rows[0].max_calls, 0);
+  });
+
 });
