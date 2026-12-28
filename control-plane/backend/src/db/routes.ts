@@ -14,6 +14,7 @@ export const ruleById = (id: string) => and(eq(routeRules.tableId, DEFAULT_TABLE
 
 export const ruleValues = (rule: SipRouteRule) => ({
   priority: rule.priority,
+  maxCalls: rule.max_calls ?? 0,
   action: rule.action,
   destPattern: rule.match.dest_pattern,
   sourceCidr: rule.match.source_cidr,
