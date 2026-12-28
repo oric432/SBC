@@ -232,6 +232,15 @@ Negative numbers, fractions, strings, and `null` are invalid. Creating a record 
 Full `routes_snapshot` and `users_snapshot` payloads include positive caps and omit
 `max_calls` for unlimited records, including older records with no cap.
 
+The backend intentionally supports a smaller range than the engine's 64-bit
+`std::size_t` contract (`0` to `18446744073709551615`). Its maximum of `2147483647`
+is sufficient for concurrent-call limits and fits both PostgreSQL `integer` and
+JavaScript's exact integer range. Values above this backend maximum are rejected
+by API validation, even though the engine can represent them. Every cap accepted
+by the backend is valid for the engine; the backend does not need to expose the
+engine's entire numeric range. This keeps storage and JSON handling simple without
+requiring `bigint` or lossless JSON parsing and serialization.
+
 Route `PUT /:id` replaces the whole rule: omitting `max_calls` clears the previous cap
 to unlimited. The `rule` object in `PATCH /:id/swap` has the same replacement semantics
 for the source rule; the target rule keeps its cap when its priority changes.
