@@ -1,7 +1,11 @@
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { routeRuleSchema, swapRouteBodySchema } = require('../dist/schemas/routesSchemas');
-const { sipUserBodySchema, sipUserUpdateBodySchema } = require('../dist/schemas/sipUsersSchemas');
+import type { ZodType } from 'zod';
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { routeRuleSchema, swapRouteBodySchema } from '../src/schemas/routesSchemas';
+import { sipUserBodySchema, sipUserUpdateBodySchema } from '../src/schemas/sipUsersSchemas';
+
+type CapBody = { rule?: CapBody; max_calls?: unknown; [key: string]: unknown };
 
 const rule = {
   id: 'office',
@@ -9,26 +13,31 @@ const rule = {
   match: { dest_pattern: '100', source_cidr: [] },
   rewrite: {},
 };
-const cases = [
+const cases: [string, ZodType, CapBody][] = [
   ['route rule', routeRuleSchema, { ...rule, action: 'route', targets: [{ kind: 'sip', address: 'pbx', port: 5060 }] }],
   ['reject rule', routeRuleSchema, { ...rule, action: 'reject', targets: [] }],
   ['SIP user creation', sipUserBodySchema, { username: 'alice', realm: 'example.test', password: 'secret' }],
   ['SIP user partial update', sipUserUpdateBodySchema, {}],
 ];
 for (const action of ['route', 'reject']) {
-  const { id, priority, ...swapRule } = rule;
+  const swapRule = { match: rule.match, rewrite: rule.rewrite };
   cases.push([
     `${action} swap`,
     swapRouteBodySchema,
-    { target_id: 'backup', rule: { ...swapRule, action, targets: action === 'route' ? [{ kind: 'sip', address: 'pbx', port: 5060 }] : [] } },
+    {
+      target_id: 'backup',
+      rule: { ...swapRule, action, targets: action === 'route' ? [{ kind: 'sip', address: 'pbx', port: 5060 }] : [] },
+    },
   ]);
 }
 
 for (const [name, schema, body] of cases) {
-  const withCap = (value) => body.rule
-    ? { ...body, rule: { ...body.rule, max_calls: value } }
-    : { ...body, max_calls: value };
-  const capFields = (parsed) => parsed.rule ?? parsed;
+  const withCap = (value: unknown) =>
+    body.rule ? { ...body, rule: { ...body.rule, max_calls: value } } : { ...body, max_calls: value };
+  const capFields = (parsed: unknown): CapBody => {
+    const body = parsed as CapBody;
+    return body.rule ?? body;
+  };
 
   test(`${name}: omission preserves absence of max_calls`, () => {
     assert.equal(Object.hasOwn(capFields(schema.parse(body)), 'max_calls'), false);

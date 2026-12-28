@@ -75,7 +75,9 @@ npm start
 
 The migration regression test requires a PostgreSQL role with `CREATEDB`. Point
 `SBC_TEST_DATABASE_URL` at an existing database on a development PostgreSQL server.
-`npm test` builds the backend, creates a fresh test database, and drops it after the test.
+`npm test` compiles the backend and TypeScript tests, runs the backend tests, then runs the simulator tests.
+Database-backed tests each create an isolated database and drop it afterward. Use `npm run backend:test`
+to run only the tests in `tests/`; compiled tests are written to `dist/test-build/`.
 
 ```bash
 SBC_TEST_DATABASE_URL=postgresql://sbc:sbc@localhost:5432/postgres npm test
@@ -262,5 +264,6 @@ engine-channel websocket delivery. Run them against a development Postgres role 
 SBC_TEST_DATABASE_URL=postgresql://sbc:sbc@localhost:5432/postgres npm test
 npm run lint
 # Run migration and websocket checks directly after building:
-SBC_TEST_DATABASE_URL=postgresql://sbc:sbc@localhost:5432/postgres node --test tests/upgradeLegacyRoutes.cjs tests/engineCallCaps.cjs
+npm run build && npx tsc -p tests/tsconfig.json
+SBC_TEST_DATABASE_URL=postgresql://sbc:sbc@localhost:5432/postgres node --test dist/test-build/tests/upgradeLegacyRoutes.js dist/test-build/tests/engineCallCaps.js
 ```

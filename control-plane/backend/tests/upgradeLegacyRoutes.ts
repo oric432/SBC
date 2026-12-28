@@ -1,7 +1,13 @@
-const { createTestDatabase } = require('./helpers/database.cjs');
-const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
-const { test } = require('node:test');
+import { createTestDatabase } from './helpers/database';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { test } from 'node:test';
+
+function migrationError(error: unknown): string {
+  assert.ok(error instanceof Error);
+  assert.ok('stderr' in error);
+  return String(error.stderr);
+}
 
 test('legacy routing migration rolls back, backfills, and safely reruns', async (t) => {
   const { connection: client, connectionString, pushSchema } = await createTestDatabase(t, { pushSchema: false });
@@ -44,11 +50,13 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
     `);
   const readLegacyRules = () => client.query('SELECT * FROM public.route_rules ORDER BY id');
   const readVersions = async () =>
-    (await client.query('SELECT version FROM public.route_tables ORDER BY table_id')).rows.map(({ version }) => version);
+    (await client.query('SELECT version FROM public.route_tables ORDER BY table_id')).rows.map(
+      ({ version }) => version,
+    );
   const legacyRows = (await readLegacyRules()).rows;
 
   assert.throws(migrate, (error) => {
-    const message = error.stderr.toString();
+    const message = migrationError(error);
     assert.match(message, /no extractable SIP user: \{6\}/);
     assert.match(message, /SIP user starts with _: \{4\}/);
     assert.match(message, /distinct same-table URIs share a SIP user: \{2,5\}/);
@@ -67,9 +75,13 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
     client.query('SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id');
   assert.deepEqual((await readMigrationHistory()).rows, []);
 
-  await client.query("UPDATE route_rules SET uri = 'sips:*@example.test' WHERE id = 4");
+  await client.query(`
+      UPDATE route_rules SET uri = 'sips:*@example.test' WHERE id = 4
+    `);
   await client.query('UPDATE route_rules SET uri = (SELECT uri FROM route_rules WHERE id = 2) WHERE id = 5');
-  await client.query("UPDATE route_rules SET uri = 'sip:Escaped@example.test' WHERE id = 6");
+  await client.query(`
+      UPDATE route_rules SET uri = 'sip:Escaped@example.test' WHERE id = 6
+    `);
   migrate();
   const migrationHistory = (await readMigrationHistory()).rows;
   assert.equal(migrationHistory.length, 3);
@@ -115,10 +127,29 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
   assert.ok((await client.query('SELECT max_calls FROM route_rules')).rows.every((row) => row.max_calls === 0));
   for (const table of ['route_rules', 'sip_users']) {
     for (const cap of [0, 1, 2147483647]) {
-      await client.query(`UPDATE ${table} SET max_calls = $1`, [cap]);
-      assert.ok((await client.query(`SELECT max_calls FROM ${table}`)).rows.every((row) => row.max_calls === cap));
+      await client.query(
+        `
+      UPDATE ${table} SET max_calls = $1
+    `,
+        [cap],
+      );
+      assert.ok(
+        (
+          await client.query(`
+      SELECT max_calls FROM ${table}
+    `)
+        ).rows.every((row) => row.max_calls === cap),
+      );
     }
-    await assert.rejects(client.query(`UPDATE ${table} SET max_calls = $1`, [null]), { code: '23502' });
+    await assert.rejects(
+      client.query(
+        `
+      UPDATE ${table} SET max_calls = $1
+    `,
+        [null],
+      ),
+      { code: '23502' },
+    );
   }
   migrate();
   assert.deepEqual((await readMigrationHistory()).rows, migrationHistory);
@@ -142,15 +173,22 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
 
     // Extra columns and malformed cap definitions must still fail without recording history.
     await client.query('ALTER TABLE route_rules ALTER COLUMN max_calls DROP NOT NULL');
-    assert.throws(migrate, (error) => /columns differ/.test(error.stderr.toString()));
+    assert.throws(migrate, (error) => /columns differ/.test(migrationError(error)));
     await client.query('ALTER TABLE route_rules ALTER COLUMN max_calls SET NOT NULL');
     await client.query('ALTER TABLE sip_users ALTER COLUMN max_calls SET DEFAULT 1');
-    assert.throws(migrate, (error) => /sip_users max_calls differs/.test(error.stderr.toString()));
+    assert.throws(migrate, (error) => /sip_users max_calls differs/.test(migrationError(error)));
     await client.query('ALTER TABLE sip_users ALTER COLUMN max_calls SET DEFAULT 0');
     await client.query('ALTER TABLE route_rules ADD COLUMN unexpected text');
-    assert.throws(migrate, (error) => /columns differ/.test(error.stderr.toString()));
+    assert.throws(migrate, (error) => /columns differ/.test(migrationError(error)));
     await client.query('ALTER TABLE route_rules DROP COLUMN unexpected');
-    assert.equal((await client.query("SELECT to_regclass('drizzle.__drizzle_migrations') AS history")).rows[0].history, null);
+    assert.equal(
+      (
+        await client.query(`
+      SELECT to_regclass('drizzle.__drizzle_migrations') AS history
+    `)
+      ).rows[0].history,
+      null,
+    );
 
     migrate();
     const history = (await readMigrationHistory()).rows;
@@ -159,7 +197,14 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
     migrate();
     assert.deepEqual((await readMigrationHistory()).rows, history);
     assert.deepEqual(await readData(), before);
-    assert.equal((await client.query("SELECT to_regclass('public.route_rules_legacy') AS archive")).rows[0].archive, null);
+    assert.equal(
+      (
+        await client.query(`
+      SELECT to_regclass('public.route_rules_legacy') AS archive
+    `)
+      ).rows[0].archive,
+      null,
+    );
 
     // The original, untracked v2 layout must still receive the cap migration normally.
     await client.query(`
@@ -172,5 +217,4 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
     assert.equal((await client.query('SELECT max_calls FROM route_rules')).rows[0].max_calls, 0);
     assert.equal((await client.query('SELECT max_calls FROM sip_users')).rows[0].max_calls, 0);
   });
-
 });

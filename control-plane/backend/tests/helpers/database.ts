@@ -1,19 +1,25 @@
-const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
-const { Client, Pool } = require('pg');
+import type { TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { Client, Pool } from 'pg';
 
-async function createTestDatabase(t, { pushSchema = true, pooled = false } = {}) {
+interface DatabaseOptions {
+  pushSchema?: boolean;
+  pooled?: boolean;
+}
+
+export async function createTestDatabase(t: TestContext, { pushSchema = true, pooled = false }: DatabaseOptions = {}) {
   assert.ok(process.env.SBC_TEST_DATABASE_URL, 'Set SBC_TEST_DATABASE_URL to a Postgres URL with CREATEDB access');
   const url = new URL(process.env.SBC_TEST_DATABASE_URL);
   const admin = new Client({ connectionString: url.href });
   const database = `sbc_test_${randomUUID().replaceAll('-', '')}`;
   let created = false;
-  let connection;
+  const resources: { connection?: Client | Pool } = {};
   // Register before setup so a failed connection or schema push is cleaned up too.
   t.after(async () => {
     try {
-      await connection?.end();
+      await resources.connection?.end();
     } finally {
       try {
         if (created) await admin.query(`DROP DATABASE "${database}"`);
@@ -30,14 +36,15 @@ async function createTestDatabase(t, { pushSchema = true, pooled = false } = {})
   url.searchParams.delete('dbname');
   url.searchParams.delete('database');
   const connectionString = url.href;
-  const push = () => execFileSync(process.execPath, ['node_modules/drizzle-kit/bin.cjs', 'push', '--force'], {
-    env: { ...process.env, DATABASE_URL: connectionString },
-    stdio: 'pipe',
-  });
+  const push = () =>
+    execFileSync(process.execPath, ['node_modules/drizzle-kit/bin.cjs', 'push', '--force'], {
+      env: { ...process.env, DATABASE_URL: connectionString },
+      stdio: 'pipe',
+    });
   if (pushSchema) push();
-  connection = pooled ? new Pool({ connectionString }) : new Client({ connectionString });
-  if (!pooled) await connection.connect();
+  const connection = (resources.connection = pooled
+    ? new Pool({ connectionString })
+    : new Client({ connectionString }));
+  if (connection instanceof Client) await connection.connect();
   return { connection, connectionString, pushSchema: push };
 }
-
-module.exports = { createTestDatabase };
