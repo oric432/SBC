@@ -36,8 +36,7 @@ std::optional<Protocols::SipUser> UsersStore::find(const std::string& username, 
     return user != nullptr ? std::optional{*user} : std::nullopt;
 }
 
-std::optional<Protocols::MaxCalls> UsersStore::find_call_limit(const std::string& username, const std::string& realm)
-    const {
+std::optional<std::size_t> UsersStore::find_call_limit(const std::string& username, const std::string& realm) const {
     const std::shared_lock lock(mutex_);
     const auto* user = find_locked({.username_ = username, .realm_ = realm});
     return user != nullptr ? std::optional{user->max_calls} : std::nullopt;

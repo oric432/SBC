@@ -53,9 +53,9 @@ for live SIP coverage.
 ## Scoped call caps
 
 Set `max_calls` on a routing rule or SIP user in the control-plane snapshot to limit concurrent
-calls for that rule or account. Omit it to leave that scope unlimited. A supplied value must
-be a positive integer. Setting `max_calls` to `0` rejects the update and keeps the last valid
-configuration. For the engine-wide `max_concurrent_calls` setting in `[sip]`, zero disables the limit.
+calls for that rule or account. Omit it or set it to `0` to leave that scope unlimited. Caps use `std::size_t`; a nonzero
+value must be at least `1`. Negative values are rejected. The engine-wide
+`max_concurrent_calls` setting in `[sip]` also defaults to `0` for unlimited calls.
 
 This entry in `routes_snapshot.routes` allows four calls across both targets combined.
 
@@ -138,7 +138,7 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 | `[sip]` | `invite_timeout_ms` | `32000` | How long to wait for a final response to an outbound INVITE before timing it out. |
 | `[sip]` | `rtp_inactivity_timeout_s` | `60` | Ends an established call after this many seconds without RTP from either leg; paused while media is held. `0` disables the check. |
 | `[sip]` | `max_hold_duration_s` | `0` | Ends an established call after this many consecutive seconds on hold, the hold timer is reset on hold / resume. `0` disables the limit. |
-| `[sip]` | `max_concurrent_calls` | `0` | Maximum number of concurrent calls across the engine. Non-positive values disable the limit. |
+| `[sip]` | `max_concurrent_calls` | `0` | Maximum number of concurrent calls across the engine. Zero disables the limit; negative values are rejected. |
 | `[control_plane]` | `ws_url` | `"ws://127.0.0.1:3001/ws/engine"` | WebSocket URL for route and SIP user snapshots. Plaintext `ws://` only -- TLS is out of scope for the whole engine today. |
 | `[control_plane]` | `connect_timeout_s` | `5` | Seconds to wait for each connect/handshake attempt before treating it as failed. |
 | `[control_plane]` | `retry_interval_s` | `5` | Seconds to wait between reconnect attempts. |

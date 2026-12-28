@@ -1,6 +1,7 @@
 // NOLINTBEGIN(bugprone-unchecked-optional-access)
 
 #include <format>
+#include <limits>
 #include <utility>
 #include <catch2/catch_test_macros.hpp>
 
@@ -154,19 +155,30 @@ TEST_CASE("Snapshot max_calls is optional and invalid pushes preserve active pol
     };
     const RouteQuery query{.destination_ = "123", .source_address_ = "192.0.2.2", .source_user_ = std::nullopt};
     REQUIRE(apply("", ""));
-    CHECK_FALSE(routes.decide(query).rule_.value().max_calls.value_.has_value());
-    CHECK_FALSE(users.find("alice", "sbc.local").value().max_calls.value_.has_value());
+    CHECK(routes.decide(query).rule_.value().max_calls == 0);
+    CHECK(users.find("alice", "sbc.local").value().max_calls == 0);
+
+    constexpr std::string_view kUnlimited = R"(, "max_calls": 0)";
+    REQUIRE(apply(kUnlimited, kUnlimited));
+    CHECK(routes.decide(query).rule_.value().max_calls == 0);
+    CHECK(users.find("alice", "sbc.local").value().max_calls == 0);
+
+    constexpr auto kLargestLimit = std::numeric_limits<std::size_t>::max();
+    const auto largest_field = std::format(R"(, "max_calls": {})", kLargestLimit);
+    REQUIRE(apply(largest_field, largest_field));
+    CHECK(routes.decide(query).rule_.value().max_calls == kLargestLimit);
+    CHECK(users.find("alice", "sbc.local").value().max_calls == kLargestLimit);
 
     constexpr std::string_view kLimit = R"(, "max_calls": 1)";
     REQUIRE(apply(kLimit, kLimit));
 
-    const auto* const invalid = GENERATE("0", "-1", "null", "true", "1.5", R"("1")");
+    const auto* const invalid = GENERATE("-1", "18446744073709551616", "null", "true", "1.5", R"("1")");
     CAPTURE(invalid);
     const auto invalid_field = std::format(R"(, "max_calls": {})", invalid);
     CHECK_FALSE(apply(invalid_field, ""));
     CHECK_FALSE(apply("", invalid_field));
-    CHECK(routes.decide(query).rule_.value().max_calls.value_ == 1);
-    CHECK(users.find("alice", "sbc.local").value().max_calls.value_ == 1);
+    CHECK(routes.decide(query).rule_.value().max_calls == 1);
+    CHECK(users.find("alice", "sbc.local").value().max_calls == 1);
 }
 
 TEST_CASE("parse_envelope parses a seq value beyond int32 range") {

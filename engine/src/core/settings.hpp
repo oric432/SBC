@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -84,7 +85,7 @@ struct SipSettings {
     // leg. Paused while either leg's media is held. Set to 0 to disable detection.
     int rtp_inactivity_timeout_s = SettingsDefaults::kRtpInactivityTimeoutSeconds;
     int max_hold_duration_s = SettingsDefaults::kMaxHoldDurationSeconds;
-    int max_concurrent_calls = 0;
+    std::size_t max_concurrent_calls = 0;
     SipSourceRateLimitSettings source_rate_limit;
 };
 

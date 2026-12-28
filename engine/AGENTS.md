@@ -92,7 +92,7 @@ After making any code changes, you MUST complete the following checklist before 
 
 - Change route rules, snapshots, and updates in [sip_routes.hpp](src/protocols/sip_routes.hpp)
   and SIP users and their snapshots in [sip_registrar.hpp](src/protocols/sip_registrar.hpp).
-  Both use [max_calls.hpp](src/protocols/max_calls.hpp) for the optional call cap.
+  Both store call caps directly as `std::size_t`, with zero meaning unlimited.
 - From the repository root, run `(cd engine && just generate-schemas)` to build the generator,
   then `./engine/build/tools/schema_generator` to update the checked-in schemas. The Just
   recipe runs the generator from `engine/build`, and output paths are relative to the working

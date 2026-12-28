@@ -1,13 +1,13 @@
 // clang-format off
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
 #include <glaze/glaze.hpp>
 #include "api.hpp"
-#include "max_calls.hpp"
 #include "supported_codecs.hpp"
 
 // NOLINTBEGIN(readability-identifier-naming)
@@ -77,7 +77,7 @@ struct SipRouteRule {
     int priority{};
     std::vector<SipRouteTarget> targets;
     SipRouteRewrite rewrite{};
-    MaxCalls max_calls{};
+    std::size_t max_calls{};
 
     struct glaze_json_schema {
         glz::schema id{.description = "Stable, immutable identifier for this route rule"};
@@ -87,8 +87,9 @@ struct SipRouteRule {
         glz::schema targets{.description = "Ordered route targets; one to five entries"};
         glz::schema rewrite{.description = "Dialed-number rewriting configuration"};
         glz::schema max_calls{
-            .description = "Maximum concurrent calls across all targets in this rule. Supply a positive integer or omit for unlimited.",
-            .minimum = 1,
+            .description = "Maximum concurrent calls across all targets in this rule. Zero or omission means unlimited.",
+            .defaultValue = 0,
+            .minimum = 0,
         };
     };
 };
@@ -143,6 +144,10 @@ struct glz::meta<SbcEngine::Protocols::SipRouteAction> {
 };
 
 template <>
-struct glz::meta<SbcEngine::Protocols::SipRouteRule> : SbcEngine::Protocols::MaxCallsObjectMetadata {};
+struct glz::meta<SbcEngine::Protocols::SipRouteRule> {
+    static constexpr bool requires_key(std::string_view key, bool is_nullable) {
+        return key != "max_calls" && !is_nullable;
+    }
+};
 
 // NOLINTEND(readability-identifier-naming)

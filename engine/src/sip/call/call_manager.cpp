@@ -16,12 +16,12 @@ namespace {
 bool has_scope_capacity(
     const std::unordered_map<std::string, std::size_t>& counts,
     const std::string& key,
-    const Protocols::MaxCalls& limit) {
-    if (!limit.value_) {
+    std::size_t limit) {
+    if (limit == 0) {
         return true;
     }
     const auto count = counts.find(key);
-    return count == counts.end() || std::cmp_less(count->second, *limit.value_);
+    return count == counts.end() || count->second < limit;
 }
 
 void release_slot(std::unordered_map<std::string, std::size_t>& counts, const std::string& key) {
@@ -46,14 +46,14 @@ std::size_t CallManager::concurrent_call_count() const {
 }
 
 bool CallManager::has_capacity() const {
-    return max_concurrent_calls_ <= 0 || std::cmp_less(concurrent_call_count(), max_concurrent_calls_);
+    return max_concurrent_calls_ == 0 || concurrent_call_count() < max_concurrent_calls_;
 }
 
-bool CallManager::has_rule_capacity(const std::string& rule_id, const Protocols::MaxCalls& limit) const {
+bool CallManager::has_rule_capacity(const std::string& rule_id, std::size_t limit) const {
     return has_scope_capacity(active_calls_by_rule_, rule_id, limit);
 }
 
-bool CallManager::has_user_capacity(const std::string& aor, const Protocols::MaxCalls& limit) const {
+bool CallManager::has_user_capacity(const std::string& aor, std::size_t limit) const {
     return has_scope_capacity(active_calls_by_aor_, aor, limit);
 }
 

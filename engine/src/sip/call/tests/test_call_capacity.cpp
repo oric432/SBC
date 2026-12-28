@@ -1,10 +1,14 @@
 #include <chrono>
 #include <format>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <glaze/toml/read.hpp>
+
+#include "core/settings.hpp"
 
 #include "call_session_test_access.hpp"
 #include "ingress_test.hpp"
@@ -33,7 +37,8 @@ struct CallCapacityTest : IngressTest {
     }
 
     void configure_routes(
-        std::optional<int> limit = std::nullopt,
+        // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) -- Cap and destination port configure separate scopes.
+        std::size_t limit = 0,
         int failover_port = 0,
         std::optional<std::string> source_user = std::nullopt) {
         const Protocols::SipRouteTarget target{
@@ -47,7 +52,7 @@ struct CallCapacityTest : IngressTest {
             .match = {.dest_pattern = "123", .source_cidr = {}, .source_user = std::move(source_user)},
             .action = Protocols::SipRouteAction::kRoute,
             .targets = {target},
-            .max_calls = {.value_ = limit},
+            .max_calls = limit,
         };
         if (failover_port > 0) {
             auto successor = target;
@@ -73,12 +78,12 @@ struct CallCapacityTest : IngressTest {
                   .match = {.dest_pattern = "456", .source_cidr = {}, .source_user = std::nullopt},
                   .action = Protocols::SipRouteAction::kRoute,
                   .targets = {target},
-                  .max_calls = {.value_ = 1}}}}));
+                  .max_calls = 1}}}));
     }
 
     static Protocols::SipUser
-    account(std::string username = "bob", std::string realm = "example.com", std::optional<int> limit = 1) {
-        return {.username = std::move(username), .realm = std::move(realm), .ha1 = {}, .max_calls = {.value_ = limit}};
+    account(std::string username = "bob", std::string realm = "example.com", std::size_t limit = 1) {
+        return {.username = std::move(username), .realm = std::move(realm), .ha1 = {}, .max_calls = limit};
     }
 
     static Binding contact(const boost::asio::ip::udp::socket& sender) {
@@ -463,7 +468,7 @@ TEST_CASE_METHOD(CallCapacityTest, "Live route cap changes count calls already i
 TEST_CASE_METHOD(CallCapacityTest, "A username containing @ selects the capped source rule", "[sip][capacity]") {
     constexpr auto kAor = "alice@sales@example.com";
     configure_routes(1, 0, "alice@sales");
-    users_.set_snapshot({.users = {account("alice@sales", "example.com", std::nullopt)}});
+    users_.set_snapshot({.users = {account("alice@sales", "example.com", 0)}});
     bind(kAor, contact(caller_));
 
     admit_call("first");
@@ -507,17 +512,16 @@ TEST_CASE_METHOD(CallCapacityTest, "Call limits follow enabled accounts across s
     disabled.enabled = false;
     auto bob = account();
     bob.ha1 = "first";
-    users_.set_snapshot(
-        {.users = {disabled, bob, account("bob", "example.com", 3), account("bob", "other", std::nullopt)}});
+    users_.set_snapshot({.users = {disabled, bob, account("bob", "example.com", 3), account("bob", "other", 0)}});
 
     CHECK_FALSE(users_.find_call_limit("carol", "example.com"));
     CHECK_FALSE(users_.find_call_limit("Bob", "example.com"));
     const auto limited = users_.find_call_limit("bob", "example.com");
-    CHECK((limited && limited->value_ == 1));
+    CHECK((limited && *limited == 1));
     const auto user = users_.find("bob", "example.com");
     CHECK((user && user->ha1 == "first"));
     const auto unlimited = users_.find_call_limit("bob", "other");
-    CHECK((unlimited && !unlimited->value_));
+    CHECK((unlimited && *unlimited == 0));
 
     users_.set_snapshot({.users = {account("carol")}});
     CHECK_FALSE(users_.find_call_limit("bob", "example.com"));
@@ -548,16 +552,16 @@ TEST_CASE_METHOD(CallCapacityTest, "User capacity follows the shared-IP binding 
     bind(kBobAor, binding);
     const auto invite = admit_call("first");
     REQUIRE(invite.contains("sip:alice@127.0.0.1"));
-    const Protocols::MaxCalls limit{.value_ = 1};
-    CHECK_FALSE(manager_.has_user_capacity(kBobAor, limit));
-    CHECK(manager_.has_user_capacity("alice@127.0.0.1", limit));
+    constexpr std::size_t kLimit = 1;
+    CHECK_FALSE(manager_.has_user_capacity(kBobAor, kLimit));
+    CHECK(manager_.has_user_capacity("alice@127.0.0.1", kLimit));
     reject_call(caller_, "same-source");
 
     ++binding.cseq_;
     binding.refreshed_at_ += std::chrono::milliseconds(1);
     bind("carol@example.com", binding);
     admit_call("after-refresh");
-    CHECK_FALSE(manager_.has_user_capacity("carol@example.com", limit));
+    CHECK_FALSE(manager_.has_user_capacity("carol@example.com", kLimit));
 }
 
 TEST_CASE_METHOD(CallCapacityTest, "User capacity requires a live binding and an enabled account", "[sip][capacity]") {
@@ -596,7 +600,7 @@ TEST_CASE_METHOD(
     "Each call limit rejects independently without consuming capacity",
     "[sip][capacity]") {
     auto bob = account("bob", "example.com", 2);
-    std::optional<int> rule_limit = 2;
+    std::size_t rule_limit = 2;
     SECTION("global cap") {
         manager_.set_max_concurrent_calls(1);
     }
@@ -604,7 +608,7 @@ TEST_CASE_METHOD(
         rule_limit = 1;
     }
     SECTION("user cap") {
-        bob.max_calls.value_ = 1;
+        bob.max_calls = 1;
     }
 
     configure_routes(rule_limit);
@@ -640,7 +644,7 @@ TEST_CASE_METHOD(CallCapacityTest, "User slots survive registration changes unti
         bindings_.remove_all(kBobAor);
     }
 
-    CHECK_FALSE(manager_.has_user_capacity(kBobAor, {.value_ = 1}));
+    CHECK_FALSE(manager_.has_user_capacity(kBobAor, 1));
     send_dialog_request(caller_, answer, "BYE", 2);
     REQUIRE(receive_response(caller_).starts_with("SIP/2.0 200 "));
     const auto bye = receive_response(destination_);
@@ -654,7 +658,7 @@ TEST_CASE_METHOD(CallCapacityTest, "User slots survive registration changes unti
 }
 
 TEST_CASE_METHOD(CallCapacityTest, "Adding a user cap counts a call already in progress", "[sip][capacity]") {
-    users_.set_snapshot({.users = {account("bob", "example.com", std::nullopt)}});
+    users_.set_snapshot({.users = {account("bob", "example.com", 0)}});
     bind(kBobAor, contact(caller_));
     admit_call("first");
     users_.set_snapshot({.users = {account()}});
@@ -687,11 +691,10 @@ TEST_CASE("CallManager tracks capacity throughout the session lifecycle", "[call
         CHECK(manager.has_capacity() == (active < 2));
         CHECK(manager.has_rule_capacity(rule.id, {}));
         CHECK(manager.has_user_capacity(aor, {}));
-        for (const int limit : {1, 2}) {
-            const Protocols::MaxCalls cap{.value_ = limit};
+        for (const std::size_t limit : {1UZ, 2UZ}) {
             const bool available = std::cmp_less(active, limit);
-            CHECK(manager.has_rule_capacity(rule.id, cap) == available);
-            CHECK(manager.has_user_capacity(aor, cap) == available);
+            CHECK(manager.has_rule_capacity(rule.id, limit) == available);
+            CHECK(manager.has_user_capacity(aor, limit) == available);
         }
     };
 
@@ -726,6 +729,22 @@ TEST_CASE("CallManager tracks capacity throughout the session lifecycle", "[call
     manager.purge_scheduled();
 }
 
+TEST_CASE("Global call cap settings use unsigned size limits", "[capacity][settings]") {
+    SipSettings settings;
+    CHECK(settings.max_concurrent_calls == 0);
+    const auto limit = GENERATE(0UZ, 1UZ, std::numeric_limits<std::size_t>::max());
+    const auto toml = std::format("max_concurrent_calls = {}", limit);
+    REQUIRE_FALSE(glz::read_toml(settings, toml));
+    CHECK(settings.max_concurrent_calls == limit);
+}
+
+TEST_CASE("Global call cap settings reject invalid unsigned values", "[capacity][settings]") {
+    SipSettings settings;
+    const auto* const invalid = GENERATE("-1", "18446744073709551616", "1.5", "true", R"("1")");
+    const auto toml = std::format("max_concurrent_calls = {}", invalid);
+    CHECK(glz::read_toml(settings, toml));
+}
+
 TEST_CASE("CallManager supports unlimited capacity", "[call_manager][capacity]") {
     boost::asio::io_context ioc;
     const ScopedPool pool;
@@ -742,7 +761,7 @@ TEST_CASE("CallManager supports unlimited capacity", "[call_manager][capacity]")
     CHECK(manager.concurrent_call_count() == 3);
     manager.set_max_concurrent_calls(1);
     CHECK_FALSE(manager.has_capacity());
-    manager.set_max_concurrent_calls(-1);
+    manager.set_max_concurrent_calls(0);
     CHECK(manager.has_capacity());
 }
 

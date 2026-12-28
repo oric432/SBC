@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <functional>
 #include <optional>
 #include <shared_mutex>
@@ -31,9 +32,8 @@ public:
     [[nodiscard]] std::optional<Protocols::SipUser> find(const std::string& username, const std::string& realm) const;
 
     // An enabled unlimited account still owns a slot if a cap is added mid-call.
-    [[nodiscard]] std::optional<Protocols::MaxCalls> find_call_limit(
-        const std::string& username,
-        const std::string& realm) const;
+    [[nodiscard]] std::optional<std::size_t> find_call_limit(const std::string& username, const std::string& realm)
+        const;
 
 private:
     struct UserKey {

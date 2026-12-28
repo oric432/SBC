@@ -49,9 +49,10 @@
          "description": "Dialed-number and source matching conditions"
       },
       "max_calls": {
-         "$ref": "#/$defs/SbcEngine::Protocols::MaxCalls",
-         "description": "Maximum concurrent calls across all targets in this rule. Supply a positive integer or omit for unlimited.",
-         "minimum": 1
+         "$ref": "#/$defs/uint64_t",
+         "description": "Maximum concurrent calls across all targets in this rule. Zero or omission means unlimited.",
+         "default": 0,
+         "minimum": 0
       },
       "priority": {
          "$ref": "#/$defs/int32_t",
@@ -150,15 +151,15 @@
    },
    "additionalProperties": false,
    "$defs": {
-      "SbcEngine::Protocols::MaxCalls": {
-         "type": "integer",
-         "minimum": -2147483648,
-         "maximum": 2147483647
-      },
       "int32_t": {
          "type": "integer",
          "minimum": -2147483648,
          "maximum": 2147483647
+      },
+      "uint64_t": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 18446744073709551615
       }
    },
    "required": [

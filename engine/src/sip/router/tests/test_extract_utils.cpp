@@ -497,7 +497,7 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
     auto fallback = snapshot.routes.front();
     fallback.id = "fallback";
     fallback.match.source_user.reset();
-    snapshot.routes.front().max_calls.value_ = 1;
+    snapshot.routes.front().max_calls = 1;
     snapshot.routes.push_back(std::move(fallback));
     const auto now = std::chrono::steady_clock::now();
     REQUIRE(
@@ -519,7 +519,7 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
     const auto& route = session->selected_route();
     REQUIRE(route);
     CHECK(route->id == "alice-source");
-    CHECK(route->max_calls.value_ == 1);
+    CHECK(route->max_calls == 1);
 
     session->setup_actions().begin_setup();
     const auto resolution = session->setup_actions().resolve_route();

@@ -13,7 +13,6 @@
 #include <pjsip.h>
 #include <pjsip_ua.h>
 
-#include "protocols/max_calls.hpp"
 #include "sip/call/call_admission.hpp"
 #include "sip/engine_stores.hpp"
 
@@ -39,11 +38,9 @@ public:
 
     [[nodiscard]] std::size_t concurrent_call_count() const;
     [[nodiscard]] bool has_capacity() const;
-    [[nodiscard]] bool has_rule_capacity(const std::string& rule_id, const Protocols::MaxCalls& limit) const;
-    [[nodiscard]] bool has_user_capacity(const std::string& aor, const Protocols::MaxCalls& limit) const;
-    void set_max_concurrent_calls(int max_concurrent_calls) {
-        max_concurrent_calls_ = std::max(0, max_concurrent_calls);
-    }
+    [[nodiscard]] bool has_rule_capacity(const std::string& rule_id, std::size_t limit) const;
+    [[nodiscard]] bool has_user_capacity(const std::string& aor, std::size_t limit) const;
+    void set_max_concurrent_calls(std::size_t max_concurrent_calls) { max_concurrent_calls_ = max_concurrent_calls; }
 
     CallSession* create_session(
         const std::string& call_id,
@@ -106,7 +103,7 @@ private:
     std::vector<PendingReplacement> pending_replacements_;
     std::shared_ptr<RtpInactivityTimer> rtp_inactivity_timer_;
     int module_id_ = -1;
-    int max_concurrent_calls_ = 0;
+    std::size_t max_concurrent_calls_ = 0;
 };
 
 } // namespace SbcEngine
