@@ -72,7 +72,7 @@ export const updateSipUser = async (req: Request, res: Response) => {
     .set({
       ha1: password ? computeHa1(current.username, current.realm, password) : current.ha1,
       enabled: enabled ?? current.enabled,
-      maxCalls: max_calls === undefined ? current.maxCalls : max_calls,
+      ...(max_calls === undefined ? {} : { maxCalls: max_calls }),
     })
     .where(eq(sipUsers.id, id))
     .returning();
