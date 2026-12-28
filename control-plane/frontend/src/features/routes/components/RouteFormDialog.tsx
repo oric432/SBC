@@ -1,4 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import type { InputHTMLAttributes } from "react";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { v4 as uuid } from "uuid";
@@ -313,6 +314,10 @@ export function RouteFormDialog({
       | `targets.${number}.${"address" | "port" | "timeout"}`,
     label: string,
     description?: string,
+    inputProps?: Pick<
+      InputHTMLAttributes<HTMLInputElement>,
+      "type" | "min" | "max" | "step"
+    >,
   ) => (
     <FormField
       control={form.control}
@@ -323,10 +328,8 @@ export function RouteFormDialog({
           <FormControl>
             <Input
               {...field}
-              type={name === "maxCalls" ? "number" : "text"}
-              min={name === "maxCalls" ? 0 : undefined}
-              max={name === "maxCalls" ? MAX_CALLS : undefined}
-              step={name === "maxCalls" ? 1 : undefined}
+              type="text"
+              {...inputProps}
               className="font-mono"
               onChange={(event) => {
                 field.onChange(event);
@@ -368,6 +371,7 @@ export function RouteFormDialog({
               "maxCalls",
               "Maximum concurrent calls",
               "Limit concurrent calls for this rule. Leave blank or enter 0 for unlimited.",
+              { type: "number", min: 0, max: MAX_CALLS, step: 1 },
             )}
             <FormField
               control={form.control}
