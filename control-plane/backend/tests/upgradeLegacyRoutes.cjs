@@ -39,6 +39,16 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
 
   await client.query(`
       CREATE TABLE route_tables (table_id text PRIMARY KEY, version integer NOT NULL DEFAULT 1);
+      CREATE TABLE sip_users (
+        id serial PRIMARY KEY,
+        username text NOT NULL,
+        realm text NOT NULL,
+        ha1 text NOT NULL,
+        enabled boolean NOT NULL DEFAULT true,
+        UNIQUE (username, realm)
+      );
+      INSERT INTO sip_users (username, realm, ha1, enabled)
+        VALUES ('alice', 'example.test', 'existing-ha1', false);
       CREATE TABLE route_rules (
         id serial PRIMARY KEY,
         table_id text NOT NULL REFERENCES route_tables (table_id) ON DELETE CASCADE,
@@ -88,7 +98,7 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
   await client.query("UPDATE route_rules SET uri = 'sip:Escaped@example.test' WHERE id = 6");
   migrate();
   const migrationHistory = (await readMigrationHistory()).rows;
-  assert.equal(migrationHistory.length, 2);
+  assert.equal(migrationHistory.length, 3);
   assert.deepEqual(await readVersions(), [8, 4, 13]);
   migrate();
   assert.deepEqual((await readMigrationHistory()).rows, migrationHistory);
@@ -124,4 +134,18 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
     })),
   );
   assert.equal((await client.query('SELECT count(*)::int AS count FROM route_rules_legacy')).rows[0].count, 6);
+
+  assert.deepEqual((await client.query('SELECT * FROM sip_users')).rows, [
+    { id: 1, username: 'alice', realm: 'example.test', ha1: 'existing-ha1', enabled: false, max_calls: 0 },
+  ]);
+  assert.ok((await client.query('SELECT max_calls FROM route_rules')).rows.every((row) => row.max_calls === 0));
+  for (const table of ['route_rules', 'sip_users']) {
+    for (const cap of [0, 1, 2147483647]) {
+      await client.query(`UPDATE ${table} SET max_calls = $1`, [cap]);
+      assert.ok((await client.query(`SELECT max_calls FROM ${table}`)).rows.every((row) => row.max_calls === cap));
+    }
+    await assert.rejects(client.query(`UPDATE ${table} SET max_calls = $1`, [null]), { code: '23502' });
+  }
+  migrate();
+  assert.deepEqual((await readMigrationHistory()).rows, migrationHistory);
 });
