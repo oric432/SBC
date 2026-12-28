@@ -213,7 +213,7 @@ An empty table returns a snapshot such as the following.
 { "success": true, "data": { "schema_version": 2, "table_id": "default", "version": 12, "routes": [] } }
 ```
 
-The engine connects to `/ws/engine`. On connect and after a committed route write, the backend
+The engine connects to `/ws/engine`. On connect and after a committed route or SIP user write, the backend
 reads the current state and sends a `snapshot` message with `seq`, `routes_snapshot`, and
 `users_snapshot`. The `routes_snapshot` has the same shape as the GET response’s `data`.
 A REST success confirms the database commit. Websocket delivery runs asynchronously, and
@@ -222,3 +222,36 @@ reconnecting fetches the current full snapshot.
 Route updates on this channel use full v2 snapshots. Sending the shared `SipRouteUpdate` delta
 with `expected_version` would require a separate end-to-end change for engine delta application,
 version mismatch handling, and full-snapshot recovery.
+
+### Concurrent-call limits
+
+Route rules and SIP users accept optional `max_calls`: an integer from `0` to
+`2147483647`. Positive values configure a concurrent-call limit; `0` means unlimited.
+Negative numbers, fractions, strings, and `null` are invalid. Creating a record without
+`max_calls` stores `0`. Existing records upgraded by the migration default to unlimited.
+Full `routes_snapshot` and `users_snapshot` payloads include positive caps and omit
+`max_calls` for unlimited records, including older records with no cap.
+
+Route `PUT /:id` replaces the whole rule: omitting `max_calls` clears the previous cap
+to unlimited. The `rule` object in `PATCH /:id/swap` has the same replacement semantics
+for the source rule; the target rule keeps its cap when its priority changes.
+
+SIP user updates at `PUT /api/sip-users/:id` are partial: omitting `max_calls` preserves
+the current cap, including when changing only the password or enabled flag. Send
+`{ "max_calls": 0 }` explicitly to clear a SIP user cap; `null` does not clear it.
+
+The backend stores this configuration and delivers it through the existing sequenced
+`snapshot` websocket envelope on connection, after mutations, and on reconnection.
+The engine enforces concurrent-call limits and produces cap-related SIP failures.
+A successful API write confirms configuration persistence, not call admission or enforcement.
+
+The database-backed checks include migration, route and SIP user persistence, and real
+engine-channel websocket delivery. Run them against a development Postgres role with
+`CREATEDB` access (each test creates and drops an isolated database):
+
+```bash
+SBC_TEST_DATABASE_URL=postgresql://sbc:sbc@localhost:5432/postgres npm test
+npm run lint
+# Run migration and websocket checks directly after building:
+SBC_TEST_DATABASE_URL=postgresql://sbc:sbc@localhost:5432/postgres node --test tests/upgradeLegacyRoutes.cjs tests/engineCallCaps.cjs
+```

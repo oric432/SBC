@@ -66,7 +66,7 @@ test('rule caps round trip through creation, replacement, swaps and snapshots', 
   const snapshot = async (caps) => {
     const result = await getRouteSnapshot();
     assert.equal(result.version, 1 + mutations);
-    assert.deepEqual(Object.fromEntries(result.routes.map((rule) => [rule.id, rule.max_calls])), caps);
+    assert.deepEqual(Object.fromEntries(result.routes.map((rule) => [rule.id, rule.max_calls ?? 0])), caps);
     for (const rule of result.routes) {
       assert.notEqual(rule.max_calls, null);
       assert.deepEqual(rule.targets, targets);

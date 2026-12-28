@@ -36,7 +36,7 @@ export const getUsersSnapshot = async (): Promise<SipUserSnapshot> => {
       realm: row.realm,
       ha1: row.ha1,
       enabled: row.enabled,
-      ...(row.maxCalls === null ? {} : { max_calls: row.maxCalls }),
+      ...(!row.maxCalls ? {} : { max_calls: row.maxCalls }),
     })),
   };
 };

@@ -74,7 +74,8 @@ test('SIP user caps persist through creation, listing, partial updates and snaps
     const listed = await invoke(getSipUsers);
     assert.deepEqual(listed.body.data.find(({ id }) => id === user.id), expected);
     const snapshot = await getUsersSnapshot();
-    const { id, ...wire } = expected;
+    const { id, max_calls, ...wire } = expected;
+    if (max_calls) wire.max_calls = max_calls;
     assert.deepEqual(snapshot.users.find(({ username }) => username === 'alice'), { ...wire, ha1: expectedHash });
     assert.equal(broadcasts, mutations);
   };
