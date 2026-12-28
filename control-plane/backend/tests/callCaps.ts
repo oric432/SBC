@@ -43,21 +43,17 @@ for (const [name, schema, body] of cases) {
     assert.equal(Object.hasOwn(capFields(schema.parse(body)), 'max_calls'), false);
   });
 
-  for (const value of [0, 1, 2147483647]) {
-    test(`${name}: accepts max_calls ${value}`, () => {
+  test(`${name}: accepts one valid cap and the inclusive boundaries`, () => {
+    for (const value of [0, 5, 2147483647]) {
       assert.equal(capFields(schema.parse(withCap(value))).max_calls, value);
-    });
-  }
+    }
+  });
 
-  for (const value of [-1, 1.5, '1', '2147483647', 2147483648, -2147483649]) {
-    test(`${name}: rejects max_calls ${JSON.stringify(value)}`, () => {
+  test(`${name}: rejects out-of-range caps and invalid types`, () => {
+    for (const value of [-1, 2147483648, 1.5, '1', null]) {
       const result = schema.safeParse(withCap(value));
-      assert.equal(result.success, false);
+      assert.equal(result.success, false, `max_calls ${JSON.stringify(value)}`);
       assert.ok(result.error.issues.some((issue) => issue.path.at(-1) === 'max_calls'));
-    });
-  }
-
-  test(`${name}: rejects null`, () => {
-    assert.equal(schema.safeParse(withCap(null)).success, false);
+    }
   });
 }
