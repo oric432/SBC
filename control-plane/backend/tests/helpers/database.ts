@@ -2,11 +2,11 @@ import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
-import { config } from 'dotenv';
 import { Client, Pool } from 'pg';
 
-config({ path: resolve('tests/.env'), quiet: true });
+// CI provides the test server through SBC_TEST_DATABASE_URL, while application
+// modules require DATABASE_URL during import-time configuration validation.
+process.env.DATABASE_URL = process.env.SBC_TEST_DATABASE_URL;
 
 interface DatabaseOptions {
   pushSchema?: boolean;
@@ -40,6 +40,9 @@ export async function createTestDatabase(t: TestContext, { pushSchema = true, po
   url.searchParams.delete('dbname');
   url.searchParams.delete('database');
   const connectionString = url.href;
+  // Application modules validate DATABASE_URL when they are imported. Point it
+  // at the isolated database before tests dynamically load those modules.
+  process.env.DATABASE_URL = connectionString;
   const push = () =>
     execFileSync(process.execPath, ['node_modules/drizzle-kit/bin.cjs', 'push', '--force'], {
       env: { ...process.env, DATABASE_URL: connectionString },
