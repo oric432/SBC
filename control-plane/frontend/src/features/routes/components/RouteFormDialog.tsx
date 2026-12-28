@@ -39,7 +39,7 @@ import { describeDialPattern } from "@/features/routes/dialPattern";
 import { SUPPORTED_CODECS } from "@/features/routes/types";
 import type { RouteRule, RouteTarget } from "@/features/routes/types";
 import { getApiErrorMessage } from "@/lib/api";
-import { maxCallsField } from "@/lib/maxCalls";
+import { MAX_CALLS, maxCallsField } from "@/lib/maxCalls";
 
 const minInt32 = -2147483648;
 const maxInt32 = 2147483647;
@@ -325,7 +325,7 @@ export function RouteFormDialog({
               {...field}
               type={name === "maxCalls" ? "number" : "text"}
               min={name === "maxCalls" ? 0 : undefined}
-              max={name === "maxCalls" ? 2147483647 : undefined}
+              max={name === "maxCalls" ? MAX_CALLS : undefined}
               step={name === "maxCalls" ? 1 : undefined}
               className="font-mono"
               onChange={(event) => {

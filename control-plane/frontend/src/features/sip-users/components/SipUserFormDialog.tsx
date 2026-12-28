@@ -36,7 +36,7 @@ import {
 } from "@/features/sip-users/api";
 import type { SipUser } from "@/features/sip-users/types";
 import { getApiErrorMessage } from "@/lib/api";
-import { maxCallsField } from "@/lib/maxCalls";
+import { MAX_CALLS, maxCallsField } from "@/lib/maxCalls";
 
 const ENABLED = "enabled" as const;
 const DISABLED = "disabled" as const;
@@ -274,7 +274,7 @@ export function SipUserFormDialog({
                                             {...field}
                                             type="number"
                                             min={0}
-                                            max={2147483647}
+                                            max={MAX_CALLS}
                                             step={1}
                                         />
                                     </FormControl>
