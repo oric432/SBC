@@ -70,8 +70,8 @@ export const updateSipUser = async (req: Request, res: Response) => {
   const [updated] = await db
     .update(sipUsers)
     .set({
-      ha1: password ? computeHa1(current.username, current.realm, password) : current.ha1,
-      enabled: enabled ?? current.enabled,
+      ...(password === undefined ? {} : { ha1: computeHa1(current.username, current.realm, password) }),
+      ...(enabled === undefined ? {} : { enabled }),
       ...(max_calls === undefined ? {} : { maxCalls: max_calls }),
     })
     .where(eq(sipUsers.id, id))
