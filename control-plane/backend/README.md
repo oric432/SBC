@@ -78,6 +78,8 @@ The migration regression test requires a PostgreSQL role with `CREATEDB`. Point
 `npm test` compiles the backend and TypeScript tests, runs the backend tests, then runs the simulator tests.
 Database-backed tests each create an isolated database and drop it afterward. Use `npm run backend:test`
 to run only the tests in `tests/`; compiled tests are written to `dist/test-build/`.
+The database tests load `tests/.env` automatically without overriding existing environment variables.
+Copy `tests/.env.example` to `tests/.env` and adjust the connection URL for your development server.
 
 ```bash
 SBC_TEST_DATABASE_URL=postgresql://sbc:sbc@localhost:5432/postgres npm test

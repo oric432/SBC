@@ -67,15 +67,14 @@ export const updateSipUser = async (req: Request, res: Response) => {
     throw new NotFoundError(`SIP user ${id} not found`);
   }
 
-  const [updated] = await db
-    .update(sipUsers)
-    .set({
-      ...(password === undefined ? {} : { ha1: computeHa1(current.username, current.realm, password) }),
-      ...(enabled === undefined ? {} : { enabled }),
-      ...(max_calls === undefined ? {} : { maxCalls: max_calls }),
-    })
-    .where(eq(sipUsers.id, id))
-    .returning();
+  const changes = {
+    ...(password === undefined ? {} : { ha1: computeHa1(current.username, current.realm, password) }),
+    ...(enabled === undefined ? {} : { enabled }),
+    ...(max_calls === undefined ? {} : { maxCalls: max_calls }),
+  };
+  const [updated] = Object.keys(changes).length
+    ? await db.update(sipUsers).set(changes).where(eq(sipUsers.id, id)).returning()
+    : [current];
 
   logger.info(`SIP user updated: ${current.username}@${current.realm}`);
   void broadcastSnapshot();

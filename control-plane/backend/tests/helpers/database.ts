@@ -2,7 +2,11 @@ import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
+import { config } from 'dotenv';
 import { Client, Pool } from 'pg';
+
+config({ path: resolve('tests/.env'), quiet: true });
 
 interface DatabaseOptions {
   pushSchema?: boolean;
