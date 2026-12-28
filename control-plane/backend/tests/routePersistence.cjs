@@ -1,39 +1,10 @@
+const { createTestDatabase } = require('./helpers/database.cjs');
 const assert = require('node:assert/strict');
-const { randomUUID } = require('node:crypto');
-const { execFileSync } = require('node:child_process');
 const { test } = require('node:test');
-const { Client } = require('pg');
 const { drizzle } = require('drizzle-orm/node-postgres');
 
 test('rule caps round trip through creation, replacement, swaps and snapshots', async (t) => {
-  assert.ok(process.env.SBC_TEST_DATABASE_URL, 'Set SBC_TEST_DATABASE_URL to a Postgres URL with CREATEDB access');
-  const url = new URL(process.env.SBC_TEST_DATABASE_URL);
-  const admin = new Client({ connectionString: url.href });
-  const database = `sbc_routes_test_${randomUUID().replaceAll('-', '')}`;
-  let created = false;
-  let client;
-  t.after(async () => {
-    try {
-      await client?.end();
-    } finally {
-      try {
-        if (created) await admin.query(`DROP DATABASE "${database}"`);
-      } finally {
-        await admin.end();
-      }
-    }
-  });
-  await admin.connect();
-  await admin.query(`CREATE DATABASE "${database}" TEMPLATE template0`);
-  created = true;
-  url.pathname = `/${database}`;
-  url.searchParams.delete('dbname');
-  url.searchParams.delete('database');
-  execFileSync(process.execPath, ['node_modules/drizzle-kit/bin.cjs', 'push', '--force'], {
-    env: { ...process.env, DATABASE_URL: url.href }, stdio: 'pipe',
-  });
-  client = new Client({ connectionString: url.href });
-  await client.connect();
+  const { connection: client } = await createTestDatabase(t);
   await client.query("INSERT INTO route_tables (table_id, version) VALUES ('default', 1)");
 
   // Exercise the real Drizzle queries and controllers against an isolated database.

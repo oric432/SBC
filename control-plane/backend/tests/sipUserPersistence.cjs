@@ -1,40 +1,11 @@
+const { createTestDatabase } = require('./helpers/database.cjs');
 const assert = require('node:assert/strict');
-const { createHash, randomUUID } = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { test } = require('node:test');
-const { Client } = require('pg');
 const { drizzle } = require('drizzle-orm/node-postgres');
 
 test('SIP user caps persist through creation, listing, partial updates and snapshots', async (t) => {
-  assert.ok(process.env.SBC_TEST_DATABASE_URL, 'Set SBC_TEST_DATABASE_URL to a Postgres URL with CREATEDB access');
-  const url = new URL(process.env.SBC_TEST_DATABASE_URL);
-  const admin = new Client({ connectionString: url.href });
-  const database = `sbc_users_test_${randomUUID().replaceAll('-', '')}`;
-  let created = false;
-  let client;
-  t.after(async () => {
-    try {
-      await client?.end();
-    } finally {
-      try {
-        if (created) await admin.query(`DROP DATABASE "${database}"`);
-      } finally {
-        await admin.end();
-      }
-    }
-  });
-  await admin.connect();
-  await admin.query(`CREATE DATABASE "${database}" TEMPLATE template0`);
-  created = true;
-  url.pathname = `/${database}`;
-  url.searchParams.delete('dbname');
-  url.searchParams.delete('database');
-  execFileSync(process.execPath, ['node_modules/drizzle-kit/bin.cjs', 'push', '--force'], {
-    env: { ...process.env, DATABASE_URL: url.href }, stdio: 'pipe',
-  });
-  client = new Client({ connectionString: url.href });
-  await client.connect();
-
+  const { connection: client } = await createTestDatabase(t);
   const dbPath = require.resolve('../dist/db/client');
   require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { db: drizzle(client) } };
   let broadcasts = 0;

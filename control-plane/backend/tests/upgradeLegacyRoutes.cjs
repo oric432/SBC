@@ -1,39 +1,13 @@
+const { createTestDatabase } = require('./helpers/database.cjs');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
 const { test } = require('node:test');
-const { Client } = require('pg');
 
 test('legacy routing migration rolls back, backfills, and safely reruns', async (t) => {
-  assert.ok(process.env.SBC_TEST_DATABASE_URL, 'Set SBC_TEST_DATABASE_URL to a Postgres URL with CREATEDB access');
-  const connectionString = new URL(process.env.SBC_TEST_DATABASE_URL);
-  const admin = new Client({ connectionString: connectionString.href });
-  const database = `sbc_migration_test_${randomUUID().replaceAll('-', '')}`;
-  let created = false;
-  let client;
-  t.after(async () => {
-    try {
-      await client?.end();
-    } finally {
-      try {
-        if (created) await admin.query(`DROP DATABASE "${database}"`);
-      } finally {
-        await admin.end();
-      }
-    }
-  });
-  await admin.connect();
-  await admin.query(`CREATE DATABASE "${database}" TEMPLATE template0`);
-  created = true;
-  connectionString.pathname = `/${database}`;
-  // node-postgres also accepts a database name in the query string.
-  connectionString.searchParams.delete('dbname');
-  connectionString.searchParams.delete('database');
-  client = new Client({ connectionString: connectionString.href });
-  await client.connect();
+  const { connection: client, connectionString, pushSchema } = await createTestDatabase(t, { pushSchema: false });
   const migrate = () =>
     execFileSync(process.execPath, ['dist/db/migrate.js'], {
-      env: { ...process.env, DATABASE_URL: connectionString.href },
+      env: { ...process.env, DATABASE_URL: connectionString },
       stdio: 'pipe',
     });
 
@@ -151,10 +125,7 @@ test('legacy routing migration rolls back, backfills, and safely reruns', async 
 
   await t.test('fresh db:push schema enters migration tracking without changing data', async () => {
     await client.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public; DROP SCHEMA drizzle CASCADE');
-    execFileSync(process.execPath, ['node_modules/drizzle-kit/bin.cjs', 'push', '--force'], {
-      env: { ...process.env, DATABASE_URL: connectionString.href },
-      stdio: 'pipe',
-    });
+    pushSchema();
     await client.query(`
       INSERT INTO route_tables VALUES ('default', 9);
       INSERT INTO route_rules (id, table_id, priority, action, dest_pattern, source_cidr, max_calls)

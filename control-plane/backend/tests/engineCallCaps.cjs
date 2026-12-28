@@ -1,42 +1,20 @@
+const { createTestDatabase } = require('./helpers/database.cjs');
 const assert = require('node:assert/strict');
-const { randomUUID } = require('node:crypto');
-const { execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const { createServer } = require('node:http');
 const { test } = require('node:test');
-const { Client, Pool } = require('pg');
 const { drizzle } = require('drizzle-orm/node-postgres');
 const { WebSocket } = require('ws');
 
 test('engine websocket delivers persisted call caps on connect, mutations and reconnect', { timeout: 30000 }, async (t) => {
-  assert.ok(process.env.SBC_TEST_DATABASE_URL, 'Set SBC_TEST_DATABASE_URL to a Postgres URL with CREATEDB access');
-  const url = new URL(process.env.SBC_TEST_DATABASE_URL);
-  const admin = new Client({ connectionString: url.href });
-  const database = `sbc_ws_test_${randomUUID().replaceAll('-', '')}`;
   const server = createServer();
   const sockets = new Set();
-  let pool;
-  let created = false;
+  // Close websocket users before the database helper closes its pool.
   t.after(async () => {
     for (const socket of sockets) socket.terminate();
     if (server.listening) await new Promise((resolve) => server.close(resolve));
-    await pool?.end();
-    try {
-      if (created) await admin.query(`DROP DATABASE "${database}"`);
-    } finally {
-      await admin.end();
-    }
   });
-  await admin.connect();
-  await admin.query(`CREATE DATABASE "${database}" TEMPLATE template0`);
-  created = true;
-  url.pathname = `/${database}`;
-  url.searchParams.delete('dbname');
-  url.searchParams.delete('database');
-  execFileSync(process.execPath, ['node_modules/drizzle-kit/bin.cjs', 'push', '--force'], {
-    env: { ...process.env, DATABASE_URL: url.href }, stdio: 'pipe',
-  });
-  pool = new Pool({ connectionString: url.href });
+  const { connection: pool } = await createTestDatabase(t, { pooled: true });
   await pool.query("INSERT INTO route_tables (table_id, version) VALUES ('default', 1)");
   const dbPath = require.resolve('../dist/db/client');
   require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { db: drizzle(pool) } };
