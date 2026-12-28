@@ -16,6 +16,7 @@
 #include "sip/router/extract_utils.hpp"
 #include "core/utils/log.hpp"
 #include "core/utils/time.hpp"
+#include "protocols/call_event.hpp"
 
 namespace SbcEngine {
 namespace {
@@ -367,7 +368,7 @@ void SipRequestActions::reject_at_capacity(pjsip_rx_data* rx_data, const std::st
             Protocols::CallTerminated{
                 .sip_call_id = call_id,
                 .status = std::string(Protocols::CallStatus::kFailed),
-                .failure_reason = "call-cap-exceeded",
+                .failure_reason = std::string(Protocols::CallFailureReason::kCallCapExceeded),
                 .ended_at = timestamp,
                 .duration_seconds = std::nullopt,
             });
