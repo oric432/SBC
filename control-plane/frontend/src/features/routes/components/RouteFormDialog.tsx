@@ -39,6 +39,7 @@ import { describeDialPattern } from "@/features/routes/dialPattern";
 import { SUPPORTED_CODECS } from "@/features/routes/types";
 import type { RouteRule, RouteTarget } from "@/features/routes/types";
 import { getApiErrorMessage } from "@/lib/api";
+import { maxCallsField } from "@/lib/maxCalls";
 
 const minInt32 = -2147483648;
 const maxInt32 = 2147483647;
@@ -97,6 +98,7 @@ function isSourceCidr(cidr: string): boolean {
 
 const routeFormSchema = z
   .object({
+    maxCalls: maxCallsField,
     priority: z
       .string()
       .regex(/^-?\d+$/, "Enter an integer")
@@ -208,6 +210,7 @@ export function RouteFormDialog({
     resolver: zodResolver(routeFormSchema),
     defaultValues: {
       priority: String(route?.priority ?? nextPriority),
+      maxCalls: String(route?.max_calls ?? 0),
       destPattern: route?.match.dest_pattern ?? "",
       sourceUser: route?.match.source_user ?? "",
       sourceCidrs: route?.match.source_cidr.join(", ") ?? "",
@@ -254,6 +257,7 @@ export function RouteFormDialog({
     const rule: RouteRule = {
       id: route?.id ?? uuid(),
       priority: Number(values.priority),
+      max_calls: Number(values.maxCalls),
       match: {
         dest_pattern: values.destPattern,
         source_user: values.sourceUser || null,
@@ -278,11 +282,11 @@ export function RouteFormDialog({
           );
           return;
         }
-        const { id, match, action, targets, rewrite } = rule;
+        const { id, match, action, targets, rewrite, max_calls } = rule;
         await swapRoute({
           id,
           target_id: values.swapId,
-          rule: { match, action, targets, rewrite },
+          rule: { match, action, targets, rewrite, max_calls },
         }).unwrap();
         toast.success("Priorities swapped");
       } else if (route) {
@@ -300,6 +304,7 @@ export function RouteFormDialog({
 
   const textField = (
     name:
+      | "maxCalls"
       | "priority"
       | "sourceUser"
       | "sourceCidrs"
@@ -318,6 +323,10 @@ export function RouteFormDialog({
           <FormControl>
             <Input
               {...field}
+              type={name === "maxCalls" ? "number" : "text"}
+              min={name === "maxCalls" ? 0 : undefined}
+              max={name === "maxCalls" ? 2147483647 : undefined}
+              step={name === "maxCalls" ? 1 : undefined}
               className="font-mono"
               onChange={(event) => {
                 field.onChange(event);
@@ -355,6 +364,11 @@ export function RouteFormDialog({
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
             {textField("priority", "Priority")}
+            {textField(
+              "maxCalls",
+              "Maximum concurrent calls",
+              "Limit concurrent calls for this rule. Leave blank or enter 0 for unlimited.",
+            )}
             <FormField
               control={form.control}
               name="destPattern"

@@ -30,6 +30,7 @@ export interface RouteRewrite {
 export interface RouteRule {
   id: string;
   priority: number;
+  max_calls?: number;
   match: RouteMatch;
   action: "route" | "reject";
   targets: RouteTarget[];

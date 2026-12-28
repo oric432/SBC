@@ -36,6 +36,7 @@ import {
 } from "@/features/sip-users/api";
 import type { SipUser } from "@/features/sip-users/types";
 import { getApiErrorMessage } from "@/lib/api";
+import { maxCallsField } from "@/lib/maxCalls";
 
 const ENABLED = "enabled" as const;
 const DISABLED = "disabled" as const;
@@ -47,6 +48,7 @@ const sipUserFormSchema = z.object({
     username: z.string().min(1, "Username is required"),
     realm: z.string().min(1, "Realm is required"),
     password: z.string().optional(),
+    maxCalls: maxCallsField,
     status: z.enum([ENABLED, DISABLED]),
 });
 
@@ -57,6 +59,7 @@ const emptyValues: SipUserFormValues = {
     realm: "",
     password: "",
     status: ENABLED,
+    maxCalls: "0",
 };
 
 interface SipUserFormDialogProps {
@@ -90,6 +93,7 @@ export function SipUserFormDialog({
                       username: user.username,
                       realm: user.realm,
                       password: "",
+                      maxCalls: String(user.max_calls ?? 0),
                       status: user.enabled ? ENABLED : DISABLED,
                   }
                 : emptyValues,
@@ -108,6 +112,7 @@ export function SipUserFormDialog({
                 await updateSipUser({
                     id: user.id,
                     enabled,
+                    max_calls: Number(values.maxCalls),
                     ...(values.password ? { password: values.password } : {}),
                 }).unwrap();
                 toast.success(`${user.username}@${user.realm} updated`);
@@ -117,6 +122,7 @@ export function SipUserFormDialog({
                     realm: values.realm,
                     password: values.password ?? "",
                     enabled,
+                    max_calls: Number(values.maxCalls),
                 }).unwrap();
                 toast.success(`${values.username}@${values.realm} created`);
             }
@@ -139,6 +145,7 @@ export function SipUserFormDialog({
     return (
         <Dialog open={open} onOpenChange={handleOpenChange}>
             <DialogContent
+                className="max-h-[90vh] overflow-y-auto"
                 onOpenAutoFocus={(event) => {
                     event.preventDefault();
                     form.setFocus(isEdit ? "password" : "username");
@@ -251,6 +258,29 @@ export function SipUserFormDialog({
                                     <FormDescription>
                                         A disabled user is rejected as if it
                                         didn't exist.
+                                    </FormDescription>
+                                    <FormMessage />
+                                </FormItem>
+                            )}
+                        />
+                        <FormField
+                            control={form.control}
+                            name="maxCalls"
+                            render={({ field }) => (
+                                <FormItem>
+                                    <FormLabel>Maximum concurrent calls</FormLabel>
+                                    <FormControl>
+                                        <Input
+                                            {...field}
+                                            type="number"
+                                            min={0}
+                                            max={2147483647}
+                                            step={1}
+                                        />
+                                    </FormControl>
+                                    <FormDescription>
+                                        Limit concurrent calls for this user.
+                                        Leave blank or enter 0 for unlimited.
                                     </FormDescription>
                                     <FormMessage />
                                 </FormItem>
