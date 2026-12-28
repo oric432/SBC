@@ -15,16 +15,18 @@ namespace SbcEngine {
 
 inline constexpr auto kTargetProbeTimeout = std::chrono::milliseconds{SettingsDefaults::kHealthProbeTimeoutMs};
 
-class PjsipStack;
-
 // Checks endpoint reachability via OPTIONS with nonblocking DNS, driven solely by the SIP thread.
 class OptionsProbe {
 public:
+    OptionsProbe() = default;
     ~OptionsProbe() = default;
     OptionsProbe(const OptionsProbe&) = delete;
     OptionsProbe& operator=(const OptionsProbe&) = delete;
     OptionsProbe(OptionsProbe&&) = delete;
     OptionsProbe& operator=(OptionsProbe&&) = delete;
+
+    void init(pjsip_endpoint* endpoint, pjsip_module* module, std::string identity);
+    void shutdown();
 
     // Completion may run synchronously and must remain valid through stack shutdown.
     void send(
@@ -36,16 +38,11 @@ public:
     void poll();
 
 private:
-    friend class PjsipStack;
-    OptionsProbe() = default;
-
     struct PendingProbe {
         std::function<void(bool)> completion_;
         pj_timer_entry timer_{};
     };
 
-    void init(pjsip_endpoint* endpoint, pjsip_module* module, std::string identity);
-    void shutdown();
     void send_resolved(
         const SipTarget& target,
         const pjsip_server_addresses& addresses,
