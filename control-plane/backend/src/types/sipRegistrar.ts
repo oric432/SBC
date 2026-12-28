@@ -8,6 +8,8 @@ export interface SipUser {
   realm: string;
   ha1: string;
   enabled: boolean;
+  // Zero or omission means unlimited.
+  max_calls?: number;
 }
 
 export interface SipUserSnapshot {
@@ -32,4 +34,6 @@ export interface SipUserPublic {
   username: string;
   realm: string;
   enabled: boolean;
+  // Zero or omission means unlimited.
+  max_calls?: number;
 }
