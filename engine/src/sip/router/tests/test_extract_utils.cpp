@@ -2,6 +2,8 @@
 
 #include <chrono>
 #include <cstring>
+#include <functional>
+#include <memory>
 #include <vector>
 
 #include <pjlib-util.h>
@@ -602,6 +604,52 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
     manager.purge_scheduled();
 }
 
+TEST_CASE("Health lookup preserves its endpoint and optional result", "[setup_actions]") {
+    const SipTarget endpoint{.address_ = "203.0.113.10", .port_ = 5070};
+    const SipTarget* received = nullptr;
+    std::optional<TargetHealth> health =
+        TargetHealth{.state_ = TargetHealthState::kDown, .consecutive_successes_ = 2, .consecutive_failures_ = 3};
+    const std::function<std::optional<TargetHealth>(const SipTarget&)> lookup = [&](const SipTarget& target) {
+        received = &target;
+        return health;
+    };
+    const auto result = lookup(endpoint);
+    CHECK(received == &endpoint);
+    REQUIRE(result);
+    const auto actual = result.value_or(TargetHealth{});
+    CHECK(actual.state_ == TargetHealthState::kDown);
+    CHECK(actual.consecutive_successes_ == 2);
+    CHECK(actual.consecutive_failures_ == 3);
+    health.reset();
+    CHECK_FALSE(lookup(endpoint));
+}
+
+TEST_CASE("Call construction retains its optional health lookup by value", "[call_session][setup_actions]") {
+    boost::asio::io_context ioc;
+    const ScopedPool pool;
+    PjContext context;
+    context.endpt_ = pool.endpoint();
+    CallManager manager;
+    auto* unknown = manager.create_session("unknown-health", &context, EngineStores{}, ioc.get_executor(), nullptr);
+    CHECK(unknown->setup_actions().resolve_route().kind_ == RouteResolution::Kind::kRejected);
+
+    auto health = std::make_shared<TargetHealth>();
+    const std::weak_ptr<TargetHealth> retained = health;
+    std::function<std::optional<TargetHealth>(const SipTarget&)> lookup = [health](const SipTarget&) {
+        return std::optional{*health};
+    };
+    auto* session =
+        manager.create_session("known-health", &context, EngineStores{}, ioc.get_executor(), nullptr, lookup);
+    lookup = {};
+    health.reset();
+    CHECK_FALSE(retained.expired());
+    CHECK(session->setup_actions().resolve_route().kind_ == RouteResolution::Kind::kRejected);
+    manager.schedule_remove("known-health");
+    CHECK_FALSE(retained.expired());
+    manager.purge_scheduled();
+    CHECK(retained.expired());
+}
+
 TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", "[setup_actions]") {
     boost::asio::io_context ioc;
     const ScopedPool pool;
@@ -636,12 +684,17 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
     BindingStore bindings;
     CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    std::function<std::optional<TargetHealth>(const SipTarget&)> lookup =
+        [](const SipTarget&) -> std::optional<TargetHealth> {
+        return TargetHealth{.state_ = TargetHealthState::kDown};
+    };
     auto* session = manager.create_session(
         "ordered-route",
         &context,
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
-        &request);
+        &request,
+        std::move(lookup));
 
     session->setup_actions().begin_setup();
     const auto first = session->setup_actions().resolve_route(0);

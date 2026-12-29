@@ -1,8 +1,10 @@
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <pjsip_ua.h>
 
@@ -10,6 +12,7 @@
 #include "protocols/sip_routes.hpp"
 #include "protocols/supported_codecs.hpp"
 #include "sip/engine_stores.hpp"
+#include "sip/route_health/target_health_tracker.hpp"
 #include "sip/sm/i_setup_actions.hpp"
 
 namespace SbcEngine {
@@ -18,9 +21,14 @@ class CallSession;
 // Per-call protocol adapter for the generic setup lifecycle.
 class SetupActions : public ISetupActions {
 public:
-    SetupActions(CallSession& session, const EngineStores& stores)
+    // Optional read-only health dependency; an absent lookup or result means unknown health.
+    SetupActions(
+        CallSession& session,
+        const EngineStores& stores,
+        std::function<std::optional<TargetHealth>(const SipTarget&)> health_lookup = {})
         : session_(session)
-        , stores_(stores) {}
+        , stores_(stores)
+        , health_lookup_(std::move(health_lookup)) {}
 
     // Translate stack callbacks into logical setup/exchange operations.
     void on_leg_state_changed(pjsip_inv_session* inv, pjsip_rx_data* rdata, pjsip_event_id_e source);
@@ -60,6 +68,7 @@ private:
     void terminate_failed_attempt(int status_code, std::string reason);
     CallSession& session_;
     EngineStores stores_;
+    std::function<std::optional<TargetHealth>(const SipTarget&)> health_lookup_;
     // The status code report_progress() last actually sent the caller (post
     // callee-code mirroring), 0 before the first one -- lets is_new_progress()
     // tell a genuine status change from a retransmission (see #214).

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <chrono>
+#include <functional>
+#include <optional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -12,6 +14,7 @@
 #include <pjsip_ua.h>
 
 #include "sip/engine_stores.hpp"
+#include "sip/route_health/target_health_tracker.hpp"
 
 namespace SbcEngine {
 
@@ -38,7 +41,8 @@ public:
         PjContext* ctx,
         const EngineStores& stores,
         const boost::asio::any_io_executor& executor,
-        pjsip_rx_data* rdata);
+        pjsip_rx_data* rdata,
+        std::function<std::optional<TargetHealth>(const SipTarget&)> health_lookup = {});
     CallSession* find_by_call_id(const std::string& call_id);
     CallSession* find_by_inv(pjsip_inv_session* inv);
     CallSession* find_by_dialog(pjsip_dialog* dialog);

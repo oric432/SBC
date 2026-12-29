@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <functional>
 #include <string>
 
 #include <boost/asio/any_io_executor.hpp>
@@ -21,11 +22,13 @@ public:
         PjContext* ctx,
         CallManager* manager,
         const EngineStores& stores,
-        boost::asio::any_io_executor executor)
+        boost::asio::any_io_executor executor,
+        std::function<std::optional<TargetHealth>(const SipTarget&)> health_lookup = {})
         : ctx_(ctx)
         , call_manager_(manager)
         , stores_(stores)
-        , executor_(std::move(executor)) {}
+        , executor_(std::move(executor))
+        , health_lookup_(std::move(health_lookup)) {}
 
     CallSession* create_call(pjsip_rx_data* rx_data);
     [[nodiscard]] std::expected<std::optional<ReplacementTarget>, std::string> resolve_replacement(
@@ -54,5 +57,6 @@ private:
     CallManager* call_manager_;
     EngineStores stores_;
     boost::asio::any_io_executor executor_;
+    std::function<std::optional<TargetHealth>(const SipTarget&)> health_lookup_;
 };
 } // namespace SbcEngine
