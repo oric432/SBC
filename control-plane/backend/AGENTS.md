@@ -100,6 +100,22 @@ no offline timeout or HTTP endpoint. Accepting status does not yet implement off
 **Status messages must not enter the call-event ACK chain.** Valid and invalid status
 messages receive no ACK; invalid status leaves the stored payload and receive timestamp unchanged.
 
+Status describes the engine now; it is not an event that needs reliable delivery. If an update
+is lost, the next heartbeat replaces it. Replaying old status could incorrectly make an engine
+appear healthy.
+
+The existing ACK protocol tracks one outstanding call or registration event without a message
+ID. An ACK for status could accidentally acknowledge that event. Putting status in the same
+queue would avoid that ambiguity but make heartbeats wait behind database processing.
+
+For a future UI offline indicator, the backend should refresh `last_seen` only when it receives
+valid status. The existing backend-generated `received_at` timestamp provides that freshness
+signal; offline detection does not require an ACK. Offline detection itself is not implemented yet.
+
+A status ACK would be useful if the engine needed confirmation that the backend processed its
+status. That would require a separately correlated status response or a redesigned ACK protocol.
+For the UI offline indicator, it adds complexity without a needed benefit.
+
 Run `npm run test:unit` from `control-plane/backend` for schema, store, and fake-engine
 WebSocket tests without Postgres. `tests/engineChannel.ts` verifies the initial snapshot,
 valid status storage, invalid status preserving backend freshness, and exactly one ACK per
