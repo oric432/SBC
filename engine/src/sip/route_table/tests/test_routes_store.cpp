@@ -12,6 +12,7 @@
 
 #include "sip/route_table/dial_pattern.hpp"
 #include "sip/route_table/routes_store.hpp"
+#include "sip/route_health/target_health_tracker.hpp"
 
 namespace SbcEngine {
 
@@ -71,6 +72,84 @@ SipTargetsSnapshot require_targets_snapshot(const RoutesStore& routes, std::uint
 }
 
 } // namespace
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
+TEST_CASE("Route candidates preserve order and fall back only for the whole route", "[routes_store][candidates]") {
+    struct SelectionCase {
+        std::array<std::optional<TargetHealthState>, 3> health_;
+        std::vector<std::size_t> expected_;
+    };
+    constexpr auto kUp = TargetHealthState::kUp;
+    constexpr auto kDown = TargetHealthState::kDown;
+    constexpr auto kUnknown = TargetHealthState::kUnknown;
+    const std::array cases{
+        SelectionCase{.health_ = {kUp, kUp, kUp}, .expected_ = {0, 1, 2}},
+        SelectionCase{.health_ = {kDown, kUp, kUp}, .expected_ = {1, 2}},
+        SelectionCase{.health_ = {kUp, kDown, kUp}, .expected_ = {0, 2}},
+        SelectionCase{.health_ = {kDown, kDown, kUp}, .expected_ = {2}},
+        SelectionCase{.health_ = {kDown, kDown, kDown}, .expected_ = {0, 1, 2}},
+        SelectionCase{.health_ = {kDown, kUnknown, kDown}, .expected_ = {1}},
+        SelectionCase{.health_ = {kDown, std::nullopt, kDown}, .expected_ = {1}},
+        SelectionCase{.health_ = {std::nullopt, std::nullopt, std::nullopt}, .expected_ = {0, 1, 2}},
+    };
+    const std::vector<Protocols::SipRouteTarget> targets{
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "A", .port = kTestPort, .codec = std::nullopt},
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "B", .port = kTestPort, .codec = std::nullopt},
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "A", .port = kTestPort + 1, .codec = std::nullopt},
+    };
+    for (const auto& test_case : cases) {
+        std::size_t lookups = 0;
+        const auto selected = select_route_candidates(targets, [&](const SipTarget& target) {
+            REQUIRE(lookups < targets.size());
+            CHECK(target.address_ == targets.at(lookups).address);
+            CHECK(target.port_ == targets.at(lookups).port);
+            return test_case.health_.at(lookups++);
+        });
+        CHECK(selected == test_case.expected_);
+        CHECK(lookups == targets.size());
+    }
+}
+
+TEST_CASE("Route candidates handle empty and single down routes", "[routes_store][candidates]") {
+    auto targets = make_snapshot("default", 1, "192.0.2.1").routes.front().targets;
+    std::size_t lookups = 0;
+    const auto lookup = [&](const SipTarget&) -> std::optional<TargetHealthState> {
+        ++lookups;
+        return TargetHealthState::kDown;
+    };
+    CHECK(select_route_candidates({}, lookup).empty());
+    CHECK(lookups == 0);
+    CHECK(select_route_candidates(targets, lookup) == std::vector<std::size_t>{0});
+    CHECK(lookups == 1);
+}
+
+TEST_CASE("Registered route candidates bypass probe health lookup", "[routes_store][candidates]") {
+    auto targets = make_snapshot("default", 1, "alice").routes.front().targets;
+    targets.front().kind = Protocols::SipRouteTargetKind::kRegistered;
+    std::vector<SipTarget> looked_up;
+    const auto lookup = [&](const SipTarget& target) -> std::optional<TargetHealthState> {
+        looked_up.push_back(target);
+        return TargetHealthState::kDown;
+    };
+    CHECK(select_route_candidates(targets, lookup) == std::vector<std::size_t>{0});
+    CHECK(looked_up.empty());
+
+    targets.insert(
+        targets.begin(),
+        {
+            .kind = Protocols::SipRouteTargetKind::kSip,
+            .address = "192.0.2.1",
+            .port = kTestPort,
+            .codec = std::nullopt,
+        });
+    targets.push_back(targets.front());
+    CHECK(select_route_candidates(targets, lookup) == std::vector<std::size_t>{1});
+    CHECK(
+        looked_up == std::vector<SipTarget>{
+                         {.address_ = "192.0.2.1", .port_ = kTestPort},
+                         {.address_ = "192.0.2.1", .port_ = kTestPort},
+                     });
+}
 
 TEST_CASE("DialPattern matches exact and Asterisk-style patterns", "[dial_pattern]") {
     struct MatchCase {
