@@ -79,6 +79,8 @@ public:
     [[nodiscard]] CallManager* call_manager() const { return call_manager_; }
     [[nodiscard]] pj_pool_t* pool() const { return pool_; }
 
+    [[nodiscard]] const CallAdmission& admission() const { return admission_; }
+
     [[nodiscard]] const std::optional<Protocols::SipRouteRule>& selected_route() const {
         return admission_.selected_route_;
     }
