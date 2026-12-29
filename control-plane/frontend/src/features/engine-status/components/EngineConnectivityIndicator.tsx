@@ -1,8 +1,9 @@
+import { useEffect, useState } from "react";
 import { ENGINE_STATUS_POLL_INTERVAL_MS, useGetEngineStatusQuery } from "../api";
 import { getApiErrorMessage } from "@/lib/api";
 
 export function EngineConnectivityIndicator() {
-    const { data, isError, error } = useGetEngineStatusQuery(undefined, {
+    const { data, isError, error, fulfilledTimeStamp } = useGetEngineStatusQuery(undefined, {
         pollingInterval: ENGINE_STATUS_POLL_INTERVAL_MS,
         refetchOnMountOrArgChange: true,
     });
@@ -24,7 +25,26 @@ export function EngineConnectivityIndicator() {
               : label === "Engine offline"
                 ? { dot: "bg-red-500", text: "text-red-700 dark:text-red-400" }
                 : { dot: "bg-slate-400", text: "text-muted-foreground" };
-    const seconds = data?.engine_status?.uptime_seconds;
+    const reportedSeconds = data?.engine_status?.uptime_seconds;
+    const live = !unavailable && data.status === "online" && reportedSeconds !== undefined;
+    const bootId = data?.engine_status?.boot_id;
+    const [tick, setTick] = useState({ snapshot: fulfilledTimeStamp, elapsed: 0 });
+
+    useEffect(() => {
+        const startedAt = performance.now();
+        setTick({ snapshot: fulfilledTimeStamp, elapsed: 0 });
+        if (!live) return;
+
+        const timer = window.setInterval(() => {
+            setTick({ snapshot: fulfilledTimeStamp, elapsed: Math.floor((performance.now() - startedAt) / 1000) });
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [fulfilledTimeStamp, live, reportedSeconds, bootId]);
+
+    const seconds =
+        reportedSeconds === undefined
+            ? undefined
+            : reportedSeconds + (live && tick.snapshot === fulfilledTimeStamp ? tick.elapsed : 0);
     const uptime =
         seconds === undefined
             ? null
@@ -34,7 +54,6 @@ export function EngineConnectivityIndicator() {
                   [Math.floor((seconds % 3600) / 60), "m"],
                   [seconds % 60, "s"],
               ]
-                  .filter(([value]) => Number(value) > 0)
                   .map(([value, unit]) => `${value}${unit}`)
                   .join(" ") || "0s";
     const uptimeLabel = isError || data?.status !== "online" ? "Last uptime" : "Uptime";

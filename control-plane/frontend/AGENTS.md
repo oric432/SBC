@@ -88,7 +88,11 @@ The compact header indicator shows only engine status and formatted uptime (days
 and seconds). Cached uptime during offline/error states is labeled “Last uptime”; it is omitted
 until a heartbeat is available. Version, applied route version, and last-seen time remain internal
 API/cache data and must not be rendered in the indicator. Backend error details use the hover title.
-Uptime is the last heartbeat value, not a browser estimate. Backend restart clears status history.
+Uptime always displays all four units (`0d 0h 20m 34s`). While online (starting or ready), a
+component-owned timer advances the display every second using monotonic elapsed time. Each
+successful five-second poll resets the baseline to the received uptime, including identical
+payloads and engine restarts. Offline/unavailable states stop the timer and show the last
+reported uptime. Unmount clears the timer. Backend restart clears status history.
 
 From `control-plane/frontend`, run `npm install`, then `npm test` for mocked API/component tests,
 `npm run test:watch` for watch mode, and `npm run build` / `npm run lint` for production checks.

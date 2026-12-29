@@ -85,7 +85,7 @@ describe("status API and persistent indicator", () => {
         const request = (fetchMock.mock.calls as unknown as [Request][])[0][0];
         expect(request.url).toBe("http://localhost/api/engine/status");
         expect(request.method).toBe("GET");
-        expect(screen.getByText("20m 34s")).toBeTruthy();
+        expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy();
         expect(screen.queryByText(/version/i)).toBeNull();
         expect(screen.queryByText(/last seen/i)).toBeNull();
         expect(screen.queryByText(online.last_seen_at!)).toBeNull();
@@ -101,7 +101,7 @@ describe("status API and persistent indicator", () => {
         delete response.engine_status.route_snapshot_version;
         mount();
         await label("Engine starting");
-        expect(screen.getByText("0s")).toBeTruthy();
+        expect(screen.getByText("0d 0h 0m 0s")).toBeTruthy();
         response = online;
         await poll();
         await label("Engine online");
@@ -120,7 +120,7 @@ describe("status API and persistent indicator", () => {
         };
         await poll();
         await label("Engine online");
-        expect(screen.getByText("1s")).toBeTruthy();
+        expect(screen.getByText("0d 0h 0m 1s")).toBeTruthy();
     });
 
     it.each(["http", "network"] as const)(
@@ -178,6 +178,66 @@ describe("status API and persistent indicator", () => {
         await label("Engine online");
         expect(screen.getByText("1d 2h 3m 4s")).toBeTruthy();
     });
+
+    it("ticks each second and resynchronizes even when the snapshot is unchanged", async () => {
+        mount();
+        await label("Engine online");
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+        });
+        expect(screen.getByText("0d 0h 20m 35s")).toBeTruthy();
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(3000);
+        });
+        expect(screen.getByText("0d 0h 20m 38s")).toBeTruthy();
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+        });
+        await vi.waitFor(() => expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy());
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+        });
+        expect(screen.getByText("0d 0h 20m 35s")).toBeTruthy();
+    });
+
+    it("rolls over seconds, minutes, hours and days", async () => {
+        response.engine_status!.uptime_seconds = 86399;
+        mount();
+        await label("Engine online");
+        expect(screen.getByText("0d 23h 59m 59s")).toBeTruthy();
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+        });
+        expect(screen.getByText("1d 0h 0m 0s")).toBeTruthy();
+    });
+
+    it.each(["offline", "error"] as const)(
+        "freezes last reported uptime during %s and resumes after recovery",
+        async (state) => {
+            mount();
+            await label("Engine online");
+            if (state === "offline") response = { ...online, status: "offline" };
+            else failure = "http";
+            await poll();
+            await label(state === "offline" ? "Engine offline" : "Status unavailable");
+            expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy();
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(2000);
+            });
+            expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy();
+            response = { ...online, engine_status: { ...heartbeat, boot_id: "new-boot", uptime_seconds: 10 } };
+            failure = undefined;
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(3000);
+            });
+            await label("Engine online");
+            expect(screen.getByText("0d 0h 0m 10s")).toBeTruthy();
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(1000);
+            });
+            expect(screen.getByText("0d 0h 0m 11s")).toBeTruthy();
+        },
+    );
 
     it("stops polling when unmounted", async () => {
         const view = mount();
