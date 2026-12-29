@@ -142,7 +142,7 @@ void SetupActions::begin_setup() {
     attempted_targets_.clear();
 }
 
-RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
+RouteResolution SetupActions::resolve_next_route() {
     const std::string& request_uri = session_.request_uri();
 
     if (!selected_route_) {
@@ -163,7 +163,7 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
             const auto health = health_lookup_ ? health_lookup_(target) : std::nullopt;
             return health ? std::optional{health->state_} : std::nullopt;
         });
-    if (!selected || candidate_index >= route.targets.size()) {
+    if (!selected) {
         Log::sip()->warn("[{}] route for {} has no remaining target", session_.call_id(), request_uri);
         return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
     }

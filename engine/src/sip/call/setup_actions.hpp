@@ -34,7 +34,7 @@ public:
     // Translate stack callbacks into logical setup/exchange operations.
     void on_leg_state_changed(pjsip_inv_session* inv, pjsip_rx_data* rdata, pjsip_event_id_e source);
     void begin_setup() override;
-    RouteResolution resolve_route(std::size_t candidate_index = 0) override;
+    RouteResolution resolve_next_route() override;
     void route_failed() override;
     void route_rejected() override;
     void routing_loop_detected() override;

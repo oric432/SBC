@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstddef>
 #include <memory>
 
 #include "events.hpp"
@@ -37,11 +36,9 @@ using SetupSelfFireQueue = Sml::back::process<
 template <typename Context>
 struct SetupSm {
     auto operator()() const {
-        const auto candidate_index = std::make_shared<std::size_t>(0);
         const auto current_attempt_is_failoverable = std::make_shared<bool>(true);
-        const auto resolve_candidate = [candidate_index,
-                                        current_attempt_is_failoverable](Context& actions, SetupSelfFireQueue result) {
-            const RouteResolution route = actions.resolve_route(*candidate_index);
+        const auto resolve_candidate = [current_attempt_is_failoverable](Context& actions, SetupSelfFireQueue result) {
+            const RouteResolution route = actions.resolve_next_route();
             if (route.try_next_candidate_) {
                 result(Setup::RetryRoute{});
                 return;
@@ -57,13 +54,8 @@ struct SetupSm {
             case RouteResolution::Kind::kCodecMismatch: result(Setup::CodecMismatch{}); break;
             }
         };
-        const auto begin = [candidate_index, resolve_candidate](Context& actions, SetupSelfFireQueue result) {
-            *candidate_index = 0;
+        const auto begin = [resolve_candidate](Context& actions, SetupSelfFireQueue result) {
             actions.begin_setup();
-            resolve_candidate(actions, result);
-        };
-        const auto retry = [candidate_index, resolve_candidate](Context& actions, SetupSelfFireQueue result) {
-            ++*candidate_index;
             resolve_candidate(actions, result);
         };
         const auto route_failed = [](Context& actions, SetupSelfFireQueue result) {
@@ -164,7 +156,7 @@ struct SetupSm {
 
              // Routing state
              Sml::state<Setup::Routing>     + (Sml::event<Setup::RouteFound>    / start)          = Sml::state<Setup::Negotiating>,
-             Sml::state<Setup::Routing>     + (Sml::event<Setup::RetryRoute>    / retry)          = Sml::state<Setup::Routing>,
+             Sml::state<Setup::Routing>     + (Sml::event<Setup::RetryRoute>    / resolve_candidate)          = Sml::state<Setup::Routing>,
              Sml::state<Setup::Routing>     + (Sml::event<Setup::CancelRequested> / cancel)        = Sml::state<Setup::Cancelling>,
              Sml::state<Setup::Routing>     + (Sml::event<Setup::RouteFailed>   / route_failed)   = Sml::state<Setup::Failed>,
              Sml::state<Setup::Routing>     + (Sml::event<Setup::RouteRejected> / route_rejected) = Sml::state<Setup::Failed>,
@@ -172,7 +164,7 @@ struct SetupSm {
              Sml::state<Setup::Routing>     + (Sml::event<Setup::CodecMismatch> / codec_mismatch) = Sml::state<Setup::Failed>,
 
              // Negotiating state
-             Sml::state<Setup::Negotiating> + (Sml::event<Setup::RetryRoute> / retry) = Sml::state<Setup::Routing>,
+             Sml::state<Setup::Negotiating> + (Sml::event<Setup::RetryRoute> / resolve_candidate) = Sml::state<Setup::Routing>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ProgressReceived> / first_progress),
              Sml::state<Setup::Negotiating> + Sml::event<Setup::ProgressRelayed> = Sml::state<Setup::Ringing>,
              Sml::state<Setup::Negotiating> + (Sml::event<Setup::ExchangeFinished>[committed]   / established) = Sml::state<Setup::Established>,

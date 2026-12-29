@@ -593,12 +593,12 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
         &request);
 
     session->setup_actions().begin_setup();
-    const auto resolution = session->setup_actions().resolve_route();
+    const auto resolution = session->setup_actions().resolve_next_route();
 
     CHECK(resolution.kind_ == RouteResolution::Kind::kFound);
     CHECK(resolution.attempt_.destination_ == "sip:bob@203.0.113.10:5070");
     session->clear_rdata();
-    const auto successor = session->setup_actions().resolve_route(1);
+    const auto successor = session->setup_actions().resolve_next_route();
     CHECK(successor.kind_ == RouteResolution::Kind::kFound);
     CHECK(successor.attempt_.destination_ == "sip:bob@203.0.113.11:5070");
     manager.schedule_remove("source-user-route");
@@ -632,7 +632,7 @@ TEST_CASE("Call construction retains its optional health lookup by value", "[cal
     context.endpt_ = pool.endpoint();
     CallManager manager;
     auto* unknown = manager.create_session("unknown-health", &context, EngineStores{}, ioc.get_executor(), nullptr);
-    CHECK(unknown->setup_actions().resolve_route().kind_ == RouteResolution::Kind::kRejected);
+    CHECK(unknown->setup_actions().resolve_next_route().kind_ == RouteResolution::Kind::kRejected);
 
     auto health = std::make_shared<TargetHealth>();
     const std::weak_ptr<TargetHealth> retained = health;
@@ -644,7 +644,7 @@ TEST_CASE("Call construction retains its optional health lookup by value", "[cal
     lookup = {};
     health.reset();
     CHECK_FALSE(retained.expired());
-    CHECK(session->setup_actions().resolve_route().kind_ == RouteResolution::Kind::kRejected);
+    CHECK(session->setup_actions().resolve_next_route().kind_ == RouteResolution::Kind::kRejected);
     manager.schedule_remove("known-health");
     CHECK_FALSE(retained.expired());
     manager.purge_scheduled();
@@ -722,7 +722,7 @@ TEST_CASE("SetupActions rechecks health between ordered attempts on the captured
         std::move(lookup));
 
     session->setup_actions().begin_setup();
-    const auto first = session->setup_actions().resolve_route(0);
+    const auto first = session->setup_actions().resolve_next_route();
     REQUIRE(first.kind_ == RouteResolution::Kind::kFound);
     CHECK(first.attempt_.destination_ == (scenario == 0 ? "sip:9ob@203.0.113.11:5080" : "sip:9ob@203.0.113.10:5070"));
     CHECK(first.attempt_.timeout_ms_ == (scenario == 0 ? 4000 : kFirstTimeoutMs));
@@ -742,7 +742,7 @@ TEST_CASE("SetupActions rechecks health between ordered attempts on the captured
     else if (scenario == 2) {
         std::ranges::fill(health, TargetHealthState::kDown);
     }
-    const auto second = session->setup_actions().resolve_route(1);
+    const auto second = session->setup_actions().resolve_next_route();
     REQUIRE(second.kind_ == RouteResolution::Kind::kFound);
     const std::vector<std::string> second_destinations{
         "sip:9ob@203.0.113.10:5070",
@@ -752,13 +752,13 @@ TEST_CASE("SetupActions rechecks health between ordered attempts on the captured
     };
     CHECK(second.attempt_.destination_ == second_destinations.at(static_cast<std::size_t>(scenario)));
     CHECK(second.attempt_.has_successor_);
-    const auto third = session->setup_actions().resolve_route(2);
+    const auto third = session->setup_actions().resolve_next_route();
     REQUIRE(third.kind_ == RouteResolution::Kind::kFound);
     CHECK(third.attempt_.destination_ == (scenario == 1 ? "sip:9ob@203.0.113.11:5080" : "sip:9ob@203.0.113.12:5090"));
     CHECK_FALSE(third.attempt_.has_successor_);
     std::ranges::fill(health, TargetHealthState::kUp);
-    CHECK(session->setup_actions().resolve_route(3).kind_ == RouteResolution::Kind::kFailed);
-    CHECK(session->setup_actions().resolve_route(0).kind_ == RouteResolution::Kind::kFailed);
+    CHECK(session->setup_actions().resolve_next_route().kind_ == RouteResolution::Kind::kFailed);
+    CHECK(session->setup_actions().resolve_next_route().kind_ == RouteResolution::Kind::kFailed);
     manager.schedule_remove("ordered-route");
     manager.purge_scheduled();
 }
@@ -797,7 +797,7 @@ TEST_CASE("SetupActions applies route user rewrites only to outbound requests", 
             &request);
 
         session->setup_actions().begin_setup();
-        const auto resolution = session->setup_actions().resolve_route();
+        const auto resolution = session->setup_actions().resolve_next_route();
         REQUIRE(resolution.kind_ == RouteResolution::Kind::kFound);
         manager.schedule_remove("rewrite-route");
         manager.purge_scheduled();
@@ -869,7 +869,7 @@ TEST_CASE("SetupActions resolves a registered route target through its live bind
         &request);
 
     session->setup_actions().begin_setup();
-    const auto resolution = session->setup_actions().resolve_route();
+    const auto resolution = session->setup_actions().resolve_next_route();
 
     CHECK(resolution.kind_ == RouteResolution::Kind::kFound);
     CHECK(resolution.attempt_.target_kind_ == Protocols::SipRouteTargetKind::kRegistered);
@@ -912,7 +912,7 @@ TEST_CASE("SetupActions fails registered route targets without a live binding", 
         &request);
 
     session->setup_actions().begin_setup();
-    const auto missing_resolution = session->setup_actions().resolve_route();
+    const auto missing_resolution = session->setup_actions().resolve_next_route();
     CHECK(missing_resolution.kind_ == RouteResolution::Kind::kFailed);
 
     const auto now = std::chrono::steady_clock::now();
@@ -930,7 +930,7 @@ TEST_CASE("SetupActions fails registered route targets without a live binding", 
                 .refreshed_at_ = now - std::chrono::minutes(1),
                 .mirrored_at_ = {},
             }}) == BindingStore::ApplyResult::kApplied);
-    const auto expired_resolution = session->setup_actions().resolve_route();
+    const auto expired_resolution = session->setup_actions().resolve_next_route();
 
     CHECK(expired_resolution.kind_ == RouteResolution::Kind::kFailed);
     manager.schedule_remove("expired-registered-route");
