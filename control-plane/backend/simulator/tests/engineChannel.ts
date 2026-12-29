@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { connectFakeEngine, loadChannel, status } from '../../tests/helpers/engineChannel';
+import { connectFakeEngine, loadChannel, status, waitForFrame } from '../../tests/helpers/engineChannel';
 
 test('fake engine sends status over the backend channel without receiving an ACK', { timeout: 5000 }, async (t) => {
   const { channel, store, setTime } = loadChannel();
@@ -25,4 +25,33 @@ test('fake engine sends status over the backend channel without receiving an ACK
   await flush();
   assert.equal(store.get(status.engine_id)?.status.uptime_seconds, 25);
   assert.deepEqual(messages, []);
+});
+
+test('connectivity endpoint follows heartbeats, silence, close and reconnect', { timeout: 10000 }, async (t) => {
+  const { channel, store, advance } = loadChannel();
+  const first = await connectFakeEngine(t, channel);
+  assert.deepEqual(await first.endpoint(), { success: true, data: { status: 'unknown', last_seen_at: null } });
+  first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: status }));
+  await first.flush();
+  const online = { success: true, data: { status: 'online', last_seen_at: '2026-12-29T10:00:00.000Z' } };
+  assert.deepEqual(await first.endpoint(), online);
+  advance(10_000);
+  first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: { ...status, state: 'bad' } }));
+  await first.flush();
+  assert.deepEqual(await first.endpoint(), { ...online, data: { ...online.data, status: 'offline' } });
+  const second = await connectFakeEngine(t, channel);
+  second.engine.send(JSON.stringify({ type: 'engine_status', engine_status: status }));
+  await second.flush();
+  assert.deepEqual(await second.endpoint(), online);
+  first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: { ...status, uptime_seconds: 999 } }));
+  await first.flush();
+  assert.equal(store.get(status.engine_id)?.status.uptime_seconds, status.uptime_seconds);
+  const oldClosed = waitForFrame(first.engine, 'close');
+  first.engine.close();
+  await oldClosed;
+  assert.deepEqual(await second.endpoint(), online);
+  const closed = waitForFrame(second.engine, 'close');
+  second.engine.close();
+  await closed;
+  assert.deepEqual(await second.endpoint(), { ...online, data: { ...online.data, status: 'offline' } });
 });

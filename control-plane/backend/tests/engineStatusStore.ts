@@ -88,3 +88,44 @@ test('mutating input or read results cannot change the authoritative record', ()
   assert.deepEqual(store.get(payload.engine_id)?.status, payload);
   assert.notEqual(store.get(payload.engine_id)?.received_at, 'changed');
 });
+
+test('connectivity uses monotonic age, current socket ownership, and process-local state', () => {
+  let elapsed = 0;
+  let wall = new Date('2026-12-29T10:00:00Z');
+  const store = new EngineStatusStore(
+    () => wall,
+    () => elapsed,
+  );
+  const first = socket();
+  Object.defineProperty(first, 'readyState', { value: WebSocket.OPEN });
+  const next = socket();
+  Object.defineProperty(next, 'readyState', { value: WebSocket.OPEN });
+  assert.deepEqual(store.connectivity(), { status: 'unknown', last_seen_at: null });
+  store.connect(first);
+  store.disconnect(first);
+  assert.equal(store.connectivity().status, 'unknown');
+  store.connect(first);
+  store.set(payload, first);
+  const online = store.connectivity();
+  assert.equal(online.status, 'online');
+  elapsed = 9_999;
+  wall = new Date('2020-01-01T00:00:00Z');
+  assert.equal(store.connectivity().status, 'online');
+  assert.throws(() => store.set({ ...payload, state: 'invalid' }, first));
+  assert.deepEqual(store.connectivity(), online);
+  elapsed = 10_000;
+  assert.equal(store.connectivity().status, 'offline');
+  store.set(payload, first);
+  store.disconnect(first);
+  assert.equal(store.connectivity().status, 'offline');
+  store.connect(next);
+  assert.equal(store.connectivity().status, 'offline');
+  store.set(payload, next);
+  const reconnected = store.connectivity();
+  assert.equal(reconnected.status, 'online');
+  store.disconnect(first);
+  store.set({ ...payload, uptime_seconds: 999 }, first);
+  assert.deepEqual(store.connectivity(), reconnected);
+  assert.equal(store.get(payload.engine_id)?.status.uptime_seconds, payload.uptime_seconds);
+  assert.deepEqual(new EngineStatusStore().connectivity(), { status: 'unknown', last_seen_at: null });
+});

@@ -10,6 +10,7 @@ import { env } from './config/env';
 import { checkDbConnection } from './db/client';
 import { scheduleCallHistoryCleanup } from './jobs/callHistoryCleanup';
 import errorHandlerMiddleware from './middlewares/errorHandlerMiddleware';
+import engineRouter from './routes/engineRouter';
 import callsRouter from './routes/callsRouter';
 import registrationsRouter from './routes/registrationsRouter';
 import routesRouter from './routes/routesRouter';
@@ -23,10 +24,12 @@ const app = express();
 app.use(morgan('tiny', { stream: { write: (message) => logger.debug(message.trim()) } }));
 
 // Middleware
-app.use(cors({
-  origin: env.frontendUrl,
-  credentials: true
-}));
+app.use(
+  cors({
+    origin: env.frontendUrl,
+    credentials: true,
+  }),
+);
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -36,6 +39,7 @@ app.use('/api/b2bua/routes', routesRouter);
 app.use('/api/sip-users', sipUsersRouter);
 app.use('/api/registrations', registrationsRouter);
 app.use('/api/calls', callsRouter);
+app.use('/api/engine', engineRouter);
 
 // Error handling middleware (must be last)
 app.use(errorHandlerMiddleware);
@@ -55,9 +59,7 @@ server.listen(env.port, () => {
 
   checkDbConnection().then((connected) => {
     if (!connected) {
-      logger.warn(
-        'Database not reachable — DB-backed endpoints will return 503 until it is available',
-      );
+      logger.warn('Database not reachable — DB-backed endpoints will return 503 until it is available');
     } else {
       logger.info('Database connection OK');
     }

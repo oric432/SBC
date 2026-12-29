@@ -1,3 +1,4 @@
+import express from 'express';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { TestContext } from 'node:test';
@@ -7,7 +8,11 @@ import { EngineStatusStore } from '../../src/ws/engineStatusStore';
 import type { EngineStatus } from '../../src/types/controlPlaneWs';
 
 export const status: EngineStatus = {
-  engine_id: 'channel-engine', boot_id: 'boot-01', version: '2', uptime_seconds: 10, state: 'ready',
+  engine_id: 'channel-engine',
+  boot_id: 'boot-01',
+  version: '2',
+  uptime_seconds: 10,
+  state: 'ready',
 };
 
 // Replace database boundaries before loading the channel; no Postgres or env config is needed.
@@ -17,7 +22,11 @@ export const loadChannel = () => {
   const errors: string[] = [];
   let time = new Date('2026-12-29T10:00:00Z');
   let apply: (type: string) => Promise<void> = async () => {};
-  const store = new EngineStatusStore(() => time);
+  let monotonic = 0;
+  const store = new EngineStatusStore(
+    () => time,
+    () => monotonic,
+  );
   const handler = (type: string) => async () => {
     applied.push(type);
     await apply(type);
@@ -38,11 +47,23 @@ export const loadChannel = () => {
     const id = requireModule.resolve(path);
     requireModule.cache[id] = { id, filename: id, loaded: true, exports } as NodeModule;
   }
+  delete requireModule.cache[requireModule.resolve('../../src/ws/engineChannel')];
+  delete requireModule.cache[requireModule.resolve('../../src/routes/engineRouter')];
   const channel = requireModule('../../src/ws/engineChannel') as typeof import('../../src/ws/engineChannel');
   return {
-    channel, store, applied, errors,
-    setTime: (value: string) => { time = new Date(value); },
-    setApply: (value: typeof apply) => { apply = value; },
+    channel,
+    store,
+    applied,
+    errors,
+    advance: (milliseconds: number) => {
+      monotonic += milliseconds;
+    },
+    setTime: (value: string) => {
+      time = new Date(value);
+    },
+    setApply: (value: typeof apply) => {
+      apply = value;
+    },
   };
 };
 
@@ -51,7 +72,10 @@ export const waitForFrame = (socket: WebSocket, event: 'message' | 'pong' | 'ope
   once(socket, event, { signal: AbortSignal.timeout(2000) });
 
 export const connectFakeEngine = async (t: TestContext, channel: ReturnType<typeof loadChannel>['channel']) => {
-  const server = createServer();
+  const app = express();
+  const router = (require('../../src/routes/engineRouter') as typeof import('../../src/routes/engineRouter')).default;
+  app.use('/api/engine', router);
+  const server = createServer(app);
   const connection: { engine?: WebSocket } = {};
   t.after(async () => {
     const { engine } = connection;
@@ -69,7 +93,7 @@ export const connectFakeEngine = async (t: TestContext, channel: ReturnType<type
       }
     } finally {
       if (server.listening) {
-        await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+        await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
       }
     }
   });
@@ -87,6 +111,7 @@ export const connectFakeEngine = async (t: TestContext, channel: ReturnType<type
   await initialSnapshot;
   return {
     engine: socket,
+    endpoint: async () => (await fetch(`http://127.0.0.1:${address.port}/api/engine/status`)).json(),
     messages,
     // Pong is a wire-order barrier, not a delay: preceding inbound frames have been dispatched.
     flush: async () => {

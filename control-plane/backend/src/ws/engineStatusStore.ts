@@ -1,4 +1,4 @@
-import type { WebSocket } from 'ws';
+import { WebSocket } from 'ws';
 import { engineStatusSchema } from '../types/controlPlaneWs';
 import type { EngineStatus } from '../types/controlPlaneWs';
 
@@ -11,14 +11,52 @@ export interface EngineStatusRecord {
 export class EngineStatusStore {
   #records = new Map<string, { record: EngineStatusRecord; socket: WebSocket }>();
 
-  constructor(private readonly now: () => Date = () => new Date()) {}
+  #connectionManaged = false;
+  #currentSocket: WebSocket | undefined;
+  #heartbeatSocket: WebSocket | undefined;
+  #lastSeenAt: string | null = null;
+  #lastSeenMonotonic = 0;
+
+  constructor(
+    private readonly now: () => Date = () => new Date(),
+    private readonly monotonicNow: () => number = () => performance.now(),
+  ) {}
+
+  connect(socket: WebSocket): void {
+    this.#connectionManaged = true;
+    this.#currentSocket = socket;
+  }
+
+  isCurrent(socket: WebSocket): boolean {
+    return this.#currentSocket === socket;
+  }
+
+  disconnect(socket: WebSocket): void {
+    if (this.isCurrent(socket)) this.#currentSocket = undefined;
+  }
+
+  connectivity(): { status: 'unknown' | 'online' | 'offline'; last_seen_at: string | null } {
+    if (this.#lastSeenAt === null) return { status: 'unknown', last_seen_at: null };
+    const online =
+      this.#currentSocket !== undefined &&
+      this.#currentSocket === this.#heartbeatSocket &&
+      this.#currentSocket.readyState === WebSocket.OPEN &&
+      this.monotonicNow() - this.#lastSeenMonotonic < 10_000;
+    return { status: online ? 'online' : 'offline', last_seen_at: this.#lastSeenAt };
+  }
 
   // Arrival order defines latest, including reconnects and engine restarts with lower uptime.
   // Validate before touching the record or sampling the backend clock.
   set(payload: unknown, socket: WebSocket): void {
+    if (this.#connectionManaged && !this.isCurrent(socket)) return;
     const status = engineStatusSchema.parse(payload);
     const record = { status, received_at: this.now().toISOString() };
     this.#records.set(status.engine_id, { record, socket });
+    if (this.isCurrent(socket)) {
+      this.#heartbeatSocket = socket;
+      this.#lastSeenAt = record.received_at;
+      this.#lastSeenMonotonic = this.monotonicNow();
+    }
   }
 
   get(engineId: string): EngineStatusRecord | undefined {

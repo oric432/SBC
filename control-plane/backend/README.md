@@ -250,8 +250,23 @@ processing. Run
 that engine ID in arrival order, including its owning socket. `get` returns a copy of the
 status and `received_at` (ISO-8601 UTC); socket references stay internal, with ownership
 checked via `isOwnedBy`. Receive timestamps come from the backend clock, not the engine.
-Records disappear on backend restart and assume a single backend instance. The store has
-no offline timeout or HTTP endpoint. Accepting status does not yet implement offline detection.
+Records disappear on backend restart and assume a single backend instance.
+
+`GET /api/engine/status` returns `{ "success": true, "data": { "status": "online", "last_seen_at": "2026-12-29T10:00:00.000Z" } }`.
+Before the first valid heartbeat it returns `unknown` with `last_seen_at: null`.
+The engine sends status on connection and every 5 seconds. `online` requires the current
+socket to be open and its latest valid heartbeat to be less than 10 seconds old; at exactly
+10 seconds, on closure, or while awaiting a replacement socket's first heartbeat it is `offline`.
+The 10-second timeout spans two 5-second heartbeat intervals: it gives a delayed heartbeat
+an extra interval to arrive while reporting silent connections sooner than a 20-second timeout.
+A 5-second timeout would expire when the next heartbeat is due, leaving no margin for network
+or scheduling delays. At the 10-second boundary, a late heartbeat can still cause a brief offline
+report; the next valid heartbeat restores online status. Socket closure is reported immediately.
+Elapsed time uses a monotonic clock; `last_seen_at` is the backend UTC receive timestamp.
+Only the current socket may update connectivity or close it; superseded socket messages
+and close callbacks are ignored. Backend restart resets connectivity to `unknown`.
+Online means control-plane connectivity, not SIP readiness. Metrics remain in Prometheus;
+readiness, offline reasons, and additional details are deferred.
 
 **Status messages must not enter the call-event ACK chain.** Valid and invalid status
 messages receive no ACK; invalid status leaves the stored payload and receive timestamp unchanged.
@@ -264,17 +279,12 @@ The existing ACK protocol tracks one outstanding call or registration event with
 ID. An ACK for status could accidentally acknowledge that event. Putting status in the same
 queue would avoid that ambiguity but make heartbeats wait behind database processing.
 
-For a future UI offline indicator, the backend should refresh `last_seen` only when it receives
-valid status. The existing backend-generated `received_at` timestamp provides that freshness
-signal; offline detection does not require an ACK. Offline detection itself is not implemented yet.
-
 The chosen design preserves the existing generic ACK structure for call and registration
 events. The engine sends periodic `engine_status` messages without waiting for an ACK,
 adding them to the event retry/replay queue, or changing the outstanding event ACK state.
 The backend validates and stores status immediately, outside database-backed event processing,
 and sends no response for valid or invalid status. No message IDs, status ACKs, or redesign
-of the engine event-delivery mechanism are required. A future offline indicator uses the
-backend receive timestamp of the latest valid status.
+of the engine event-delivery mechanism are required. Connectivity uses the latest valid heartbeat received by the backend.
 
 Run `npm run test:unit` from `control-plane/backend` for schema, store, and fake-engine
 WebSocket tests without Postgres. `tests/engineChannel.ts` verifies the initial snapshot,
