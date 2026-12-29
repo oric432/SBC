@@ -3152,6 +3152,32 @@ def test_health_probe_default_timeout(sbc_engine, ports, routes_stub_server, ini
         peer.close()
 
 
+def _wait_for_endpoint_health(sbc_engine, responses, expected, start, timeout_s=10):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if all(
+            any(f"SIP target 127.0.0.1:{peer._port} health {transition}" in line
+                for line in sbc_engine.log_lines[start:])
+            for peer, transition in expected.items()
+        ):
+            return
+        readable, _, _ = select.select([peer._sock for peer in responses], [], [], 0.05)
+        for peer, status in responses.items():
+            queued = [message for message in peer._pending if _sip_method(message.text) == "OPTIONS"]
+            peer._pending = [message for message in peer._pending if _sip_method(message.text) != "OPTIONS"]
+            if peer._sock in readable:
+                data, source = peer._sock.recvfrom(65535)
+                message = _SipDatagram(data.decode(errors="replace"), source)
+                if _sip_method(message.text) == "OPTIONS":
+                    queued.append(message)
+                else:
+                    peer._pending.append(message)
+            for message in queued:
+                if status is not None:
+                    peer.reply(message, status, to_tag="probe")
+    pytest.fail(f"health transitions did not complete: {sbc_engine.log_tail()}")
+
+
 @pytest.mark.requires_stub
 @pytest.mark.parametrize(
     "sbc_engine",
@@ -3159,10 +3185,12 @@ def test_health_probe_default_timeout(sbc_engine, ports, routes_stub_server, ini
     indirect=True, scope="function",
 )
 @pytest.mark.parametrize(
-    "down_index,recover,registered", [(0, False, False), (1, False, False), (1, True, False), (0, False, True)]
+    "down_index,recover,registered,replace_snapshot",
+    [(0, False, False, False), (1, False, False, False), (1, True, False, False),
+     (0, False, True, False), (1, False, False, True)]
 )
 def test_b2bua_health_candidates_are_frozen(
-    sbc_engine, ports, routes_stub_server, initial_routes, registered_user, down_index, recover, registered
+    sbc_engine, ports, routes_stub_server, initial_routes, registered_user, down_index, recover, registered, replace_snapshot
 ):
     with (
         closing(_RawSipPeer(ports.sbc_port)) as caller,
@@ -3211,6 +3239,11 @@ def test_b2bua_health_candidates_are_frozen(
                     sbc_engine, f"SIP target 127.0.0.1:{down._port} health down -> up", start,
                 ), sbc_engine.log_tail()
 
+            if replace_snapshot:
+                start = len(sbc_engine.log_lines)
+                routes_stub_server.push_routes([RouteRule("replacement", "service", 20, (targets[down_index],))])
+                assert _wait_for_log(sbc_engine, "applied routing table", start)
+
             up.reply(outbound, 503, to_tag="actual-attempt")
             up.request("ACK", _header_value(outbound.text, "Call-ID"))
             incoming.final = caller.response("INVITE", incoming.call_id, 503).text
@@ -3224,6 +3257,12 @@ def test_b2bua_health_candidates_are_frozen(
                 and _header_value(message, "Call-ID") != _header_value(outbound.text, "Call-ID"),
                 timeout_s=0.25,
             )
+            if replace_snapshot:
+                incoming = caller.invite()
+                outbound = _answer_failover_attempt(caller, down, incoming)
+                up.assert_no_request("INVITE")
+                _end_call_from_caller(caller, down, incoming, _header_value(outbound.text, "Call-ID"))
+                assert routes_stub_server.wait_for_call_terminated(incoming.call_id)["status"] == "Success"
             assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
         finally:
             routes_stub_server.set_routes(initial_routes)
@@ -3236,16 +3275,20 @@ def test_b2bua_health_candidates_are_frozen(
     indirect=True, scope="function",
 )
 @pytest.mark.parametrize(
-    "target_count,statuses,send_progress",
+    "target_count,statuses,send_progress,mixed_health",
     [
-        pytest.param(3, (503, 502, 200), False, id="ordered-success"),
-        pytest.param(1, (200,), False, id="single-down-success"),
-        pytest.param(3, (503, 502, 504), False, id="exhausted-last-status"),
-        pytest.param(3, (503,), True, id="progress-stops-retry"),
+        pytest.param(3, (503, 502, 200), False, False, id="ordered-success"),
+        pytest.param(1, (200,), False, False, id="single-down-success"),
+        pytest.param(3, (503, 502, 504), False, False, id="exhausted-last-status"),
+        pytest.param(3, (503,), True, False, id="progress-stops-retry"),
+        pytest.param(3, (200,), False, True, id="mixed-success"),
+        pytest.param(3, (503,), True, True, id="mixed-progress"),
+        pytest.param(3, (486,), False, True, id="mixed-terminal"),
+        pytest.param(3, (503, 504), False, True, id="mixed-final-failure"),
     ],
 )
 def test_b2bua_health_all_down_fail_open(
-    sbc_engine, ports, routes_stub_server, initial_routes, target_count, statuses, send_progress
+    sbc_engine, ports, routes_stub_server, initial_routes, target_count, statuses, send_progress, mixed_health
 ):
     with ExitStack() as stack:
         caller = stack.enter_context(closing(_RawSipPeer(ports.sbc_port)))
@@ -3255,18 +3298,18 @@ def test_b2bua_health_all_down_fail_open(
             start = len(sbc_engine.log_lines)
             routes_stub_server.push_routes([RouteRule("all-down", "service", 20, targets)])
             assert _wait_for_log(sbc_engine, "applied routing table", start), sbc_engine.log_tail()
-            # Bound listeners leave OPTIONS unanswered while handling INVITEs independently.
-            for peer in peers:
-                peer.request("OPTIONS")
-            for peer in peers:
-                assert _wait_for_log(
-                    sbc_engine, f"SIP target 127.0.0.1:{peer._port} health unknown -> down", start,
-                ), sbc_engine.log_tail()
+            eligible = peers[1:] if mixed_health else peers
+            _wait_for_endpoint_health(
+                sbc_engine,
+                {peer: 200 if mixed_health and peer in eligible else None for peer in peers},
+                {peer: "unknown -> up" if mixed_health and peer in eligible else "unknown -> down" for peer in peers},
+                start,
+            )
 
             incoming = caller.invite()
             attempt_uris = []
             for index, status in enumerate(statuses):
-                peer = peers[index]
+                peer = eligible[index]
                 outbound = peer.request("INVITE")
                 attempt_uris.append(outbound.text.split(" ", 2)[1])
                 outbound_id = _header_value(outbound.text, "Call-ID")
@@ -3288,7 +3331,7 @@ def test_b2bua_health_all_down_fail_open(
             ).text
             assert _sip_status(incoming.final) == statuses[-1], incoming.final
             caller.ack(incoming)
-            assert attempt_uris == [f"sip:service@127.0.0.1:{peer._port}" for peer in peers[:len(statuses)]]
+            assert attempt_uris == [f"sip:service@127.0.0.1:{peer._port}" for peer in eligible[:len(statuses)]]
 
             if statuses[-1] == 200:
                 _end_call_from_caller(caller, peer, incoming, outbound_id)
@@ -3303,3 +3346,78 @@ def test_b2bua_health_all_down_fail_open(
             assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
         finally:
             routes_stub_server.set_routes(initial_routes)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize(
+    "sbc_engine",
+    [{"sip.health_probe": {"interval_s": 2, "timeout_ms": 500, "failure_threshold": 1, "success_threshold": 2}}],
+    indirect=True, scope="function",
+)
+def test_b2bua_health_recovery(sbc_engine, ports, routes_stub_server, initial_routes):
+    with ExitStack() as stack:
+        caller, first, second = [
+            stack.enter_context(closing(_RawSipPeer(ports.sbc_port))) for _ in range(3)
+        ]
+        targets = tuple(RouteTarget("sip", "127.0.0.1", peer._port, timeout_ms=10000) for peer in (first, second))
+        try:
+            start = len(sbc_engine.log_lines)
+            routes_stub_server.push_routes([RouteRule("recovery", "service", 20, targets)])
+            assert _wait_for_log(sbc_engine, "applied routing table", start)
+            _wait_for_endpoint_health(
+                sbc_engine, {first: None, second: 200},
+                {first: "unknown -> down", second: "unknown -> up"}, start,
+            )
+            incoming = caller.invite()
+            outbound = _answer_failover_attempt(caller, second, incoming)
+            first.assert_no_request("INVITE")
+            _end_call_from_caller(caller, second, incoming, _header_value(outbound.text, "Call-ID"))
+            assert routes_stub_server.wait_for_call_terminated(incoming.call_id)["status"] == "Success"
+
+            start = len(sbc_engine.log_lines)
+            _wait_for_endpoint_health(
+                sbc_engine, {first: 200, second: 200}, {first: "down -> up"}, start,
+            )
+            incoming = caller.invite()
+            outbound = _answer_failover_attempt(caller, first, incoming)
+            second.assert_no_request("INVITE")
+            _end_call_from_caller(caller, first, incoming, _header_value(outbound.text, "Call-ID"))
+            assert routes_stub_server.wait_for_call_terminated(incoming.call_id)["status"] == "Success"
+            assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+        finally:
+            routes_stub_server.set_routes(initial_routes)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize(
+    "sbc_engine",
+    [{"sip.health_probe": {"interval_s": 1, "timeout_ms": 500, "failure_threshold": 2}}],
+    indirect=True, scope="function",
+)
+def test_b2bua_health_false_negative_sipp(
+    sbc_engine, ports, routes_stub_server, initial_routes, render_scenario, run_sipp_pair,
+):
+    start = len(sbc_engine.log_lines)
+    target = RouteTarget("sip", ports.local_ip, ports.callee_port, timeout_ms=10000)
+    routes_stub_server.push_routes([RouteRule("false-negative", "service", 20, (target,))])
+    assert _wait_for_log(sbc_engine, "applied routing table", start)
+
+    def wait_until_down():
+        assert _wait_for_log(
+            sbc_engine, f"SIP target {ports.local_ip}:{ports.callee_port} health unknown -> down", start,
+            timeout_s=8,
+        ), sbc_engine.log_tail()
+
+    try:
+        caller = render_scenario("caller.xml.j2", scenario_name="false-negative-caller", holds_ms=[])
+        callee = render_scenario(
+            "callee.xml.j2", scenario_name="false-negative-callee", timed_probes=[], ignore_options=True,
+        )
+        messages = run_sipp_pair(
+            caller, callee, answer_options=False, before_call=wait_until_down, trace_callee_messages=True,
+        )
+        assert "OPTIONS sip:" in messages, messages
+        assert "INVITE sip:" in messages, messages
+        assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+    finally:
+        routes_stub_server.set_routes(initial_routes)

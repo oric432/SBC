@@ -170,6 +170,39 @@ TEST_CASE("Selected route candidates retain original targets after health change
     CHECK(selected == std::vector<std::size_t>{0, 2});
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
+TEST_CASE("Route replacement leaves captured rules and candidates unchanged", "[routes_store][candidates]") {
+    RoutesStore routes;
+    auto snapshot = make_snapshot("default", 1, "192.0.2.1");
+    auto backup = snapshot.routes.front().targets.front();
+    backup.address = "192.0.2.2";
+    snapshot.routes.front().targets.push_back(backup);
+    REQUIRE(routes.set_snapshot(snapshot));
+    const RouteQuery query{.destination_ = "100", .source_address_ = "192.0.2.10", .source_user_ = std::nullopt};
+    const auto decision = routes.decide(query);
+    if (!decision.rule_) {
+        FAIL("Expected the original route");
+        return;
+    }
+    const auto captured = decision.rule_.value();
+    const auto lookup = [](const SipTarget& target) {
+        return target.address_ == "192.0.2.1" ? TargetHealthState::kDown : TargetHealthState::kUp;
+    };
+    const auto candidates = select_route_candidates(captured.targets, lookup);
+    REQUIRE(candidates == std::vector<std::size_t>{1});
+    REQUIRE(routes.set_snapshot(make_snapshot("default", 2, "192.0.2.3")));
+    const auto next = routes.decide(query);
+    if (!next.rule_) {
+        FAIL("Expected the replacement route");
+        return;
+    }
+    CHECK(next.rule_.value().targets.front().address == "192.0.2.3");
+    CHECK(select_route_candidates(next.rule_.value().targets, lookup) == std::vector<std::size_t>{0});
+    CHECK(captured.targets.at(candidates.front()).address == "192.0.2.2");
+    CHECK(captured.targets.front().address == "192.0.2.1");
+    CHECK(candidates == std::vector<std::size_t>{1});
+}
+
 TEST_CASE("DialPattern matches exact and Asterisk-style patterns", "[dial_pattern]") {
     struct MatchCase {
         std::string_view pattern_;

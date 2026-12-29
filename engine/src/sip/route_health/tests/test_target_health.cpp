@@ -528,6 +528,61 @@ TEST_CASE_METHOD(MonitorFixture, "Health monitor detects removal and re-add betw
     REQUIRE(probes_.size() == 2);
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
+TEST_CASE_METHOD(MonitorFixture, "Rediscovered endpoints discard established health", "[target_health]") {
+    const bool success = GENERATE(true, false);
+    apply_snapshot();
+    for (std::size_t index = 0; index < 3; ++index) {
+        advance(kInterval);
+        REQUIRE(probes_.size() == index + 1);
+        finish(index, success);
+    }
+    CHECK(health().state_ == (success ? TargetHealthState::kUp : TargetHealthState::kDown));
+    remove_targets();
+    apply_snapshot();
+    CHECK(health().state_ == TargetHealthState::kUnknown);
+    CHECK(health().consecutive_successes_ == 0);
+    CHECK(health().consecutive_failures_ == 0);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
+TEST_CASE_METHOD(MonitorFixture, "Rules sharing an endpoint share health and recovery", "[target_health]") {
+    auto snapshot = make_snapshot(target_.address_);
+    auto second = snapshot.routes.front();
+    second.id = "second";
+    second.match.dest_pattern = "100";
+    snapshot.routes.push_back(second);
+    const auto result = routes_.set_snapshot(snapshot);
+    REQUIRE(result);
+    monitor_.poll();
+    for (auto& rule : snapshot.routes) {
+        auto backup = rule.targets.front();
+        backup.address = "192.0.2.2";
+        rule.targets.push_back(backup);
+    }
+    const auto lookup = [this](const SipTarget& target) -> std::optional<TargetHealthState> {
+        const auto value = monitor_.health(target);
+        return value ? std::optional{value->state_} : std::nullopt;
+    };
+    constexpr std::size_t kProbeCount = 5;
+    for (std::size_t index = 0; index < kProbeCount; ++index) {
+        advance(kInterval);
+        REQUIRE(probes_.size() == index + 1);
+        finish(index, index >= 3);
+        if (index == 2 || index == 3) {
+            CHECK(health().state_ == TargetHealthState::kDown);
+            for (const auto& rule : snapshot.routes) {
+                CHECK(select_route_candidates(rule.targets, lookup) == std::vector<std::size_t>{1});
+            }
+        }
+    }
+    CHECK(health().state_ == TargetHealthState::kUp);
+    for (const auto& rule : snapshot.routes) {
+        CHECK(select_route_candidates(rule.targets, lookup) == std::vector<std::size_t>{0, 1});
+    }
+    CHECK(health().consecutive_successes_ == 2);
+}
+
 TEST_CASE_METHOD(MonitorFixture, "Health monitor stops scheduling and ignores outstanding results", "[target_health]") {
     apply_snapshot();
     advance(kInterval);

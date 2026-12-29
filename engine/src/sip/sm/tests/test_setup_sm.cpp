@@ -6,6 +6,7 @@
 #include "sip/sm/setup_sm.hpp"
 #include "sip/sm/setup_sm_runner.hpp"
 #include "mock_sbc_actions.hpp"
+#include "sip/route_health/target_health_tracker.hpp"
 
 namespace SbcEngine {
 
@@ -550,6 +551,51 @@ TEST_CASE("Setup does not fail over a registered target", "[setup_sm]") {
     REQUIRE(runner.is_done());
     REQUIRE_FALSE(actions.was_called("resolve_route:1"));
     REQUIRE_FALSE(actions.was_called("start_exchange:next"));
+}
+
+TEST_CASE("Health filtering preserves terminal setup guards", "[setup_sm][target_health]") {
+    const bool registered = GENERATE(false, true);
+    const auto progress_code = GENERATE(180, 183);
+    const std::vector<Protocols::SipRouteTarget> targets{
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "down", .port = 5060, .codec = std::nullopt},
+        {
+            .kind = registered ? Protocols::SipRouteTargetKind::kRegistered : Protocols::SipRouteTargetKind::kSip,
+            .address = "selected",
+            .port = 5060,
+            .codec = std::nullopt,
+        },
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "successor", .port = 5060, .codec = std::nullopt},
+    };
+    const auto candidates = select_route_candidates(targets, [](const SipTarget& target) {
+        return target.address_ == "down" ? TargetHealthState::kDown : TargetHealthState::kUp;
+    });
+    REQUIRE(candidates == std::vector<std::size_t>{1, 2});
+    MockSetupActions actions;
+    for (const auto index : candidates) {
+        const auto& target = targets.at(index);
+        actions.route_resolutions_.push_back({
+            .kind_ = RouteResolution::Kind::kFound,
+            .attempt_ =
+                {
+                    .target_kind_ = target.kind,
+                    .destination_ = target.address,
+                    .required_codec_ = std::nullopt,
+                    .failoverable_ = target.kind != Protocols::SipRouteTargetKind::kRegistered,
+                    .has_successor_ = index == candidates.front(),
+                },
+        });
+    }
+    SetupSmRunner runner(actions, "setup");
+    REQUIRE(runner.process_event(Setup::Requested{}));
+    if (!registered) {
+        REQUIRE(runner.process_event(Setup::ProgressReceived{.status_code_ = progress_code}));
+        REQUIRE(runner.is_ringing());
+    }
+    REQUIRE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kRolledBack}));
+    CHECK(runner.is_done());
+    CHECK(actions.started_attempts_.size() == 1);
+    CHECK_FALSE(actions.was_called("start_exchange:successor"));
+    CHECK_FALSE(actions.was_called("resolve_route:1"));
 }
 
 TEST_CASE("Setup cancellation prevents a pending route retry", "[setup_sm]") {

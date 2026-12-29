@@ -154,12 +154,38 @@ registered targets, and recovery during an active call without reviving an
 excluded candidate. These tests require the suite-owned engine and websocket
 stub, so they are excluded from `--demo` and `--live-engine` runs.
 
+The health-aware matrix also includes:
+
+| Scenario | Expected behavior |
+| --- | --- |
+| Recovery (`health_recovery`) | A down/B up selects B; two successful probes recover A; the next call selects A. |
+| False-negative probes (`health_false_negative_sipp`) | SIPp ignores OPTIONS but accepts INVITE; the all-down route establishes through fail-open. |
+| Mixed health (`health_all_down_fail_open`, `mixed-*`) | Skip down A; B answers, sends 180 then 503, returns 486, or fails with 503 followed by C's 504. |
+| Final failure | Caller receives 504 and termination history records C's rejection. |
+| Registered target (`health_candidates_are_frozen`) | Selected registered target fails with 503; no successor is attempted. |
+| Snapshot replacement (`health_candidates_are_frozen`) | Active setup retains its selected route and candidates; the next call uses the replacement route. |
+
+The mixed-health and recovery helper services every target's probe socket
+while waiting for actual transition logs. This matters because probes are
+staggered: waiting on one socket first can let another endpoint's probe expire.
+Recovery uses a success threshold of two; unit tests also verify that the first
+success leaves a down endpoint excluded. Distinct probe transactions drive the
+thresholds; retransmissions cannot count as additional successes.
+
+Skipped targets remain bound throughout the call. The tests check their pending
+messages and sockets for INVITEs before releasing each attempt and after teardown.
+The SIPp false-negative case disables automatic OPTIONS replies and uses the
+optional ignore branch in `callee.xml.j2`. Ignored probes end without a response;
+the callee stays available for INVITEs without a scenario-count limit. The test
+waits for the down transition before starting `caller.xml.j2`.
+No additional SIPp templates are needed.
+
 From `engine/`:
 
 ```bash
 just build-dev
 just test-b2bua -k health_all_down_fail_open -rs
-just test-b2bua -k 'health_all_down_fail_open or health_candidates_are_frozen' -rs
+just test-b2bua -k 'health_all_down_fail_open or health_candidates_are_frozen or health_recovery or health_false_negative_sipp' -rs
 ctest --preset test-debug -R '^sip_tests$' --output-on-failure
 ```
 
