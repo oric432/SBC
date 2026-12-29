@@ -9,6 +9,7 @@
 #include <glaze/toml/read.hpp>
 
 #include "core/settings.hpp"
+#include "sip/call/call_capacity.hpp"
 
 #include "call_session_test_access.hpp"
 #include "ingress_test.hpp"
@@ -663,6 +664,44 @@ TEST_CASE_METHOD(CallCapacityTest, "Adding a user cap counts a call already in p
     admit_call("first");
     users_.set_snapshot({.users = {account()}});
     reject_call(caller_, "over-new-cap", kOtherUri);
+}
+
+TEST_CASE("CallCapacity keeps rule and user scopes independent", "[call_capacity][capacity]") {
+    CallCapacity capacity;
+    const std::string key = "bob@example.com";
+    const CallAdmission rule_only{
+        .selected_route_ = Protocols::SipRouteRule{.id = key, .targets = {}},
+        .caller_aor_ = std::nullopt};
+    const CallAdmission user_only{.selected_route_ = std::nullopt, .caller_aor_ = key};
+
+    capacity.acquire(rule_only);
+    CHECK_FALSE(capacity.has_rule_capacity(key, 1));
+    CHECK(capacity.has_user_capacity(key, 1));
+    CHECK(capacity.has_rule_capacity("other-rule", 1));
+    CHECK(capacity.has_rule_capacity(key, 0));
+
+    capacity.acquire(user_only);
+    capacity.acquire(user_only);
+    CHECK_FALSE(capacity.has_user_capacity(key, 2));
+    CHECK(capacity.has_user_capacity(key, 0));
+    CHECK(capacity.has_user_capacity("other@example.com", 1));
+
+    capacity.release(rule_only);
+    CHECK(capacity.has_rule_capacity(key, 1));
+    CHECK_FALSE(capacity.has_user_capacity(key, 2));
+    capacity.release(user_only);
+    CHECK_FALSE(capacity.has_user_capacity(key, 1));
+    CHECK(capacity.has_user_capacity(key, 2));
+    capacity.release(user_only);
+    CHECK(capacity.has_user_capacity(key, 1));
+}
+
+TEST_CASE("CallCapacity accepts admissions without scoped slots", "[call_capacity][capacity]") {
+    CallCapacity capacity;
+    capacity.acquire({});
+    capacity.release({});
+    CHECK(capacity.has_rule_capacity("rule", 1));
+    CHECK(capacity.has_user_capacity("bob@example.com", 1));
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches

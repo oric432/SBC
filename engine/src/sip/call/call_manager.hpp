@@ -14,6 +14,7 @@
 #include <pjsip_ua.h>
 
 #include "sip/call/call_admission.hpp"
+#include "sip/call/call_capacity.hpp"
 #include "sip/engine_stores.hpp"
 
 namespace SbcEngine {
@@ -97,8 +98,7 @@ private:
     void terminate_replaced_session(const std::string& call_id, bool matched_dialog_is_uac);
 
     std::unordered_map<std::string, std::unique_ptr<CallSession>> sessions_;
-    std::unordered_map<std::string, std::size_t> active_calls_by_rule_;
-    std::unordered_map<std::string, std::size_t> active_calls_by_aor_;
+    CallCapacity capacity_;
     std::vector<std::unique_ptr<CallSession>> retired_sessions_;
     std::vector<PendingReplacement> pending_replacements_;
     std::shared_ptr<RtpInactivityTimer> rtp_inactivity_timer_;
