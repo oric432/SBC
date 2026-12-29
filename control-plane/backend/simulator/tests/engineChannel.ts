@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { test } from 'node:test';
+import { WebSocket } from 'ws';
+import { loadChannel, status } from '../../tests/helpers/engineChannel';
+
+test('fake engine sends status over the backend channel without receiving an ACK', { timeout: 5000 }, async (t) => {
+  const { channel, store } = loadChannel();
+  const server = createServer();
+  channel.attachEngineChannel(server);
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const engine = new WebSocket(`ws://127.0.0.1:${address.port}${channel.ENGINE_WS_PATH}`);
+  t.after(() => engine.terminate());
+  const messages: { type: string }[] = [];
+  engine.on('message', (raw) => messages.push(JSON.parse(raw.toString())));
+  await once(engine, 'open');
+  engine.send(JSON.stringify({ type: 'engine_status', engine_status: status }));
+  engine.send(JSON.stringify({ type: 'engine_status', engine_status: { ...status, state: 'invalid' } }));
+  const pong = once(engine, 'pong');
+  engine.ping();
+  await pong;
+  assert.deepEqual(store.get(status.engine_id)?.status, status);
+  assert.equal(messages.filter((message) => message.type === 'ack').length, 0);
+  assert.equal(messages.filter((message) => message.type === 'snapshot').length, 1);
+});

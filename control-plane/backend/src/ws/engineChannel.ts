@@ -7,7 +7,9 @@ import { applyRegistrationEvent } from '../controllers/registrationsController';
 import { getRouteSnapshot } from '../controllers/routesController';
 import { getUsersSnapshot } from '../controllers/sipUsersController';
 import type { AckDto, WsEnvelope } from '../types/controlPlaneWs';
+import { engineStatusEnvelopeSchema } from '../types/controlPlaneWs';
 import { logger } from '../utils/logger';
+import { engineStatusStore } from './engineStatusStore';
 
 // The engine connects here instead of polling /api/b2bua/routes: on connect
 // it gets a full snapshot (routes + SIP users), and broadcastSnapshot()
@@ -85,6 +87,22 @@ const handleEngineMessage = (socket: WebSocket, raw: RawData): void => {
     envelope = JSON.parse(raw.toString()) as WsEnvelope;
   } catch (err) {
     logger.error(`engine websocket sent invalid JSON: ${(err as Error).message}`);
+    return;
+  }
+
+  // Status messages must not enter the call-event ACK chain.
+  if (envelope?.type === 'engine_status') {
+    const result = engineStatusEnvelopeSchema.safeParse(envelope);
+    if (result.success) {
+      engineStatusStore.set(result.data.engine_status, socket);
+    } else {
+      logger.error('engine websocket sent invalid engine_status message');
+    }
+    return;
+  }
+
+  if (!envelope || typeof envelope !== 'object') {
+    logger.error('engine websocket sent an unrecognized message');
     return;
   }
 

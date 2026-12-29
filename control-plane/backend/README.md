@@ -240,8 +240,9 @@ an optional integer, omitted until a valid route snapshot is applied. JSON `null
 Status receives no application ACK and is never replayed. Call and registration ACK behavior stays unchanged;
 call events retain reconnect replay. `engineStatusSchema` and `engineStatusEnvelopeSchema` in `src/types/controlPlaneWs.ts`
 validate the payload and complete envelope with Zod, reject unknown properties, and do not
-access the database. `EngineStatus` is inferred from the payload schema. Validation is not yet
-connected to the websocket channel; consumers will be implemented separately. Run
+access the database. `EngineStatus` is inferred from the payload schema. The websocket channel
+validates status before storing it, independently of database-backed call and registration
+processing. Run
 `npm run test:unit` to exercise validation without Postgres.
 
 `src/ws/engineStatusStore.ts` exports the process-local `engineStatusStore` and an isolated
@@ -250,4 +251,7 @@ that engine ID in arrival order, including its owning socket. `get` returns a co
 status and `received_at` (ISO-8601 UTC); socket references stay internal, with ownership
 checked via `isOwnedBy`. Receive timestamps come from the backend clock, not the engine.
 Records disappear on backend restart and assume a single backend instance. The store has
-no offline timeout or HTTP endpoint and is not yet connected to the websocket channel.
+no offline timeout or HTTP endpoint. Accepting status does not yet implement offline detection.
+
+**Status messages must not enter the call-event ACK chain.** Valid and invalid status
+messages receive no ACK; invalid status leaves the stored payload and receive timestamp unchanged.
