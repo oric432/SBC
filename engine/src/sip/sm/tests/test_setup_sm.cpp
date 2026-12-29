@@ -504,22 +504,32 @@ TEST_CASE("Setup skips unusable route candidates", "[setup_sm]") {
 
 TEST_CASE("Setup stops retrying when route candidates are exhausted", "[setup_sm]") {
     MockSetupActions actions;
-    actions.route_resolutions_ = {
-        {.kind_ = RouteResolution::Kind::kFound, .attempt_ = {.destination_ = "only", .required_codec_ = std::nullopt}},
-    };
+    const auto candidate_count = GENERATE(std::size_t{1}, std::size_t{3});
+    std::vector<std::string> expected_calls{"begin_setup"};
+    for (std::size_t index = 0; index < candidate_count; ++index) {
+        const auto destination = "target-" + std::to_string(index);
+        actions.route_resolutions_.push_back({
+            .kind_ = RouteResolution::Kind::kFound,
+            .attempt_ = {.destination_ = destination, .required_codec_ = std::nullopt},
+        });
+        expected_calls.push_back("resolve_route:" + std::to_string(index));
+        expected_calls.push_back("start_exchange:" + destination);
+    }
     SetupSmRunner runner(actions, "setup");
     REQUIRE(runner.process_event(Setup::Requested{}));
-    REQUIRE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kRolledBack}));
+    for (std::size_t index = 0; index < candidate_count; ++index) {
+        REQUIRE_FALSE(runner.is_done());
+        REQUIRE(actions.started_attempts_.size() == index + 1);
+        REQUIRE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kRolledBack}));
+    }
     REQUIRE(runner.is_done());
-    REQUIRE(
-        actions.calls_ == std::vector<std::string>{
-                              "begin_setup",
-                              "resolve_route:0",
-                              "start_exchange:only",
-                              "resolve_route:1",
-                              "route_failed",
-                              "terminate_call",
-                              "cleanup"});
+    expected_calls.insert(
+        expected_calls.end(),
+        {"resolve_route:" + std::to_string(candidate_count), "route_failed", "terminate_call", "cleanup"});
+    REQUIRE(actions.calls_ == expected_calls);
+    actions.reset();
+    REQUIRE_FALSE(runner.process_event(Setup::ExchangeFinished{ExchangeOutcome::kRolledBack}));
+    REQUIRE(actions.calls_.empty());
 }
 
 TEST_CASE("Setup does not fail over a registered target", "[setup_sm]") {

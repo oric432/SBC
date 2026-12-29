@@ -121,6 +121,48 @@ invite-session and dialog slots are cleared before the `CallSession` is
 destroyed. These ownership rules keep PJSIP callbacks from recovering a
 freed session through stale `mod_data` pointers.
 
+## Health-aware routing
+
+Setup snapshots the eligible targets in configured order. Down SIP targets
+are excluded when another target is eligible; unknown or missing health and
+registered targets remain eligible. If every target is down, setup fails open
+and tries the original ordered list. Later probe results cannot change the
+current call's candidates. Normal failover restrictions still apply.
+
+`test_b2bua_health_all_down_fail_open` covers:
+
+- A, B, and C down: A returns `503`, B returns `502`, and C answers `200`;
+  the INVITE attempts must occur in order A → B → C.
+- One down target: it still receives the INVITE and establishes the call.
+- A, B, and C down: `503`, `502`, then `504`; the caller receives `504`
+  and the control-plane termination history records that final rejection.
+- All down, A sends `180` then `503`: the caller receives both responses
+  and neither B nor C receives an INVITE.
+
+These cases use the existing raw UDP SIP peers to control OPTIONS and INVITE
+independently. Every target stays bound and leaves OPTIONS unanswered,
+including retransmissions. Before dialing, each case observes an OPTIONS
+request and the engine's `unknown -> down` transition for every endpoint.
+This synchronizes with actual health state rather than a fixed startup sleep.
+The tests check other target sockets before releasing each attempt, compare
+the received Request-URIs in order, and check every socket for extra INVITEs
+after teardown. Successful calls complete ACK and BYE; failed calls check the
+caller status and the control-plane stub's termination reason.
+
+`test_b2bua_health_candidates_are_frozen` also covers skipping down targets,
+registered targets, and recovery during an active call without reviving an
+excluded candidate. These tests require the suite-owned engine and websocket
+stub, so they are excluded from `--demo` and `--live-engine` runs.
+
+From `engine/`:
+
+```bash
+just build-dev
+just test-b2bua -k health_all_down_fail_open -rs
+just test-b2bua -k 'health_all_down_fail_open or health_candidates_are_frozen' -rs
+ctest --preset test-debug -R '^sip_tests$' --output-on-failure
+```
+
 ## Adding a new scenario
 
 Scenario XML lives in `templates/*.xml.j2` (Jinja2), rendered per test case by

@@ -1680,13 +1680,16 @@ class _RawSipPeer:
 
     def reply(self, request: _SipDatagram, status: int, *, to_tag: str | None = None, body: str = "") -> str:
         reasons = {
+            100: "Trying",
             180: "Ringing",
             200: "OK",
             481: "Call/Transaction Does Not Exist",
             486: "Busy Here",
             487: "Request Terminated",
             408: "Request Timeout",
+            502: "Bad Gateway",
             503: "Service Unavailable",
+            504: "Server Time-out",
         }
         to_line = _header_line(request.text, "To")
         if to_tag is not None and ";tag=" not in to_line:
@@ -3221,6 +3224,82 @@ def test_b2bua_health_candidates_are_frozen(
                 and _header_value(message, "Call-ID") != _header_value(outbound.text, "Call-ID"),
                 timeout_s=0.25,
             )
+            assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+        finally:
+            routes_stub_server.set_routes(initial_routes)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize(
+    "sbc_engine",
+    [{"sip.health_probe": {"interval_s": 2, "timeout_ms": 500, "failure_threshold": 1, "success_threshold": 1}}],
+    indirect=True, scope="function",
+)
+@pytest.mark.parametrize(
+    "target_count,statuses,send_progress",
+    [
+        pytest.param(3, (503, 502, 200), False, id="ordered-success"),
+        pytest.param(1, (200,), False, id="single-down-success"),
+        pytest.param(3, (503, 502, 504), False, id="exhausted-last-status"),
+        pytest.param(3, (503,), True, id="progress-stops-retry"),
+    ],
+)
+def test_b2bua_health_all_down_fail_open(
+    sbc_engine, ports, routes_stub_server, initial_routes, target_count, statuses, send_progress
+):
+    with ExitStack() as stack:
+        caller = stack.enter_context(closing(_RawSipPeer(ports.sbc_port)))
+        peers = [stack.enter_context(closing(_RawSipPeer(ports.sbc_port))) for _ in range(target_count)]
+        targets = tuple(RouteTarget("sip", "127.0.0.1", peer._port, timeout_ms=10000) for peer in peers)
+        try:
+            start = len(sbc_engine.log_lines)
+            routes_stub_server.push_routes([RouteRule("all-down", "service", 20, targets)])
+            assert _wait_for_log(sbc_engine, "applied routing table", start), sbc_engine.log_tail()
+            # Bound listeners leave OPTIONS unanswered while handling INVITEs independently.
+            for peer in peers:
+                peer.request("OPTIONS")
+            for peer in peers:
+                assert _wait_for_log(
+                    sbc_engine, f"SIP target 127.0.0.1:{peer._port} health unknown -> down", start,
+                ), sbc_engine.log_tail()
+
+            incoming = caller.invite()
+            attempt_uris = []
+            for index, status in enumerate(statuses):
+                peer = peers[index]
+                outbound = peer.request("INVITE")
+                attempt_uris.append(outbound.text.split(" ", 2)[1])
+                outbound_id = _header_value(outbound.text, "Call-ID")
+                peer.reply(outbound, 100)
+                # Check all other sockets before releasing the active attempt.
+                for other in peers:
+                    if other is not peer:
+                        other.assert_no_request("INVITE", timeout_s=0.1)
+                if send_progress:
+                    peer.reply(outbound, 180, to_tag="attempt")
+                    incoming.provisional = caller.response("INVITE", incoming.call_id, 180).text
+                peer.reply(outbound, status, to_tag="attempt", body=_raw_sdp(42000) if status == 200 else "")
+                peer.request("ACK", outbound_id)
+
+            incoming.final = caller._receive(
+                lambda message: (_sip_status(message) or 0) >= 200
+                and _sip_cseq(message)[1] == "INVITE"
+                and _header_value(message, "Call-ID") == incoming.call_id
+            ).text
+            assert _sip_status(incoming.final) == statuses[-1], incoming.final
+            caller.ack(incoming)
+            assert attempt_uris == [f"sip:service@127.0.0.1:{peer._port}" for peer in peers[:len(statuses)]]
+
+            if statuses[-1] == 200:
+                _end_call_from_caller(caller, peer, incoming, outbound_id)
+            terminated = routes_stub_server.wait_for_call_terminated(incoming.call_id)
+            if statuses[-1] == 200:
+                assert terminated["status"] == "Success", terminated
+            else:
+                assert terminated["status"] == "Failed", terminated
+                assert terminated["failure_reason"] == f"callee rejected the call with {statuses[-1]}", terminated
+            for peer in peers:
+                peer.assert_no_request("INVITE", timeout_s=0.5)
             assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
         finally:
             routes_stub_server.set_routes(initial_routes)
