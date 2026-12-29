@@ -255,3 +255,14 @@ no offline timeout or HTTP endpoint. Accepting status does not yet implement off
 
 **Status messages must not enter the call-event ACK chain.** Valid and invalid status
 messages receive no ACK; invalid status leaves the stored payload and receive timestamp unchanged.
+
+Run `npm run test:unit` from `control-plane/backend` for schema, store, and fake-engine
+WebSocket tests without Postgres. `tests/engineChannel.ts` verifies the initial snapshot,
+valid status storage, invalid status preserving backend freshness, and exactly one ACK per
+call or registration event. Controlled handler promises prove status updates while event
+processing is pending; ping/pong barriers and bounded waits avoid arbitrary sleeps. Test
+sockets close gracefully and server shutdown is awaited.
+
+Preserve these ACK-isolation tests when changing channel dispatch. Run
+`npm run simulator:test` for fake-engine simulation coverage and the existing route
+simulator regressions.

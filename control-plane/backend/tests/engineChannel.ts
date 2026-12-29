@@ -1,42 +1,16 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { WebSocket } from 'ws';
-import { loadChannel, status } from './helpers/engineChannel';
+import { connectFakeEngine, loadChannel, status, waitForFrame } from './helpers/engineChannel';
 
-test('status bypasses pending database events and never receives an ACK', { timeout: 5000 }, async (t) => {
+test('status preserves call and registration ACKs over WebSocket', { timeout: 10000 }, async (t) => {
   const { channel, store, applied, errors, setTime, setApply } = loadChannel();
   const storeSet = t.mock.method(store, 'set');
-  const server = createServer();
-  channel.attachEngineChannel(server);
-  server.listen(0, '127.0.0.1');
-  t.after(() => server.close());
-  await once(server, 'listening');
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
-  const engine = new WebSocket(`ws://127.0.0.1:${address.port}${channel.ENGINE_WS_PATH}`);
-  t.after(() => engine.terminate());
-  const messages: unknown[] = [];
-  engine.on('message', (raw) => messages.push(JSON.parse(raw.toString())));
-  await once(engine, 'open');
-  // Ping/pong is a wire-order barrier: all preceding inbound messages have been handled.
-  const flush = async () => {
-    const pong = once(engine, 'pong');
-    engine.ping();
-    await pong;
-  };
-  await flush();
+  const { engine, messages, flush } = await connectFakeEngine(t, channel);
+  assert.deepEqual(messages, [{ type: 'snapshot', routes_snapshot: { routes: [] }, users_snapshot: { users: [] }, seq: 1 }]);
   messages.length = 0;
 
-  let release!: () => void;
-  const pending = new Promise<void>((resolve) => { release = resolve; });
-  t.after(() => release());
-  setApply(async () => pending);
-  engine.send(JSON.stringify({ type: 'call_started', call_started: {} }));
   engine.send(JSON.stringify({ type: 'engine_status', engine_status: status }));
   await flush();
-  assert.deepEqual(applied, ['call_started']);
   assert.deepEqual(store.get(status.engine_id), { status, received_at: '2026-12-29T10:00:00.000Z' });
   assert.deepEqual(messages, []);
   const receivingSocket = storeSet.mock.calls[0].arguments[1];
@@ -56,24 +30,63 @@ test('status bypasses pending database events and never receives an ACK', { time
   assert.equal(storeSet.mock.callCount(), 1);
   assert.deepEqual(messages, []);
 
-  const ack = once(engine, 'message');
-  release();
-  await ack;
+  // A normal event still gets its own ACK after status traffic.
+  const normalAck = waitForFrame(engine, 'message');
+  engine.send(JSON.stringify({ type: 'call_started', call_started: {} }));
+  await normalAck;
+  await flush();
   assert.deepEqual(messages, [{ type: 'ack', success: true }]);
   messages.length = 0;
-  setApply(async (type) => { if (type === 'call_updated' || type === 'registration') throw new Error('DB failed'); });
-  for (const type of ['call_updated', 'call_terminated', 'registration']) {
-    const response = once(engine, 'message');
+
+  for (const [index, type] of ['call_updated', 'registration'].entries()) {
+    let release!: () => void;
+    let completed = false;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    t.after(() => release());
+    setApply(async (eventType) => {
+      assert.equal(eventType, type);
+      await pending;
+      completed = true;
+    });
+    engine.send(JSON.stringify({ type, [type]: {} }));
+    const updated = { ...status, uptime_seconds: 20 + index };
+    const receivedAt = `2026-12-29T10:02:0${index}.000Z`;
+    setTime(receivedAt);
+    engine.send(JSON.stringify({ type: 'engine_status', engine_status: updated }));
+    await flush();
+    assert.equal(applied.at(-1), type);
+    assert.equal(completed, false);
+    assert.deepEqual(store.get(status.engine_id), { status: updated, received_at: receivedAt });
+    assert.deepEqual(messages, []);
+
+    const beforeInvalid = store.get(status.engine_id);
+    setTime('2026-12-29T10:03:00Z');
+    engine.send(JSON.stringify({ type: 'engine_status', engine_status: { ...updated, state: 'invalid' } }));
+    await flush();
+    assert.deepEqual(store.get(status.engine_id), beforeInvalid);
+    assert.equal(completed, false);
+    assert.deepEqual(messages, []);
+
+    const ack = waitForFrame(engine, 'message');
+    release();
+    await ack;
+    // Another status after completion cannot consume or generate an extra event ACK.
+    engine.send(JSON.stringify({ type: 'engine_status', engine_status: updated }));
+    await flush();
+    assert.equal(completed, true);
+    assert.deepEqual(messages, [{ type: 'ack', success: true }]);
+    messages.length = 0;
+  }
+
+  // Preserve negative ACKs as well as the normal success path.
+  setApply(async (type) => { if (type === 'call_terminated' || type === 'registration') throw new Error('DB failed'); });
+  for (const type of ['call_terminated', 'registration']) {
+    const response = waitForFrame(engine, 'message');
     engine.send(JSON.stringify({ type, [type]: {} }));
     await response;
+    await flush();
+    assert.deepEqual(messages, [{ type: 'ack', success: false }]);
+    messages.length = 0;
   }
-  assert.deepEqual(applied, ['call_started', 'call_updated', 'call_terminated', 'registration']);
-  assert.deepEqual(messages, [
-    { type: 'ack', success: false }, { type: 'ack', success: true }, { type: 'ack', success: false },
-  ]);
-  setApply(async () => {});
-  const registrationAck = once(engine, 'message');
-  engine.send(JSON.stringify({ type: 'registration', registration: {} }));
-  await registrationAck;
-  assert.deepEqual(messages.at(-1), { type: 'ack', success: true });
+  assert.deepEqual(applied, ['call_started', 'call_updated', 'registration', 'call_terminated', 'registration']);
 });

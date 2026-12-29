@@ -1,3 +1,7 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { TestContext } from 'node:test';
+import { WebSocket } from 'ws';
 import { createRequire } from 'node:module';
 import { EngineStatusStore } from '../../src/ws/engineStatusStore';
 import type { EngineStatus } from '../../src/types/controlPlaneWs';
@@ -39,5 +43,56 @@ export const loadChannel = () => {
     channel, store, applied, errors,
     setTime: (value: string) => { time = new Date(value); },
     setApply: (value: typeof apply) => { apply = value; },
+  };
+};
+
+// Explicit deadlines turn missing frames or shutdown events into bounded test failures.
+export const waitForFrame = (socket: WebSocket, event: 'message' | 'pong' | 'open' | 'close') =>
+  once(socket, event, { signal: AbortSignal.timeout(2000) });
+
+export const connectFakeEngine = async (t: TestContext, channel: ReturnType<typeof loadChannel>['channel']) => {
+  const server = createServer();
+  const connection: { engine?: WebSocket } = {};
+  t.after(async () => {
+    const { engine } = connection;
+    try {
+      if (engine && engine.readyState !== WebSocket.CLOSED) {
+        const closed = waitForFrame(engine, 'close');
+        if (engine.readyState === WebSocket.CONNECTING) engine.terminate();
+        else engine.close();
+        try {
+          await closed;
+        } catch (error) {
+          engine.terminate();
+          throw error;
+        }
+      }
+    } finally {
+      if (server.listening) {
+        await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      }
+    }
+  });
+  channel.attachEngineChannel(server);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening', { signal: AbortSignal.timeout(2000) });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Expected a TCP test server');
+  const socket = new WebSocket(`ws://127.0.0.1:${address.port}${channel.ENGINE_WS_PATH}`);
+  connection.engine = socket;
+  const messages: Record<string, unknown>[] = [];
+  socket.on('message', (raw) => messages.push(JSON.parse(raw.toString())));
+  const initialSnapshot = waitForFrame(socket, 'message');
+  await waitForFrame(socket, 'open');
+  await initialSnapshot;
+  return {
+    engine: socket,
+    messages,
+    // Pong is a wire-order barrier, not a delay: preceding inbound frames have been dispatched.
+    flush: async () => {
+      const pong = waitForFrame(socket, 'pong');
+      socket.ping();
+      await pong;
+    },
   };
 };
