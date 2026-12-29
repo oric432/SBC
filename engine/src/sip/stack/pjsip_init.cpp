@@ -334,7 +334,10 @@ void PjsipStack::run(RoutesStore& routes) {
     // Installation and all health reads stay on the SIP thread, alongside monitor updates.
     if (router_ != nullptr) {
         // Each lookup retains the monitor through call teardown after run() returns.
-        router_->set_health_lookup([monitor](const SipTarget& target) { return monitor->health(target); });
+        router_->set_health_lookup([monitor](const SipTarget& target) -> std::optional<TargetHealthState> {
+            const auto health = monitor->health(target);
+            return health ? std::optional{health->state_} : std::nullopt;
+        });
     }
     running_ = true;
     while (running_) {

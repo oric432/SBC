@@ -22,7 +22,7 @@ public:
         const EngineStores& stores,
         RegistrarConfig* registrar_config,
         boost::asio::any_io_executor executor,
-        std::function<std::optional<TargetHealth>(const SipTarget&)> health_lookup = {})
+        std::function<std::optional<TargetHealthState>(const SipTarget&)> health_lookup = {})
         : call_manager_(manager)
         , request_actions_(ctx, manager, stores, std::move(executor), std::move(health_lookup))
         , options_actions_(ctx)
@@ -35,7 +35,7 @@ public:
     // once ControlPlaneClient is.
     void set_registration_sink(IRegistrationSink* sink) { registrar_actions_.set_registration_sink(sink); }
 
-    void set_health_lookup(std::function<std::optional<TargetHealth>(const SipTarget&)> lookup) {
+    void set_health_lookup(std::function<std::optional<TargetHealthState>(const SipTarget&)> lookup) {
         request_actions_.set_health_lookup(std::move(lookup));
     }
 

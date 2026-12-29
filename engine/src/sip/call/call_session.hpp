@@ -66,7 +66,7 @@ public:
         const EngineStores& stores,
         const boost::asio::any_io_executor& executor,
         pjsip_rx_data* rdata,
-        std::function<std::optional<TargetHealth>(const SipTarget&)> health_lookup = {});
+        std::function<std::optional<TargetHealthState>(const SipTarget&)> health_lookup = {});
     ~CallSession();
 
     CallSession(const CallSession&) = delete;

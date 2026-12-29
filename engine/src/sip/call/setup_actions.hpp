@@ -26,7 +26,7 @@ public:
     SetupActions(
         CallSession& session,
         const EngineStores& stores,
-        std::function<std::optional<TargetHealth>(const SipTarget&)> health_lookup = {})
+        std::function<std::optional<TargetHealthState>(const SipTarget&)> health_lookup = {})
         : session_(session)
         , stores_(stores)
         , health_lookup_(std::move(health_lookup)) {}
@@ -69,7 +69,7 @@ private:
     void terminate_failed_attempt(int status_code, std::string reason);
     CallSession& session_;
     EngineStores stores_;
-    std::function<std::optional<TargetHealth>(const SipTarget&)> health_lookup_;
+    std::function<std::optional<TargetHealthState>(const SipTarget&)> health_lookup_;
     // The status code report_progress() last actually sent the caller (post
     // callee-code mirroring), 0 before the first one -- lets is_new_progress()
     // tell a genuine status change from a retransmission (see #214).

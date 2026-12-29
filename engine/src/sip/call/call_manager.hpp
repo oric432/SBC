@@ -42,7 +42,7 @@ public:
         const EngineStores& stores,
         const boost::asio::any_io_executor& executor,
         pjsip_rx_data* rdata,
-        std::function<std::optional<TargetHealth>(const SipTarget&)> health_lookup = {});
+        std::function<std::optional<TargetHealthState>(const SipTarget&)> health_lookup = {});
     CallSession* find_by_call_id(const std::string& call_id);
     CallSession* find_by_inv(pjsip_inv_session* inv);
     CallSession* find_by_dialog(pjsip_dialog* dialog);

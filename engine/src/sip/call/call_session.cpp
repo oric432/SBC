@@ -29,7 +29,7 @@ CallSession::CallSession(
     const EngineStores& stores,
     const boost::asio::any_io_executor& executor,
     pjsip_rx_data* rdata,
-    std::function<std::optional<TargetHealth>(const SipTarget&)> health_lookup)
+    std::function<std::optional<TargetHealthState>(const SipTarget&)> health_lookup)
     : call_id_(std::move(call_id))
     , ctx_(ctx)
     , call_manager_(call_manager)

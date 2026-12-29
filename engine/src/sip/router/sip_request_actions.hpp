@@ -23,14 +23,14 @@ public:
         CallManager* manager,
         const EngineStores& stores,
         boost::asio::any_io_executor executor,
-        std::function<std::optional<TargetHealth>(const SipTarget&)> health_lookup = {})
+        std::function<std::optional<TargetHealthState>(const SipTarget&)> health_lookup = {})
         : ctx_(ctx)
         , call_manager_(manager)
         , stores_(stores)
         , executor_(std::move(executor))
         , health_lookup_(std::move(health_lookup)) {}
 
-    void set_health_lookup(std::function<std::optional<TargetHealth>(const SipTarget&)> lookup) {
+    void set_health_lookup(std::function<std::optional<TargetHealthState>(const SipTarget&)> lookup) {
         health_lookup_ = std::move(lookup);
     }
 
@@ -61,6 +61,6 @@ private:
     CallManager* call_manager_;
     EngineStores stores_;
     boost::asio::any_io_executor executor_;
-    std::function<std::optional<TargetHealth>(const SipTarget&)> health_lookup_;
+    std::function<std::optional<TargetHealthState>(const SipTarget&)> health_lookup_;
 };
 } // namespace SbcEngine

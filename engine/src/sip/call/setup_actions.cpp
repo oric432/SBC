@@ -156,13 +156,7 @@ RouteResolution SetupActions::resolve_next_route() {
         Log::sip()->warn("[{}] route for {} has no target", session_.call_id(), request_uri);
         return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
     }
-    const auto selected = select_next_route_target(
-        route.targets,
-        attempted_targets_,
-        [this](const SipTarget& target) -> std::optional<TargetHealthState> {
-            const auto health = health_lookup_ ? health_lookup_(target) : std::nullopt;
-            return health ? std::optional{health->state_} : std::nullopt;
-        });
+    const auto selected = select_next_route_target(route.targets, attempted_targets_, health_lookup_);
     if (!selected) {
         Log::sip()->warn("[{}] route for {} has no remaining target", session_.call_id(), request_uri);
         return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};

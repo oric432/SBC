@@ -608,19 +608,15 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
 TEST_CASE("Health lookup preserves its endpoint and optional result", "[setup_actions]") {
     const SipTarget endpoint{.address_ = "203.0.113.10", .port_ = 5070};
     const SipTarget* received = nullptr;
-    std::optional<TargetHealth> health =
-        TargetHealth{.state_ = TargetHealthState::kDown, .consecutive_successes_ = 2, .consecutive_failures_ = 3};
-    const std::function<std::optional<TargetHealth>(const SipTarget&)> lookup = [&](const SipTarget& target) {
+    std::optional<TargetHealthState> health = TargetHealthState::kDown;
+    const std::function<std::optional<TargetHealthState>(const SipTarget&)> lookup = [&](const SipTarget& target) {
         received = &target;
         return health;
     };
     const auto result = lookup(endpoint);
     CHECK(received == &endpoint);
     REQUIRE(result);
-    const auto actual = result.value_or(TargetHealth{});
-    CHECK(actual.state_ == TargetHealthState::kDown);
-    CHECK(actual.consecutive_successes_ == 2);
-    CHECK(actual.consecutive_failures_ == 3);
+    CHECK(result == TargetHealthState::kDown);
     health.reset();
     CHECK_FALSE(lookup(endpoint));
 }
@@ -634,9 +630,9 @@ TEST_CASE("Call construction retains its optional health lookup by value", "[cal
     auto* unknown = manager.create_session("unknown-health", &context, EngineStores{}, ioc.get_executor(), nullptr);
     CHECK(unknown->setup_actions().resolve_next_route().kind_ == RouteResolution::Kind::kRejected);
 
-    auto health = std::make_shared<TargetHealth>();
-    const std::weak_ptr<TargetHealth> retained = health;
-    std::function<std::optional<TargetHealth>(const SipTarget&)> lookup = [health](const SipTarget&) {
+    auto health = std::make_shared<TargetHealthState>(TargetHealthState::kUnknown);
+    const std::weak_ptr<TargetHealthState> retained = health;
+    std::function<std::optional<TargetHealthState>(const SipTarget&)> lookup = [health](const SipTarget&) {
         return std::optional{*health};
     };
     auto* session =
@@ -708,10 +704,10 @@ TEST_CASE("SetupActions rechecks health between ordered attempts on the captured
     if (scenario == 3) {
         std::ranges::fill(health, TargetHealthState::kDown);
     }
-    std::function<std::optional<TargetHealth>(const SipTarget&)> lookup =
-        [&](const SipTarget& target) -> std::optional<TargetHealth> {
+    std::function<std::optional<TargetHealthState>(const SipTarget&)> lookup =
+        [&](const SipTarget& target) -> std::optional<TargetHealthState> {
         const auto index = static_cast<std::size_t>((target.port_ - kFirstPort) / kPortStep);
-        return TargetHealth{.state_ = health.at(index)};
+        return health.at(index);
     };
     auto* session = manager.create_session(
         "ordered-route",
