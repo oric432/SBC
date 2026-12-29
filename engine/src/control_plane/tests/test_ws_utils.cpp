@@ -159,12 +159,14 @@ TEST_CASE("serialize_envelope round-trips a call_terminated event and omits unse
             .status = std::string(Protocols::CallStatus::kSuccess),
             .failure_reason = std::nullopt,
             .ended_at = "2026-09-20T10:00:00.000Z",
-            .duration_seconds = kDurationSeconds});
+            .duration_seconds = kDurationSeconds,
+        });
 
     const auto json = serialize_envelope(envelope);
     REQUIRE(json.has_value());
     CHECK_FALSE(json->contains("failure_reason"));
     CHECK_FALSE(json->contains("call_started"));
+    CHECK_FALSE(json->contains("engine_status"));
 
     const auto parsed = parse_envelope(*json);
     REQUIRE(parsed.has_value());
@@ -173,6 +175,37 @@ TEST_CASE("serialize_envelope round-trips a call_terminated event and omits unse
     CHECK(parsed->call_terminated->sip_call_id == "abc@host");
     CHECK(parsed->call_terminated->status == "Success");
     CHECK(parsed->call_terminated->duration_seconds == kDurationSeconds);
+}
+
+TEST_CASE("engine status serializes both startup states and optional route version") {
+    constexpr std::uint64_t kUptimeSeconds = 1234;
+    Protocols::EngineStatus status{.engine_id = "engine-01", .boot_id = "process-01", .uptime_seconds = kUptimeSeconds};
+    const auto state = GENERATE(Protocols::EngineState::Starting, Protocols::EngineState::Ready);
+    status.state = state;
+    const auto route_version = GENERATE(std::optional<std::int64_t>{}, std::optional<std::int64_t>{42});
+    status.route_snapshot_version = route_version;
+    const auto json = serialize_envelope(make_envelope(status));
+    REQUIRE(json.has_value());
+    CHECK(json->contains(R"("version":"2")"));
+    CHECK(json->contains(state == Protocols::EngineState::Starting ? R"("state":"starting")" : R"("state":"ready")"));
+    CHECK(json->contains("route_snapshot_version") == route_version.has_value());
+    CHECK_FALSE(json->contains(R"("route_snapshot_version":null)"));
+    CHECK_FALSE(json->contains("registration"));
+    CHECK_FALSE(json->contains("seq"));
+    const auto parsed = parse_envelope(*json);
+    REQUIRE(parsed.has_value());
+    CHECK(parsed->type == "engine_status");
+    REQUIRE(parsed->engine_status.has_value());
+    CHECK(parsed->engine_status->engine_id == status.engine_id);
+    CHECK(parsed->engine_status->boot_id == status.boot_id);
+    CHECK(parsed->engine_status->version == "2");
+    CHECK(parsed->engine_status->uptime_seconds == kUptimeSeconds);
+    CHECK(parsed->engine_status->state == state);
+    CHECK(parsed->engine_status->route_snapshot_version == route_version);
+}
+
+TEST_CASE("engine status rejects unsupported state") {
+    CHECK_FALSE(parse_envelope(R"({"type":"engine_status","engine_status":{"state":"stopping"}})"));
 }
 
 TEST_CASE("parse_envelope rejects malformed JSON") {

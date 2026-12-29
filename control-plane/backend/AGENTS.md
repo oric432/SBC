@@ -66,3 +66,22 @@ field names, optionality, or int ranges.
   off) but prefer typed where easy.
 - Controllers stay thin: query via `db`, map rows to the response type, `sendSuccess`/throw an
   error class. Business logic doesn't belong in route files.
+
+## Engine status contract
+
+The shared contract is `engine/src/protocols/control_plane_ws.hpp` and
+`control-plane/backend/src/types/controlPlaneWs.ts` (repository-relative). Keep both definitions,
+validation, tests, and documentation synchronized by hand whenever the contract changes.
+
+```json
+{"type":"engine_status","engine_status":{"engine_id":"engine-01","boot_id":"unique-per-process-start","version":"2","uptime_seconds":1234,"state":"ready","route_snapshot_version":42}}
+```
+
+IDs are nonempty strings; uptime is a nonnegative integer. `boot_id` stays unchanged across
+reconnects and changes on process restart. State supports only `starting` and `ready`. Ready
+means startup completed and the engine can accept SIP traffic. `route_snapshot_version` is
+an optional integer, omitted until a valid route snapshot is applied. JSON `null` is rejected.
+Status receives
+no application ACK and is never replayed. Call and registration ACK behavior stays unchanged;
+call events retain reconnect replay. This commit defines the contract and validation only,
+with producers and consumers implemented separately.

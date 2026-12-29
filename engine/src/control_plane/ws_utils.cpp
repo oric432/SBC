@@ -24,7 +24,8 @@ Result<WsUrlParts> parse_ws_url(std::string_view url) {
     return WsUrlParts{
         .host_ = std::string(authority.substr(0, colon_pos)),
         .port_ = std::string(authority.substr(colon_pos + 1)),
-        .target_ = std::move(target)};
+        .target_ = std::move(target),
+    };
 }
 
 Result<Protocols::WsEnvelope> parse_envelope(std::string_view raw) {
@@ -64,6 +65,13 @@ build_envelope(std::string_view type, std::optional<Event> Protocols::WsEnvelope
     return envelope;
 }
 } // namespace
+
+Protocols::WsEnvelope make_envelope(Protocols::EngineStatus event) {
+    return build_envelope(
+        Protocols::WsMessageType::kEngineStatus,
+        &Protocols::WsEnvelope::engine_status,
+        std::move(event));
+}
 
 Protocols::WsEnvelope make_envelope(Protocols::RegistrationEvent event) {
     return build_envelope(

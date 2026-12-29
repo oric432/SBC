@@ -107,3 +107,18 @@ When writing or modifying C++ code in the engine, adhere to the following error 
 - **Consult the User for New Categories**: If a custom `std::error_code` category does not exist for the current domain and the code has many potential errors, ask the user before creating a new custom `std::error_code` category.
 - **Consult the User for New Codes**: Ask the user for permission before adding new error enum values to an existing `std::error_category`.
 - **Informative Unrecoverable Errors**: If errors are not recoverable but you want to provide more information, use `std::string_view` strictly for statically allocated string literals (e.g., as the error type in `std::expected<T, std::string_view>`). Do not use `std::string_view` for dynamically formatted strings to avoid dangling pointers.
+
+## Engine status contract
+
+The shared WebSocket contract lives in `src/protocols/control_plane_ws.hpp` and
+`../control-plane/backend/src/types/controlPlaneWs.ts`. Update both definitions, validation,
+tests, and documentation together whenever the contract changes; there is no code generation.
+
+`engine_status` carries `engine_status: { engine_id, boot_id, version: "2", uptime_seconds,
+state, route_snapshot_version }`. IDs are nonempty strings; uptime is a nonnegative integer.
+`boot_id` identifies one process start: it stays unchanged across reconnects and changes on restart.
+State supports only `starting` and `ready`; ready means startup completed and the engine can
+accept SIP traffic. `route_snapshot_version` is an optional integer, omitted until a valid
+route snapshot is applied; JSON `null` is not accepted. Status receives no application ACK and is never replayed.
+Call and registration ACK behavior stays unchanged; calls retain their reconnect replay behavior.
+This change defines the contract only; producers and consumers are implemented separately.

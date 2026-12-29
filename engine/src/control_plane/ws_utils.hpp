@@ -24,6 +24,7 @@ Result<std::string> serialize_envelope(const Protocols::WsEnvelope& envelope);
 
 // One overload per engine -> control plane message type: sets `type` and the
 // matching payload field, so a caller can't pair them wrongly.
+Protocols::WsEnvelope make_envelope(Protocols::EngineStatus event);
 Protocols::WsEnvelope make_envelope(Protocols::RegistrationEvent event);
 Protocols::WsEnvelope make_envelope(Protocols::CallStarted event);
 Protocols::WsEnvelope make_envelope(Protocols::CallUpdated event);

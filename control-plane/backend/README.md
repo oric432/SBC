@@ -222,3 +222,22 @@ reconnecting fetches the current full snapshot.
 Route updates on this channel use full v2 snapshots. Sending the shared `SipRouteUpdate` delta
 with `expected_version` would require a separate end-to-end change for engine delta application,
 version mismatch handling, and full-snapshot recovery.
+
+## Engine status contract
+
+The shared contract is `engine/src/protocols/control_plane_ws.hpp` and
+`control-plane/backend/src/types/controlPlaneWs.ts` (repository-relative). Keep both definitions,
+validation, tests, and documentation synchronized by hand whenever the contract changes.
+
+```json
+{"type":"engine_status","engine_status":{"engine_id":"engine-01","boot_id":"unique-per-process-start","version":"2","uptime_seconds":1234,"state":"ready","route_snapshot_version":42}}
+```
+
+IDs are nonempty strings; uptime is a nonnegative integer. `boot_id` stays unchanged across
+reconnects and changes on process restart. State supports only `starting` and `ready`. Ready
+means startup completed and the engine can accept SIP traffic. `route_snapshot_version` is
+an optional integer, omitted until a valid route snapshot is applied. JSON `null` is rejected.
+Status receives
+no application ACK and is never replayed. Call and registration ACK behavior stays unchanged;
+call events retain reconnect replay. This commit defines the contract and validation only,
+with producers and consumers implemented separately.

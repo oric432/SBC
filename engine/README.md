@@ -171,3 +171,22 @@ Unit tests cover the state machines (mocked actions), `Sdp`, `extract_utils`, `R
 `ReinviteHandler::media_changed` and the RTP/transcoding classes under `src/net/rtp/`. `PjsipStack`,
 `MessageRouter` and the per-call adapters/handlers have no unit coverage — verify changes there with
 `just test-b2bua` (live SIPp calls, see `tests/integration/b2bua/README.md`).
+
+## Engine status contract
+
+The shared WebSocket contract lives in `src/protocols/control_plane_ws.hpp` and
+`../control-plane/backend/src/types/controlPlaneWs.ts`. Update both definitions, validation,
+tests, and documentation together whenever the contract changes; there is no code generation.
+
+`engine_status` carries `engine_status: { engine_id, boot_id, version: "2", uptime_seconds,
+state, route_snapshot_version }`. IDs are nonempty strings; uptime is a nonnegative integer.
+`boot_id` identifies one process start: it stays unchanged across reconnects and changes on restart.
+State supports only `starting` and `ready`; ready means startup completed and the engine can
+accept SIP traffic. `route_snapshot_version` is an optional integer, omitted until a valid
+route snapshot is applied; JSON `null` is not accepted. Status receives no application ACK and is never replayed.
+Call and registration ACK behavior stays unchanged; calls retain their reconnect replay behavior.
+This change defines the contract only; producers and consumers are implemented separately.
+
+```json
+{"type":"engine_status","engine_status":{"engine_id":"engine-01","boot_id":"unique-per-process-start","version":"2","uptime_seconds":1234,"state":"ready","route_snapshot_version":42}}
+```
