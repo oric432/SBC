@@ -8,7 +8,7 @@ add_library(control_plane STATIC
 target_include_directories(control_plane PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(control_plane PUBLIC
     project_options
-    core
+    sbc_core
     sip
     protocols
     third_party::boost_asio

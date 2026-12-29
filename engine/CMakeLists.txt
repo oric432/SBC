@@ -102,7 +102,7 @@ if(BUILD_ENGINE)
 
     target_link_libraries(SbcEngine PRIVATE
         project_options
-        core
+        sbc_core
         net
         sip
         protocols
