@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <pjsip_ua.h>
 
@@ -77,6 +78,7 @@ private:
     std::string_view failure_status_ = Protocols::CallStatus::kFailed;
     std::string failure_reason_;
     std::optional<Protocols::SipRouteRule> selected_route_;
+    std::vector<std::size_t> selected_candidates_;
     std::optional<RouteAttempt> current_attempt_;
     std::optional<AttemptFailure> last_attempt_failure_;
 };

@@ -25,7 +25,11 @@ Matching rules are ranked in this order, with each step breaking ties from the p
 5. Lower rule ID (ascending lexical order) wins.
 
 A winning `reject` rule or an unmatched call receives SIP 403. A winning `route` rule is
-captured at setup start. Its targets are tried serially in configured order. Each attempt has
+captured at setup start along with a fixed list of eligible target indices. Explicitly down SIP
+targets are filtered out; up, unknown, and missing-health targets remain eligible, as do registered
+targets. If every target is down, all targets remain eligible as a fallback. Eligible targets are
+tried serially in configured order. Later probe updates cannot reorder this per-call snapshot or
+revive excluded targets during retries. Existing failover restrictions still apply. Each attempt has
 its own `timeout_ms` deadline, defaulting to 4,000 ms when omitted or zero.
 
 While `SetupSm` is in `Negotiating`, a SIP target can fail over after a deadline, a transport

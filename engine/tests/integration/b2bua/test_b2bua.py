@@ -3147,3 +3147,80 @@ def test_health_probe_default_timeout(sbc_engine, ports, routes_stub_server, ini
     finally:
         routes_stub_server.set_routes(initial_routes)
         peer.close()
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize(
+    "sbc_engine",
+    [{"sip.health_probe": {"interval_s": 2, "timeout_ms": 500, "failure_threshold": 1, "success_threshold": 1}}],
+    indirect=True, scope="function",
+)
+@pytest.mark.parametrize(
+    "down_index,recover,registered", [(0, False, False), (1, False, False), (1, True, False), (0, False, True)]
+)
+def test_b2bua_health_candidates_are_frozen(
+    sbc_engine, ports, routes_stub_server, initial_routes, registered_user, down_index, recover, registered
+):
+    with (
+        closing(_RawSipPeer(ports.sbc_port)) as caller,
+        closing(_RawSipPeer(ports.sbc_port)) as first,
+        closing(_RawSipPeer(ports.sbc_port)) as second,
+    ):
+        peers = (first, second)
+        down = peers[down_index]
+        up = peers[1 - down_index]
+        targets = tuple(RouteTarget("sip", "127.0.0.1", peer._port, timeout_ms=10000) for peer in peers)
+        if registered:
+            up.register(registered_user)
+            targets = (
+                targets[0],
+                RouteTarget("registered", f"{registered_user.username}@{registered_user.realm}"),
+                targets[1],
+            )
+        seen = set()
+
+        def next_probe(peer):
+            probe = peer._receive(
+                lambda message: _sip_method(message) == "OPTIONS" and _header_value(message, "Call-ID") not in seen,
+                timeout_s=5,
+            )
+            seen.add(_header_value(probe.text, "Call-ID"))
+            return probe
+
+        try:
+            start = len(sbc_engine.log_lines)
+            routes_stub_server.push_routes([RouteRule("health-call", "service", 20, targets)])
+            assert _wait_for_log(sbc_engine, "applied routing table", start)
+            up.reply(next_probe(up), 200, to_tag="probe-up")
+            next_probe(down)
+            for peer, transition in ((up, "unknown -> up"), (down, "unknown -> down")):
+                assert _wait_for_log(
+                    sbc_engine, f"SIP target 127.0.0.1:{peer._port} health {transition}", start,
+                ), sbc_engine.log_tail()
+
+            incoming = caller.invite()
+            outbound = up.request("INVITE")
+            assert outbound.text.startswith(f"INVITE sip:service@127.0.0.1:{up._port} "), outbound.text
+            if recover:
+                start = len(sbc_engine.log_lines)
+                down.reply(next_probe(down), 200, to_tag="probe-recovered")
+                assert _wait_for_log(
+                    sbc_engine, f"SIP target 127.0.0.1:{down._port} health down -> up", start,
+                ), sbc_engine.log_tail()
+
+            up.reply(outbound, 503, to_tag="actual-attempt")
+            up.request("ACK", _header_value(outbound.text, "Call-ID"))
+            incoming.final = caller.response("INVITE", incoming.call_id, 503).text
+            caller.ack(incoming)
+            terminated = routes_stub_server.wait_for_call_terminated(incoming.call_id)
+            assert terminated["status"] == "Failed", terminated
+            assert terminated["failure_reason"] == "callee rejected the call with 503", terminated
+            down.assert_no_request("INVITE", timeout_s=0.5)
+            up._assert_no_message(
+                lambda message: _sip_method(message) == "INVITE"
+                and _header_value(message, "Call-ID") != _header_value(outbound.text, "Call-ID"),
+                timeout_s=0.25,
+            )
+            assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+        finally:
+            routes_stub_server.set_routes(initial_routes)

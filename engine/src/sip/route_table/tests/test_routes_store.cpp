@@ -151,6 +151,25 @@ TEST_CASE("Registered route candidates bypass probe health lookup", "[routes_sto
                      });
 }
 
+TEST_CASE("Selected route candidates retain original targets after health changes", "[routes_store][candidates]") {
+    const std::vector<Protocols::SipRouteTarget> targets{
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "A", .port = kTestPort, .codec = std::nullopt},
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "B", .port = kTestPort, .codec = std::nullopt},
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "C", .port = kTestPort, .codec = std::nullopt},
+    };
+    auto state = TargetHealthState::kDown;
+    const auto lookup = [&](const SipTarget& target) -> std::optional<TargetHealthState> {
+        return target.address_ == "B" ? state : TargetHealthState::kUp;
+    };
+    const auto selected = select_route_candidates(targets, lookup);
+    REQUIRE(selected == std::vector<std::size_t>{0, 2});
+    state = TargetHealthState::kUp;
+    CHECK(targets.at(selected.at(0)).address == "A");
+    CHECK(targets.at(selected.at(1)).address == "C");
+    CHECK(select_route_candidates(targets, lookup) == std::vector<std::size_t>{0, 1, 2});
+    CHECK(selected == std::vector<std::size_t>{0, 2});
+}
+
 TEST_CASE("DialPattern matches exact and Asterisk-style patterns", "[dial_pattern]") {
     struct MatchCase {
         std::string_view pattern_;

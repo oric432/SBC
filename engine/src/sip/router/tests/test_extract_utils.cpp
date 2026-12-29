@@ -684,9 +684,15 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
     BindingStore bindings;
     CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    const int down_index = GENERATE(-1, 0, 1);
+    bool invert_health = false;
+    std::size_t lookups = 0;
     std::function<std::optional<TargetHealth>(const SipTarget&)> lookup =
-        [](const SipTarget&) -> std::optional<TargetHealth> {
-        return TargetHealth{.state_ = TargetHealthState::kDown};
+        [&](const SipTarget& target) -> std::optional<TargetHealth> {
+        ++lookups;
+        const int index = target.port_ == 5070 ? 0 : 1;
+        const bool down = (down_index == -1 || down_index == index) != invert_health;
+        return TargetHealth{.state_ = down ? TargetHealthState::kDown : TargetHealthState::kUp};
     };
     auto* session = manager.create_session(
         "ordered-route",
@@ -697,19 +703,29 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
         std::move(lookup));
 
     session->setup_actions().begin_setup();
+    CHECK(lookups == 2);
+    invert_health = true;
     const auto first = session->setup_actions().resolve_route(0);
     const auto second = session->setup_actions().resolve_route(1);
 
     REQUIRE(first.kind_ == RouteResolution::Kind::kFound);
     CHECK(first.attempt_.target_kind_ == Protocols::SipRouteTargetKind::kSip);
-    CHECK(first.attempt_.timeout_ms_ == 2500);
-    CHECK(first.attempt_.destination_ == "sip:9ob@203.0.113.10:5070");
+    CHECK(first.attempt_.timeout_ms_ == (down_index == 0 ? 4000 : 2500));
+    CHECK(first.attempt_.destination_ == (down_index == 0 ? "sip:9ob@203.0.113.11:5080" : "sip:9ob@203.0.113.10:5070"));
     CHECK(first.attempt_.failoverable_);
-    REQUIRE(second.kind_ == RouteResolution::Kind::kFound);
-    CHECK(second.attempt_.timeout_ms_ == 4000);
-    CHECK(second.attempt_.destination_ == "sip:9ob@203.0.113.11:5080");
-    CHECK(second.attempt_.failoverable_);
+    CHECK(first.attempt_.has_successor_ == (down_index == -1));
+    if (down_index == -1) {
+        REQUIRE(second.kind_ == RouteResolution::Kind::kFound);
+        CHECK(second.attempt_.timeout_ms_ == 4000);
+        CHECK(second.attempt_.destination_ == "sip:9ob@203.0.113.11:5080");
+        CHECK(second.attempt_.failoverable_);
+        CHECK_FALSE(second.attempt_.has_successor_);
+    }
+    else {
+        CHECK(second.kind_ == RouteResolution::Kind::kFailed);
+    }
     CHECK(session->setup_actions().resolve_route(2).kind_ == RouteResolution::Kind::kFailed);
+    CHECK(lookups == 2);
     manager.schedule_remove("ordered-route");
     manager.purge_scheduled();
 }

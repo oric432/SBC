@@ -139,6 +139,15 @@ void SetupActions::begin_setup() {
                                                : RouteDecision{};
     // Keep the same rule across target retries even if the routing snapshot is replaced.
     selected_route_ = decision.kind_ == RouteDecision::Kind::kRoute ? std::move(decision.rule_) : std::nullopt;
+    selected_candidates_.clear();
+    if (selected_route_) {
+        selected_candidates_ = select_route_candidates(
+            selected_route_->targets,
+            [this](const SipTarget& target) -> std::optional<TargetHealthState> {
+                const auto health = health_lookup_ ? health_lookup_(target) : std::nullopt;
+                return health ? std::optional{health->state_} : std::nullopt;
+            });
+    }
 }
 
 RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
@@ -155,12 +164,12 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
         Log::sip()->warn("[{}] route for {} has no target", session_.call_id(), request_uri);
         return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
     }
-    if (candidate_index >= route.targets.size()) {
+    if (candidate_index >= selected_candidates_.size()) {
         Log::sip()->warn("[{}] route for {} has no remaining target", session_.call_id(), request_uri);
         return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
     }
-    const auto& target = route.targets.at(candidate_index);
-    const bool has_successor = candidate_index + 1 < route.targets.size();
+    const auto& target = route.targets.at(selected_candidates_.at(candidate_index));
+    const bool has_successor = candidate_index + 1 < selected_candidates_.size();
 
     const auto endpoint = resolve_target_endpoint(session_, stores_.bindings_, target);
     if (!endpoint) {
