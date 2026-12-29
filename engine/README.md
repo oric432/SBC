@@ -28,9 +28,17 @@ A winning `reject` rule or an unmatched call receives SIP 403. A winning `route`
 captured at setup start. Before each attempt, current health is checked for the unattempted
 targets in configured order. Explicitly down SIP targets are skipped when another remaining target
 is eligible; up, unknown, missing-health, and registered targets remain eligible. If every remaining
-target is down, they are tried in configured order as a fallback. Attempted targets are never retried,
-and routing snapshot replacements do not change the captured rule. Existing failover restrictions still apply. Each attempt has
-its own `timeout_ms` deadline, defaulting to 4,000 ms when omitted or zero.
+target is down, they are tried in configured order as a fallback. Attempted targets are never retried.
+Existing failover restrictions still apply. Each attempt has its own `timeout_ms` deadline,
+defaulting to 4,000 ms when omitted or zero.
+
+Control-plane route updates apply to new calls after the engine accepts the snapshot. Calls
+already in setup retain their captured rule, including target order, rewrites, codec constraints,
+and timeout settings, so retries remain consistent even if the route is edited or deleted.
+Removing a target from the control plane does not prevent an already-started call from trying
+that target. Target health is rechecked before each attempt against the captured route; a
+previously skipped target can become eligible after recovery, and a newly down target can be
+skipped while another remaining target is eligible.
 
 While `SetupSm` is in `Negotiating`, a SIP target can fail over after a deadline, a transport
 failure, or a final SIP 408, 500, 502, 503, or 504. `RetryRoute` advances the target index in
