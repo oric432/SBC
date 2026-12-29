@@ -237,7 +237,9 @@ IDs are nonempty strings; uptime is a nonnegative integer. `boot_id` stays uncha
 reconnects and changes on process restart. State supports only `starting` and `ready`. Ready
 means startup completed and the engine can accept SIP traffic. `route_snapshot_version` is
 an optional integer, omitted until a valid route snapshot is applied. JSON `null` is rejected.
-Status receives
-no application ACK and is never replayed. Call and registration ACK behavior stays unchanged;
-call events retain reconnect replay. This commit defines the contract and validation only,
-with producers and consumers implemented separately.
+Status receives no application ACK and is never replayed. Call and registration ACK behavior stays unchanged;
+call events retain reconnect replay. `engineStatusSchema` and `engineStatusEnvelopeSchema` in `src/types/controlPlaneWs.ts`
+validate the payload and complete envelope with Zod, reject unknown properties, and do not
+access the database. `EngineStatus` is inferred from the payload schema. Validation is not yet
+connected to the websocket channel; consumers will be implemented separately. Run
+`npm run test:unit` to exercise validation without Postgres.

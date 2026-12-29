@@ -8,15 +8,7 @@ import { SipRouteSnapshot } from './sipRoutes';
 export type WsMessageType =
   'snapshot' | 'ack' | 'registration' | 'call_started' | 'call_updated' | 'call_terminated' | 'engine_status';
 
-export interface EngineStatus {
-  engine_id: string;
-  boot_id: string;
-  version: '2';
-  uptime_seconds: number;
-  state: 'starting' | 'ready';
-  route_snapshot_version?: number;
-}
-
+// Pure runtime validation: importing these schemas does not initialize the database.
 export const engineStatusSchema = z.strictObject({
   engine_id: z.string().min(1),
   boot_id: z.string().min(1),
@@ -30,6 +22,8 @@ export const engineStatusEnvelopeSchema = z.strictObject({
   type: z.literal('engine_status'),
   engine_status: engineStatusSchema,
 });
+
+export type EngineStatus = z.infer<typeof engineStatusSchema>;
 
 // Control plane -> engine result for the current inbound message. `success`
 // says whether its handler completed without throwing. Engine messages are
