@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <memory>
 #include <utility>
 
 #include <pjlib-util.h>
@@ -323,17 +324,22 @@ void PjsipStack::run(RoutesStore& routes) {
     if (!initialized_) {
         return;
     }
-    TargetHealthMonitor monitor(
+    const auto monitor = std::make_shared<TargetHealthMonitor>(
         routes,
         [this,
          timeout = health_probe_.effective_timeout()](const SipTarget& target, std::function<void(bool)> completion) {
             options_probe_.send(target, std::move(completion), timeout);
         },
         health_probe_);
+    // Installation and all health reads stay on the SIP thread, alongside monitor updates.
+    if (router_ != nullptr) {
+        // Each lookup retains the monitor through call teardown after run() returns.
+        router_->set_health_lookup([monitor](const SipTarget& target) { return monitor->health(target); });
+    }
     running_ = true;
     while (running_) {
         options_probe_.poll();
-        monitor.poll();
+        monitor->poll();
         const pj_time_val timeout = {.sec = 0, .msec = kEventPollMs};
         pjsip_endpt_handle_events(endpt_, &timeout);
         if (router_ != nullptr) {
@@ -341,7 +347,7 @@ void PjsipStack::run(RoutesStore& routes) {
         }
         ingress_handler_.log_ingress_counts();
     }
-    monitor.stop();
+    monitor->stop();
     options_probe_.shutdown();
 }
 

@@ -316,6 +316,49 @@ struct MonitorFixture {
 
 } // namespace
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
+TEST_CASE_METHOD(
+    MonitorFixture,
+    "Health monitor lookup returns live endpoint health without changing counters",
+    "[target_health]") {
+    const SipTarget other{.address_ = target_.address_, .port_ = kTestPort + 1};
+    CHECK_FALSE(monitor_.health(target_));
+    auto snapshot = make_snapshot(target_.address_);
+    auto alternate = snapshot.routes.front().targets.front();
+    alternate.port = other.port_;
+    snapshot.routes.front().targets.push_back(alternate);
+    const auto result = routes_.set_snapshot(std::move(snapshot));
+    REQUIRE(result);
+    monitor_.poll();
+    CHECK(health().state_ == TargetHealthState::kUnknown);
+    CHECK_FALSE(monitor_.health({.address_ = "192.0.2.2", .port_ = kTestPort}));
+
+    for (std::size_t round = 0; round < 3; ++round) {
+        advance(kInterval);
+        REQUIRE(probes_.size() == (round + 1) * 2);
+        for (std::size_t index = round * 2; index < probes_.size(); ++index) {
+            finish(index, probes_.at(index).first == target_);
+        }
+    }
+    for (int read = 0; read < 3; ++read) {
+        const auto healthy = monitor_.health(target_);
+        const auto unhealthy = monitor_.health(other);
+        if (!healthy || !unhealthy) {
+            FAIL("Expected both monitored endpoints");
+            return;
+        }
+        CHECK(healthy->state_ == TargetHealthState::kUp);
+        CHECK(healthy->consecutive_successes_ == 3);
+        CHECK(healthy->consecutive_failures_ == 0);
+        CHECK(unhealthy->state_ == TargetHealthState::kDown);
+        CHECK(unhealthy->consecutive_successes_ == 0);
+        CHECK(unhealthy->consecutive_failures_ == 3);
+    }
+    remove_targets();
+    CHECK_FALSE(monitor_.health(target_));
+    CHECK_FALSE(monitor_.health(other));
+}
+
 TEST_CASE_METHOD(
     MonitorFixture,
     "Health monitor respects due times and prevents overlapping probes",

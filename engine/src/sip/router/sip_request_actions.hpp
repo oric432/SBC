@@ -30,6 +30,10 @@ public:
         , executor_(std::move(executor))
         , health_lookup_(std::move(health_lookup)) {}
 
+    void set_health_lookup(std::function<std::optional<TargetHealth>(const SipTarget&)> lookup) {
+        health_lookup_ = std::move(lookup);
+    }
+
     CallSession* create_call(pjsip_rx_data* rx_data);
     [[nodiscard]] std::expected<std::optional<ReplacementTarget>, std::string> resolve_replacement(
         pjsip_rx_data* rx_data);

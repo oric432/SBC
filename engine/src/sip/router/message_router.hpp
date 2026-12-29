@@ -35,6 +35,10 @@ public:
     // once ControlPlaneClient is.
     void set_registration_sink(IRegistrationSink* sink) { registrar_actions_.set_registration_sink(sink); }
 
+    void set_health_lookup(std::function<std::optional<TargetHealth>(const SipTarget&)> lookup) {
+        request_actions_.set_health_lookup(std::move(lookup));
+    }
+
     void set_register_lockouts(const RegistrarSettings& settings) { registrar_actions_.set_lockouts(settings); }
 
     // Pass-throughs: see RegistrarActions::start_binding_sweep_timer's doc comment.
