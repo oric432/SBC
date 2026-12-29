@@ -3189,7 +3189,7 @@ def _wait_for_endpoint_health(sbc_engine, responses, expected, start, timeout_s=
     [(0, False, False, False), (1, False, False, False), (1, True, False, False),
      (0, False, True, False), (1, False, False, True)]
 )
-def test_b2bua_health_candidates_are_frozen(
+def test_b2bua_health_rechecked_on_captured_route(
     sbc_engine, ports, routes_stub_server, initial_routes, registered_user, down_index, recover, registered, replace_snapshot
 ):
     with (
@@ -3246,12 +3246,17 @@ def test_b2bua_health_candidates_are_frozen(
 
             up.reply(outbound, 503, to_tag="actual-attempt")
             up.request("ACK", _header_value(outbound.text, "Call-ID"))
-            incoming.final = caller.response("INVITE", incoming.call_id, 503).text
-            caller.ack(incoming)
-            terminated = routes_stub_server.wait_for_call_terminated(incoming.call_id)
-            assert terminated["status"] == "Failed", terminated
-            assert terminated["failure_reason"] == "callee rejected the call with 503", terminated
-            down.assert_no_request("INVITE", timeout_s=0.5)
+            if registered:
+                incoming.final = caller.response("INVITE", incoming.call_id, 503).text
+                caller.ack(incoming)
+                terminated = routes_stub_server.wait_for_call_terminated(incoming.call_id)
+                assert terminated["status"] == "Failed", terminated
+                assert terminated["failure_reason"] == "callee rejected the call with 503", terminated
+                down.assert_no_request("INVITE", timeout_s=0.5)
+            else:
+                successor = _answer_failover_attempt(caller, down, incoming)
+                _end_call_from_caller(caller, down, incoming, _header_value(successor.text, "Call-ID"))
+                assert routes_stub_server.wait_for_call_terminated(incoming.call_id)["status"] == "Success"
             up._assert_no_message(
                 lambda message: _sip_method(message) == "INVITE"
                 and _header_value(message, "Call-ID") != _header_value(outbound.text, "Call-ID"),
@@ -3306,6 +3311,9 @@ def test_b2bua_health_all_down_fail_open(
                 start,
             )
 
+            if mixed_health and statuses == (503, 504):
+                eligible = peers[1:] + peers[:1]
+                statuses = (*statuses, 504)
             incoming = caller.invite()
             attempt_uris = []
             for index, status in enumerate(statuses):

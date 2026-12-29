@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <functional>
@@ -650,7 +651,12 @@ TEST_CASE("Call construction retains its optional health lookup by value", "[cal
     CHECK(retained.expired());
 }
 
-TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", "[setup_actions]") {
+TEST_CASE("SetupActions rechecks health between ordered attempts on the captured route", "[setup_actions]") {
+    constexpr int kFirstPort = 5070;
+    constexpr int kSecondPort = 5080;
+    constexpr int kThirdPort = 5090;
+    constexpr int kPortStep = 10;
+    constexpr int kFirstTimeoutMs = 2500;
     boost::asio::io_context ioc;
     const ScopedPool pool;
     PjContext context;
@@ -665,34 +671,47 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
             .priority = 1,
             .targets =
                 {
-                    {.kind = Protocols::SipRouteTargetKind::kSip,
-                     .address = "203.0.113.10",
-                     .port = 5070,
-                     .codec = std::nullopt,
-                     .timeout_ms = 2500},
-                    {.kind = Protocols::SipRouteTargetKind::kSip,
-                     .address = "203.0.113.11",
-                     .port = 5080,
-                     .codec = std::nullopt,
-                     .timeout_ms = 0},
+                    {
+                        .kind = Protocols::SipRouteTargetKind::kSip,
+                        .address = "203.0.113.10",
+                        .port = kFirstPort,
+                        .codec = std::nullopt,
+                        .timeout_ms = kFirstTimeoutMs,
+                    },
+                    {
+                        .kind = Protocols::SipRouteTargetKind::kSip,
+                        .address = "203.0.113.11",
+                        .port = kSecondPort,
+                        .codec = std::nullopt,
+                        .timeout_ms = 0,
+                    },
+                    {
+                        .kind = Protocols::SipRouteTargetKind::kSip,
+                        .address = "203.0.113.12",
+                        .port = kThirdPort,
+                        .codec = std::nullopt,
+                    },
                 },
             .rewrite =
                 {.strip_prefix = "b", .add_prefix = "9", .from_rewrite = std::nullopt, .to_rewrite = std::nullopt},
         });
-    REQUIRE(routes.set_snapshot(std::move(snapshot)));
+    REQUIRE(routes.set_snapshot(snapshot));
     UsersStore users;
     BindingStore bindings;
     CallManager manager;
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
-    const int down_index = GENERATE(-1, 0, 1);
-    bool invert_health = false;
-    std::size_t lookups = 0;
+    const int scenario = GENERATE(0, 1, 2, 3);
+    std::vector<TargetHealthState> health(3, TargetHealthState::kUp);
+    if (scenario == 0) {
+        health.at(0) = TargetHealthState::kDown;
+    }
+    if (scenario == 3) {
+        std::ranges::fill(health, TargetHealthState::kDown);
+    }
     std::function<std::optional<TargetHealth>(const SipTarget&)> lookup =
         [&](const SipTarget& target) -> std::optional<TargetHealth> {
-        ++lookups;
-        const int index = target.port_ == 5070 ? 0 : 1;
-        const bool down = (down_index == -1 || down_index == index) != invert_health;
-        return TargetHealth{.state_ = down ? TargetHealthState::kDown : TargetHealthState::kUp};
+        const auto index = static_cast<std::size_t>((target.port_ - kFirstPort) / kPortStep);
+        return TargetHealth{.state_ = health.at(index)};
     };
     auto* session = manager.create_session(
         "ordered-route",
@@ -703,29 +722,43 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
         std::move(lookup));
 
     session->setup_actions().begin_setup();
-    CHECK(lookups == 2);
-    invert_health = true;
     const auto first = session->setup_actions().resolve_route(0);
-    const auto second = session->setup_actions().resolve_route(1);
-
     REQUIRE(first.kind_ == RouteResolution::Kind::kFound);
-    CHECK(first.attempt_.target_kind_ == Protocols::SipRouteTargetKind::kSip);
-    CHECK(first.attempt_.timeout_ms_ == (down_index == 0 ? 4000 : 2500));
-    CHECK(first.attempt_.destination_ == (down_index == 0 ? "sip:9ob@203.0.113.11:5080" : "sip:9ob@203.0.113.10:5070"));
+    CHECK(first.attempt_.destination_ == (scenario == 0 ? "sip:9ob@203.0.113.11:5080" : "sip:9ob@203.0.113.10:5070"));
+    CHECK(first.attempt_.timeout_ms_ == (scenario == 0 ? 4000 : kFirstTimeoutMs));
+    CHECK(first.attempt_.has_successor_);
     CHECK(first.attempt_.failoverable_);
-    CHECK(first.attempt_.has_successor_ == (down_index == -1));
-    if (down_index == -1) {
-        REQUIRE(second.kind_ == RouteResolution::Kind::kFound);
-        CHECK(second.attempt_.timeout_ms_ == 4000);
-        CHECK(second.attempt_.destination_ == "sip:9ob@203.0.113.11:5080");
-        CHECK(second.attempt_.failoverable_);
-        CHECK_FALSE(second.attempt_.has_successor_);
+
+    snapshot.routes.front().targets.front().address = "192.0.2.99";
+    snapshot.routes.front().rewrite.add_prefix = "8";
+    REQUIRE(routes.set_snapshot(snapshot));
+    session->clear_rdata();
+    if (scenario == 0) {
+        health.at(0) = TargetHealthState::kUp;
     }
-    else {
-        CHECK(second.kind_ == RouteResolution::Kind::kFailed);
+    else if (scenario == 1) {
+        health.at(1) = TargetHealthState::kDown;
     }
-    CHECK(session->setup_actions().resolve_route(2).kind_ == RouteResolution::Kind::kFailed);
-    CHECK(lookups == 2);
+    else if (scenario == 2) {
+        std::ranges::fill(health, TargetHealthState::kDown);
+    }
+    const auto second = session->setup_actions().resolve_route(1);
+    REQUIRE(second.kind_ == RouteResolution::Kind::kFound);
+    const std::vector<std::string> second_destinations{
+        "sip:9ob@203.0.113.10:5070",
+        "sip:9ob@203.0.113.12:5090",
+        "sip:9ob@203.0.113.11:5080",
+        "sip:9ob@203.0.113.11:5080",
+    };
+    CHECK(second.attempt_.destination_ == second_destinations.at(static_cast<std::size_t>(scenario)));
+    CHECK(second.attempt_.has_successor_);
+    const auto third = session->setup_actions().resolve_route(2);
+    REQUIRE(third.kind_ == RouteResolution::Kind::kFound);
+    CHECK(third.attempt_.destination_ == (scenario == 1 ? "sip:9ob@203.0.113.11:5080" : "sip:9ob@203.0.113.12:5090"));
+    CHECK_FALSE(third.attempt_.has_successor_);
+    std::ranges::fill(health, TargetHealthState::kUp);
+    CHECK(session->setup_actions().resolve_route(3).kind_ == RouteResolution::Kind::kFailed);
+    CHECK(session->setup_actions().resolve_route(0).kind_ == RouteResolution::Kind::kFailed);
     manager.schedule_remove("ordered-route");
     manager.purge_scheduled();
 }

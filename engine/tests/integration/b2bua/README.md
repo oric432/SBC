@@ -123,11 +123,10 @@ freed session through stale `mod_data` pointers.
 
 ## Health-aware routing
 
-Setup snapshots the eligible targets in configured order. Down SIP targets
-are excluded when another target is eligible; unknown or missing health and
-registered targets remain eligible. If every target is down, setup fails open
-and tries the original ordered list. Later probe results cannot change the
-current call's candidates. Normal failover restrictions still apply.
+Setup captures the route and checks current health before each attempt. Down SIP targets
+are skipped when another unattempted target is eligible; unknown or missing health and
+registered targets remain eligible. If every remaining target is down, setup fails open
+in configured order. Attempted targets are never retried. Normal failover restrictions still apply.
 
 `test_b2bua_health_all_down_fail_open` covers:
 
@@ -149,9 +148,9 @@ the received Request-URIs in order, and check every socket for extra INVITEs
 after teardown. Successful calls complete ACK and BYE; failed calls check the
 caller status and the control-plane stub's termination reason.
 
-`test_b2bua_health_candidates_are_frozen` also covers skipping down targets,
-registered targets, and recovery during an active call without reviving an
-excluded candidate. These tests require the suite-owned engine and websocket
+`test_b2bua_health_rechecked_on_captured_route` also covers skipping down targets,
+registered targets, and recovery during an active call and fail-open to the remaining
+target. These tests require the suite-owned engine and websocket
 stub, so they are excluded from `--demo` and `--live-engine` runs.
 
 The health-aware matrix also includes:
@@ -160,10 +159,10 @@ The health-aware matrix also includes:
 | --- | --- |
 | Recovery (`health_recovery`) | A down/B up selects B; two successful probes recover A; the next call selects A. |
 | False-negative probes (`health_false_negative_sipp`) | SIPp ignores OPTIONS but accepts INVITE; the all-down route establishes through fail-open. |
-| Mixed health (`health_all_down_fail_open`, `mixed-*`) | Skip down A; B answers, sends 180 then 503, returns 486, or fails with 503 followed by C's 504. |
+| Mixed health (`health_all_down_fail_open`, `mixed-*`) | Skip down A; B answers, sends 180 then 503, returns 486, or fails with 503 followed by C's 504 and fail-open to A. |
 | Final failure | Caller receives 504 and termination history records C's rejection. |
-| Registered target (`health_candidates_are_frozen`) | Selected registered target fails with 503; no successor is attempted. |
-| Snapshot replacement (`health_candidates_are_frozen`) | Active setup retains its selected route and candidates; the next call uses the replacement route. |
+| Registered target (`health_rechecked_on_captured_route`) | Selected registered target fails with 503; no successor is attempted. |
+| Snapshot replacement (`health_rechecked_on_captured_route`) | Active setup retains its selected route; the next call uses the replacement route. |
 
 The mixed-health and recovery helper services every target's probe socket
 while waiting for actual transition logs. This matters because probes are
@@ -185,7 +184,7 @@ From `engine/`:
 ```bash
 just build-dev
 just test-b2bua -k health_all_down_fail_open -rs
-just test-b2bua -k 'health_all_down_fail_open or health_candidates_are_frozen or health_recovery or health_false_negative_sipp' -rs
+just test-b2bua -k 'health_all_down_fail_open or health_rechecked_on_captured_route or health_recovery or health_false_negative_sipp' -rs
 ctest --preset test-debug -R '^sip_tests$' --output-on-failure
 ```
 
