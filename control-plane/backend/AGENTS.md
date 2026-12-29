@@ -112,9 +112,13 @@ For a future UI offline indicator, the backend should refresh `last_seen` only w
 valid status. The existing backend-generated `received_at` timestamp provides that freshness
 signal; offline detection does not require an ACK. Offline detection itself is not implemented yet.
 
-A status ACK would be useful if the engine needed confirmation that the backend processed its
-status. That would require a separately correlated status response or a redesigned ACK protocol.
-For the UI offline indicator, it adds complexity without a needed benefit.
+The chosen design preserves the existing generic ACK structure for call and registration
+events. The engine sends periodic `engine_status` messages without waiting for an ACK,
+adding them to the event retry/replay queue, or changing the outstanding event ACK state.
+The backend validates and stores status immediately, outside database-backed event processing,
+and sends no response for valid or invalid status. No message IDs, status ACKs, or redesign
+of the engine event-delivery mechanism are required. A future offline indicator uses the
+backend receive timestamp of the latest valid status.
 
 Run `npm run test:unit` from `control-plane/backend` for schema, store, and fake-engine
 WebSocket tests without Postgres. `tests/engineChannel.ts` verifies the initial snapshot,
