@@ -108,6 +108,36 @@ void WsConnection::on_message(std::string_view message, glz::ws_opcode opcode) c
 }
 
 void WsConnection::write(std::string_view payload) {
+    if (!open_) {
+        return;
+    }
+    flush_status();
+    client_.send(payload);
+}
+
+void WsConnection::write_status(std::string payload) {
+    if (!open_) {
+        return;
+    }
+    pending_status_ = std::move(payload);
+    if (status_flush_scheduled_) {
+        return;
+    }
+    status_flush_scheduled_ = true;
+    Asio::post(executor_, [weak = weak_from_this()] {
+        if (const auto self = weak.lock()) {
+            self->status_flush_scheduled_ = false;
+            self->flush_status();
+        }
+    });
+}
+
+void WsConnection::flush_status() {
+    if (!open_ || !pending_status_) {
+        return;
+    }
+    const auto payload = std::move(*pending_status_);
+    pending_status_.reset();
     client_.send(payload);
 }
 
@@ -133,6 +163,7 @@ void WsConnection::fail(WsStage stage, boost::system::error_code err) {
 void WsConnection::cancel() {
     closed_ = true;
     open_ = false;
+    pending_status_.reset();
     connect_timer_.cancel();
     // Glaze cannot cancel resolve/connect until its WebSocket connection exists;
     // closed_ suppresses callbacks until client_ destruction cancels pending setup.

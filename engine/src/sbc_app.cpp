@@ -84,7 +84,9 @@ void SbcApp::init_control_plane(const Settings& settings) {
         .retry_interval_ = std::chrono::seconds{settings.control_plane.retry_interval_s}};
 
     control_plane_client_ =
-        std::make_shared<ControlPlaneClient>(ioc_.get_executor(), client_config, &routes_store_, &users_store_);
+        std::make_shared<ControlPlaneClient>(ioc_.get_executor(), client_config, &routes_store_, &users_store_, [this] {
+            return status_source_->snapshot();
+        });
     router_.set_registration_sink(control_plane_client_.get());
     control_plane_client_->start();
 

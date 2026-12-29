@@ -200,7 +200,12 @@ State supports only `starting` and `ready`; ready means startup completed and th
 accept SIP traffic. `route_snapshot_version` is an optional integer, omitted until a valid
 route snapshot is applied; JSON `null` is not accepted. Status receives no application ACK and is never replayed.
 Call and registration ACK behavior stays unchanged; calls retain their reconnect replay behavior.
-This change defines the contract only; producers and consumers are implemented separately.
+The engine sends a fresh status immediately after connecting and every **5 seconds** afterward.
+Delivery is best-effort: one pending engine-side status is replaced by the newest snapshot
+before submission to Glaze. Glaze owns transport buffering and serializes outgoing frames.
+Status shares the serialized WebSocket write path with events, but bypasses the application ACK queue, so an event awaiting ACK does not block heartbeats. Disconnect
+and stop cancel the timer; reconnect discards pending status and takes a fresh snapshot.
+Status uses the existing Glaze transport and JSON helpers without expecting a response.
 
 ```json
 {"type":"engine_status","engine_status":{"engine_id":"engine-01","boot_id":"unique-per-process-start","version":"2","uptime_seconds":1234,"state":"ready","route_snapshot_version":42}}

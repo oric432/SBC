@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <future>
+#include <functional>
 #include <memory>
 #include <string>
 #include <boost/asio/any_io_executor.hpp>
@@ -49,7 +50,8 @@ public:
         boost::asio::any_io_executor executor,
         ControlPlaneClientConfig config,
         RoutesStore* routes_store,
-        UsersStore* users_store);
+        UsersStore* users_store,
+        std::function<Protocols::EngineStatus()> status_snapshot);
     ~ControlPlaneClient() override = default;
 
     ControlPlaneClient(const ControlPlaneClient&) = delete;
@@ -103,6 +105,8 @@ private:
     // just retried -- a control-plane hiccup must never crash a running SBC.
     void handle_setup_failure(WsStage stage, boost::system::error_code err);
     void schedule_reconnect();
+    void send_status();
+    void cancel_status();
     // best_effort: dropped instead of queued when not connected, and purged
     // on reconnect (see do_connect()).
     void enqueue(Protocols::WsEnvelope envelope, bool best_effort);
@@ -118,6 +122,9 @@ private:
     UsersStore* users_store_;
     boost::asio::steady_timer retry_timer_;
     boost::asio::steady_timer ack_timer_;
+    boost::asio::steady_timer status_timer_;
+    std::function<Protocols::EngineStatus()> status_snapshot_;
+    std::uint64_t status_generation_{0};
     std::uint64_t ack_timer_generation_{0};
     FirstSnapshotLatch first_snapshot_;
     OutboundQueue outbound_queue_;

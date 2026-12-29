@@ -23,19 +23,23 @@ constexpr std::size_t kMaxOutboundQueueSize = 1024;
 // and unrecognized-type branches both just keep reading) hanging startup
 // indefinitely. Not a settings key -- nobody has a reason to tune it.
 constexpr std::chrono::seconds kFirstSnapshotTimeout{10};
+constexpr std::chrono::seconds kStatusInterval{5};
 } // namespace
 
 ControlPlaneClient::ControlPlaneClient(
     boost::asio::any_io_executor executor,
     ControlPlaneClientConfig config,
     RoutesStore* routes_store,
-    UsersStore* users_store)
+    UsersStore* users_store,
+    std::function<Protocols::EngineStatus()> status_snapshot)
     : executor_(std::move(executor))
     , config_(std::move(config))
     , routes_store_(routes_store)
     , users_store_(users_store)
     , retry_timer_(executor_)
     , ack_timer_(executor_)
+    , status_timer_(executor_)
+    , status_snapshot_(std::move(status_snapshot))
     , first_snapshot_(executor_, kFirstSnapshotTimeout)
     , outbound_queue_(kMaxOutboundQueueSize) {}
 
@@ -82,7 +86,11 @@ void ControlPlaneClient::do_connect() {
 
 void ControlPlaneClient::on_open() {
     Log::app()->info("connected to control plane at ws://{}:{}", config_.endpoint_.host_, config_.endpoint_.port_);
+    if (stopped_) {
+        return;
+    }
     first_snapshot_.arm();
+    send_status();
     write_next(); // call events queued while disconnected
 }
 
@@ -143,6 +151,8 @@ void ControlPlaneClient::on_message(const std::string& raw) {
 void ControlPlaneClient::on_failure(WsStage stage, boost::system::error_code err) {
     Asio::post(executor_, [self = shared_from_this(), stage, err] {
         self->ack_timer_.cancel();
+        ++self->ack_timer_generation_;
+        self->cancel_status();
         self->connection_.reset();
         self->outbound_queue_.abort();
         // A countdown armed by this connection's own on_open() must not be left
@@ -208,6 +218,31 @@ void ControlPlaneClient::schedule_reconnect() {
     });
 }
 
+void ControlPlaneClient::send_status() {
+    if (stopped_ || !connected()) {
+        return;
+    }
+    auto payload = serialize_envelope(make_envelope(status_snapshot_()));
+    if (payload) {
+        connection_->write_status(std::move(*payload));
+    }
+    else {
+        Log::app()->error("control-plane websocket: {}", payload.error());
+    }
+    const auto generation = ++status_generation_;
+    status_timer_.expires_after(kStatusInterval);
+    status_timer_.async_wait([weak = weak_from_this(), generation](boost::system::error_code err) {
+        if (const auto self = weak.lock(); self && !err && generation == self->status_generation_) {
+            self->send_status();
+        }
+    });
+}
+
+void ControlPlaneClient::cancel_status() {
+    ++status_generation_;
+    status_timer_.cancel();
+}
+
 void ControlPlaneClient::send_registration(Protocols::RegistrationEvent event) {
     enqueue(make_envelope(std::move(event)), /*best_effort=*/true);
 }
@@ -263,11 +298,11 @@ void ControlPlaneClient::do_enqueue(Protocols::WsEnvelope envelope, bool best_ef
 }
 
 void ControlPlaneClient::write_next() {
-    const auto generation = ++ack_timer_generation_;
-    if (!connected()) {
+    if (stopped_ || !connected()) {
         return;
     }
     if (const std::string* next = outbound_queue_.start_next()) {
+        const auto generation = ++ack_timer_generation_;
         connection_->write(*next);
         ack_timer_.expires_after(config_.ack_timeout_);
         ack_timer_.async_wait([self = shared_from_this(), generation](boost::system::error_code err) {
@@ -289,6 +324,7 @@ void ControlPlaneClient::on_ack_timeout(std::uint64_t generation) {
 
 void ControlPlaneClient::on_write_complete(bool success) {
     ack_timer_.cancel();
+    ++ack_timer_generation_;
     if (!success) {
         Log::app()->error("control plane failed to apply an outbound event");
     }
@@ -325,6 +361,8 @@ void ControlPlaneClient::stop() {
         return;
     }
     Asio::post(executor_, [self = shared_from_this()] {
+        self->cancel_status();
+        ++self->ack_timer_generation_;
         self->retry_timer_.cancel();
         self->ack_timer_.cancel();
         self->first_snapshot_.disarm();

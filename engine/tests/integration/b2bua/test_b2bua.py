@@ -2906,3 +2906,31 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
         caller.response("BYE", dialog.call_id, 200)
         output, _ = sipp.communicate(timeout=5)
         assert sipp.returncode == 0, output
+
+
+@pytest.mark.requires_stub
+def test_b2bua_periodic_status_preserves_call_events(
+    sbc_engine, routes_stub_server, render_scenario, run_sipp_pair
+):
+    event_start = routes_stub_server.event_count()
+    status_start = len(routes_stub_server.statuses())
+    caller = render_scenario("caller.xml.j2", scenario_name="periodic_status", holds_ms=[6000])
+    callee = render_scenario("callee.xml.j2", scenario_name="periodic_status", timed_probes=[])
+    run_sipp_pair(caller, callee, trace=True)
+    call_id = _header_value(caller.with_suffix(".messages.log").read_text(), "Call-ID")
+    routes_stub_server.wait_for_call_terminated(call_id)
+    statuses = routes_stub_server.wait_for_statuses(status_start + 2, timeout_s=12.0)
+    first, latest = statuses[-2:]
+    assert latest["boot_id"] == first["boot_id"]
+    assert latest["engine_id"] == "integration-engine"
+    assert latest["uptime_seconds"] >= first["uptime_seconds"] + 5
+    assert latest["state"] == "ready"
+    assert latest["route_snapshot_version"] == 1
+    types = [
+        event["type"] for event in routes_stub_server.events_since(event_start)
+        if event.get(event["type"], {}).get("sip_call_id") == call_id
+    ]
+    assert types[0] == "call_started"
+    assert "call_updated" in types
+    assert types[-1] == "call_terminated"
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()

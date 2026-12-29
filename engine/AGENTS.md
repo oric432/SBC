@@ -121,7 +121,7 @@ State supports only `starting` and `ready`; ready means startup completed and th
 accept SIP traffic. `route_snapshot_version` is an optional integer, omitted until a valid
 route snapshot is applied; JSON `null` is not accepted. Status receives no application ACK and is never replayed.
 Call and registration ACK behavior stays unchanged; calls retain their reconnect replay behavior.
-This change defines the contract only; producers and consumers are implemented separately.
+The engine publishes status on connection and every 5 seconds; the backend validates and stores it without ACK.
 
 ## Status ownership and clock requirements
 
@@ -132,3 +132,16 @@ This change defines the contract only; producers and consumers are implemented s
 - Return owned status values; readiness is atomic and applied route version is copied under the route-store shared lock.
 - Injected clocks must share the startup time's steady-clock epoch, be nondecreasing, and support concurrent calls. Uptime is nonnegative whole seconds.
 - Publish ready only after startup wiring completes and SIP traffic can be accepted. Reconnects preserve readiness and route version; shutdown clears readiness.
+
+## Periodic WebSocket status delivery
+
+- Send a fresh status on every successful connection and every 5 seconds afterward.
+- Status is best-effort: keep at most one pending engine-side snapshot and replace it with the newest;
+  discard pending status on disconnect and never replay it after reconnect.
+- All event and status frames use the existing Glaze send path, which serializes outgoing
+  frames. Glaze owns transport buffering; do not add a parallel socket-write path.
+- Status bypasses the application ACK queue. Sending or completing a status write must not
+  consume an event ACK, change its timeout generation, or wait for its ACK.
+- Cancel the status timer on stop and disconnect. Use weak ownership and generation checks
+  so stale timer callbacks cannot send, rearm, or keep a stopped client alive.
+- State referenced by the status provider outlives the client; it returns owned snapshots safe for its executor.

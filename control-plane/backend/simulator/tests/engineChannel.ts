@@ -3,14 +3,26 @@ import { test } from 'node:test';
 import { connectFakeEngine, loadChannel, status } from '../../tests/helpers/engineChannel';
 
 test('fake engine sends status over the backend channel without receiving an ACK', { timeout: 5000 }, async (t) => {
-  const { channel, store } = loadChannel();
+  const { channel, store, setTime } = loadChannel();
   const { engine, messages, flush } = await connectFakeEngine(t, channel);
   assert.equal(messages.length, 1);
   assert.equal(messages[0].type, 'snapshot');
   messages.length = 0;
   engine.send(JSON.stringify({ type: 'engine_status', engine_status: status }));
-  engine.send(JSON.stringify({ type: 'engine_status', engine_status: { ...status, state: 'invalid' } }));
   await flush();
   assert.deepEqual(store.get(status.engine_id)?.status, status);
+  assert.deepEqual(messages, []);
+  for (const uptime of [15, 20, 25]) {
+    const receivedAt = `2026-12-29T10:00:${uptime}.000Z`;
+    setTime(receivedAt);
+    const current = { ...status, uptime_seconds: uptime };
+    engine.send(JSON.stringify({ type: 'engine_status', engine_status: current }));
+    await flush();
+    assert.deepEqual(store.get(status.engine_id), { status: current, received_at: receivedAt });
+    assert.deepEqual(messages, []);
+  }
+  engine.send(JSON.stringify({ type: 'engine_status', engine_status: { ...status, state: 'invalid' } }));
+  await flush();
+  assert.equal(store.get(status.engine_id)?.status.uptime_seconds, 25);
   assert.deepEqual(messages, []);
 });

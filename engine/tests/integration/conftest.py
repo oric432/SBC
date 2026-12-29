@@ -113,13 +113,14 @@ class RoutesStubServer:
     first message, matching the `WsEnvelope{type: "snapshot", routes_snapshot}`
     contract ControlPlaneClient parses (see src/protocols/ControlPlaneWs.hpp).
     Nothing in this suite mutates routes after the engine connects. The stub
-    acknowledges engine events but does not push another control-plane event.
+    acknowledges engine events and records status without ACKing it.
     """
 
     def __init__(self) -> None:
         self._routes: list[RouteRule] = []
         self._users: list[SipUserFixture] = []
         self._events: list[dict[str, object]] = []
+        self._statuses: list[dict[str, object]] = []
         self._lock = threading.Lock()
         self._events_received = threading.Condition(self._lock)
         stub = self
@@ -253,6 +254,11 @@ class RoutesStubServer:
                             continue
 
                         message_type = envelope.get("type")
+                        if message_type == "engine_status":
+                            with stub._events_received:
+                                stub._statuses.append(envelope["engine_status"])
+                                stub._events_received.notify_all()
+                            continue
                         if message_type not in {
                             "registration",
                             "call_started",
@@ -320,6 +326,16 @@ class RoutesStubServer:
             event = self._events_received.wait_for(matching_event, timeout=timeout_s)
         assert event is not None, f"timed out waiting for call_terminated for {call_id}"
         return event
+
+    def statuses(self) -> list[dict[str, object]]:
+        with self._lock:
+            return list(self._statuses)
+
+    def wait_for_statuses(self, count: int, timeout_s: float = 7.0) -> list[dict[str, object]]:
+        with self._events_received:
+            received = self._events_received.wait_for(lambda: len(self._statuses) >= count, timeout=timeout_s)
+            assert received, f"timed out waiting for {count} status messages"
+            return list(self._statuses)
 
     def event_count(self) -> int:
         with self._lock:
@@ -465,7 +481,7 @@ def sbc_engine(
     for section, overrides in settings_overrides.items():
         settings.setdefault(section, {}).update(overrides)
     (work_dir / "settings.toml").write_text(
-        "\n".join(
+        'engine_id = "integration-engine"\n' + "\n".join(
             f"[{section}]\n" + "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items())
             for section, values in settings.items()
         )
