@@ -421,6 +421,11 @@ RouteDecision RoutesStore::decide(const RouteQuery& query) const {
     };
 }
 
+std::optional<int> RoutesStore::applied_version() const {
+    const std::shared_lock lock(mutex_);
+    return prepared_snapshot_ ? std::optional{snapshot_.version} : std::nullopt;
+}
+
 int RoutesStore::version() const {
     const std::shared_lock lock(mutex_);
     return snapshot_.version;

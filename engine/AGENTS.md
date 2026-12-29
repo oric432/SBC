@@ -122,3 +122,13 @@ accept SIP traffic. `route_snapshot_version` is an optional integer, omitted unt
 route snapshot is applied; JSON `null` is not accepted. Status receives no application ACK and is never replayed.
 Call and registration ACK behavior stays unchanged; calls retain their reconnect replay behavior.
 This change defines the contract only; producers and consumers are implemented separately.
+
+## Status ownership and clock requirements
+
+- Configure a nonempty top-level `engine_id` once per deployment and retain it across restarts.
+- `SbcApp` owns `EngineStatusSource` and its referenced `RoutesStore`; the store must outlive the source. Complete initialization before exposing the app to status readers.
+- Keep boot identity and steady-clock startup time fixed for the application lifetime, including reconnects.
+- Use `metrics/engine_version.hpp` as the engine version source.
+- Return owned status values; readiness is atomic and applied route version is copied under the route-store shared lock.
+- Injected clocks must share the startup time's steady-clock epoch, be nondecreasing, and support concurrent calls. Uptime is nonnegative whole seconds.
+- Publish ready only after startup wiring completes and SIP traffic can be accepted. Reconnects preserve readiness and route version; shutdown clears readiness.

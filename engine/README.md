@@ -89,6 +89,21 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 | `[registrar]` | `max_expires_s` | `120` | Upper bound on a granted registration's expiry; also the default when a REGISTER specifies none. |
 | `[registrar]` | `binding_sweep_interval_s` | `60` | How often to drop registrations that expired without an explicit de-register. `0` disables sweeping. |
 
+## Process identity and status snapshots
+
+The `metrics` library in `src/metrics` provides the engine version and status snapshot source.
+`SbcApp` owns the source; the engine and unit tests link the same static library target.
+
+Set the required nonempty top-level `engine_id` in `settings.toml`. Keep it stable across
+restarts and use distinct values for distinct engines. Each application lifetime gets a fresh
+boot identity and a fixed steady-clock startup time. Uptime is nonnegative whole seconds.
+
+`SbcApp::status_snapshot()` returns owned values after `init()` has completed. Readiness
+becomes `ready` after startup wiring completes and SIP traffic can be accepted, and clears
+on shutdown. Reconnects preserve readiness, boot identity, uptime, and the last valid route
+version. The route version is absent until a valid snapshot is applied, including an empty
+snapshot; rejected snapshots preserve the previous version.
+
 ## SIP source rate limits
 
 SIP ingress applies separate per-IP rate limits to INVITEs without a `To` tag and to REGISTER requests.

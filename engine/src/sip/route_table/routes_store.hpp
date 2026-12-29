@@ -38,6 +38,7 @@ public:
     [[nodiscard]] RouteDecision decide(const RouteQuery& query) const;
 
     [[nodiscard]] int version() const;
+    [[nodiscard]] std::optional<int> applied_version() const;
 
 private:
     struct PreparedSnapshot;

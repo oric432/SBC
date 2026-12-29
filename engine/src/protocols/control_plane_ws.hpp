@@ -6,6 +6,7 @@
 #include <string>
 #include <variant>
 #include <glaze/glaze.hpp>
+#include "metrics/engine_version.hpp"
 #include "call_event.hpp"
 #include "sip_registrar.hpp"
 #include "sip_routes.hpp"
@@ -38,7 +39,7 @@ enum class EngineState { Starting, Ready };
 struct EngineStatus {
     std::string engine_id;
     std::string boot_id;
-    std::string version{"2"};
+    std::string version{kEngineVersion};
     std::uint64_t uptime_seconds{};
     EngineState state{EngineState::Starting};
     std::optional<std::int64_t> route_snapshot_version = std::nullopt;

@@ -31,9 +31,11 @@ void SbcApp::handle_signal(int /*signum*/) {
 }
 
 void SbcApp::init() {
+    const auto startup = std::chrono::steady_clock::now();
     Log::init_logging();
 
     const Settings settings = init_settings();
+    status_source_ = std::make_unique<EngineStatusSource>(settings.engine_id, init_boot_id(), routes_store_, startup);
     registrar_config_.min_expires_s_ = settings.registrar.min_expires_s;
     registrar_config_.max_expires_s_ = settings.registrar.max_expires_s;
     registrar_config_.binding_sweep_interval_s_ = settings.registrar.binding_sweep_interval_s;
@@ -44,6 +46,15 @@ void SbcApp::init() {
     init_control_plane(settings);
     init_context(config);
     init_signal_handlers();
+    status_source_->set_ready(true);
+}
+
+std::string SbcApp::init_boot_id() {
+    auto identity = create_boot_id();
+    if (!identity) {
+        Log::crash_error(identity.error().message());
+    }
+    return std::move(*identity);
 }
 
 Settings SbcApp::init_settings() {
@@ -169,6 +180,7 @@ void SbcApp::run() {
     Log::app()->info("SBC running: SIP on {}:{}", ctx_.config_.bind_ip_, ctx_.config_.sip_port_);
 
     stack_.run(); // blocks until stop()
+    status_source_->set_ready(false);
 
     // Explicit call, not ~CallManager(): a destructor silently sending SIP
     // messages is a surprising side effect, not just a resource cleanup.

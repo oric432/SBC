@@ -78,6 +78,7 @@ if(BUILD_TESTS)
 
     target_link_libraries(sip_tests PRIVATE
         sip
+        metrics
         third_party::catch2
         third_party::spdlog
         third_party::boost_asio

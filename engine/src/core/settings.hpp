@@ -123,6 +123,7 @@ struct RegistrarSettings {
 
 // Runtime configuration loaded from settings.toml at startup.
 struct Settings {
+    std::string engine_id;
     LoggingSettings logging;
     SipSettings sip;
     ControlPlaneSettings control_plane;
