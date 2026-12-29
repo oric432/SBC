@@ -16,6 +16,7 @@ export class EngineStatusStore {
   #heartbeatSocket: WebSocket | undefined;
   #lastSeenAt: string | null = null;
   #lastSeenMonotonic = 0;
+  #latestStatus: EngineStatus | null = null;
 
   constructor(
     private readonly now: () => Date = () => new Date(),
@@ -25,6 +26,14 @@ export class EngineStatusStore {
   connect(socket: WebSocket): void {
     this.#connectionManaged = true;
     this.#currentSocket = socket;
+  }
+
+  snapshot(): {
+    status: 'unknown' | 'online' | 'offline';
+    last_seen_at: string | null;
+    engine_status: EngineStatus | null;
+  } {
+    return { ...this.connectivity(), engine_status: this.#latestStatus ? { ...this.#latestStatus } : null };
   }
 
   isCurrent(socket: WebSocket): boolean {
@@ -53,6 +62,7 @@ export class EngineStatusStore {
     const record = { status, received_at: this.now().toISOString() };
     this.#records.set(status.engine_id, { record, socket });
     if (this.isCurrent(socket)) {
+      this.#latestStatus = { ...status };
       this.#heartbeatSocket = socket;
       this.#lastSeenAt = record.received_at;
       this.#lastSeenMonotonic = this.monotonicNow();

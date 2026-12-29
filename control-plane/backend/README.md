@@ -252,7 +252,7 @@ status and `received_at` (ISO-8601 UTC); socket references stay internal, with o
 checked via `isOwnedBy`. Receive timestamps come from the backend clock, not the engine.
 Records disappear on backend restart and assume a single backend instance.
 
-`GET /api/engine/status` returns `{ "success": true, "data": { "status": "online", "last_seen_at": "2026-12-29T10:00:00.000Z" } }`.
+`GET /api/engine/status` returns `{ "success": true, "data": { "status": "online", "last_seen_at": "2026-12-29T10:00:00.000Z", "engine_status": { "engine_id": "engine-01", "boot_id": "boot-01", "version": "2", "uptime_seconds": 1234, "state": "ready" } } }`.
 Before the first valid heartbeat it returns `unknown` with `last_seen_at: null`.
 The engine sends status on connection and every 5 seconds. `online` requires the current
 socket to be open and its latest valid heartbeat to be less than 10 seconds old; at exactly
@@ -265,8 +265,8 @@ report; the next valid heartbeat restores online status. Socket closure is repor
 Elapsed time uses a monotonic clock; `last_seen_at` is the backend UTC receive timestamp.
 Only the current socket may update connectivity or close it; superseded socket messages
 and close callbacks are ignored. Backend restart resets connectivity to `unknown`.
-Online means control-plane connectivity, not SIP readiness. Metrics remain in Prometheus;
-readiness, offline reasons, and additional details are deferred.
+Online means control-plane connectivity. The heartbeat state distinguishes `starting` from SIP-ready
+`ready`; metrics remain in Prometheus.
 
 **Status messages must not enter the call-event ACK chain.** Valid and invalid status
 messages receive no ACK; invalid status leaves the stored payload and receive timestamp unchanged.
@@ -296,3 +296,9 @@ sockets close gracefully and server shutdown is awaited.
 Preserve these ACK-isolation tests when changing channel dispatch. Run
 `npm run simulator:test` for fake-engine simulation coverage and the existing route
 simulator regressions.
+
+The status REST response also includes `engine_status`: the latest validated heartbeat payload,
+or `null` before the first heartbeat. Offline responses retain the last payload as historical
+information. This exposes readiness, version, uptime and optional route snapshot version without
+Prometheus; the WebSocket contract is unchanged. Backend request failure is status unavailable
+in the frontend, never proof that the engine is offline.

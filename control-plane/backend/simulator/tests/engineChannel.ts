@@ -30,10 +30,16 @@ test('fake engine sends status over the backend channel without receiving an ACK
 test('connectivity endpoint follows heartbeats, silence, close and reconnect', { timeout: 10000 }, async (t) => {
   const { channel, store, advance } = loadChannel();
   const first = await connectFakeEngine(t, channel);
-  assert.deepEqual(await first.endpoint(), { success: true, data: { status: 'unknown', last_seen_at: null } });
+  assert.deepEqual(await first.endpoint(), {
+    success: true,
+    data: { status: 'unknown', last_seen_at: null, engine_status: null },
+  });
   first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: status }));
   await first.flush();
-  const online = { success: true, data: { status: 'online', last_seen_at: '2026-12-29T10:00:00.000Z' } };
+  const online = {
+    success: true,
+    data: { status: 'online', last_seen_at: '2026-12-29T10:00:00.000Z', engine_status: status },
+  };
   assert.deepEqual(await first.endpoint(), online);
   advance(10_000);
   first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: { ...status, state: 'bad' } }));

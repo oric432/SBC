@@ -129,3 +129,28 @@ test('connectivity uses monotonic age, current socket ownership, and process-loc
   assert.equal(store.get(payload.engine_id)?.status.uptime_seconds, payload.uptime_seconds);
   assert.deepEqual(new EngineStatusStore().connectivity(), { status: 'unknown', last_seen_at: null });
 });
+
+test('REST snapshot retains copied heartbeat details across offline and invalid arrivals', () => {
+  const store = new EngineStatusStore();
+  const owner = socket();
+  Object.defineProperty(owner, 'readyState', { value: WebSocket.OPEN });
+  assert.deepEqual(store.snapshot(), { status: 'unknown', last_seen_at: null, engine_status: null });
+  store.connect(owner);
+  store.set(payload, owner);
+  assert.deepEqual(store.snapshot().engine_status, payload);
+  const snapshot = store.snapshot();
+  snapshot.engine_status!.state = 'starting';
+  assert.equal(store.snapshot().engine_status!.state, 'ready');
+  store.disconnect(owner);
+  assert.equal(store.snapshot().status, 'offline');
+  assert.deepEqual(store.snapshot().engine_status, payload);
+  const next = socket();
+  Object.defineProperty(next, 'readyState', { value: WebSocket.OPEN });
+  store.connect(next);
+  assert.equal(store.snapshot().status, 'offline');
+  assert.throws(() => store.set({ ...payload, state: 'invalid' }, next));
+  assert.deepEqual(store.snapshot().engine_status, payload);
+  store.set({ ...payload, state: 'starting', uptime_seconds: 0 }, next);
+  assert.equal(store.snapshot().status, 'online');
+  assert.equal(store.snapshot().engine_status!.state, 'starting');
+});

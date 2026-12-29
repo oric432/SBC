@@ -113,3 +113,26 @@ Schema lives in `backend/src/db/schema.ts`; generated migrations land in `backen
 - Path alias `@` -> `frontend/src`
 - UI: Tailwind + Radix/shadcn components in `src/components/ui`
 - State: Redux Toolkit; forms: react-hook-form + zod; API: axios; toasts: sonner
+
+## Engine connectivity indicator
+
+The application shell polls `GET /api/engine/status` every 5 seconds, independently of Prometheus.
+- **Engine online**: backend reports a fresh heartbeat on the current connection, with state `ready`.
+- **Engine starting**: connection is online, with state `starting`.
+- **Engine offline**: backend successfully reports a disconnected or expired engine connection.
+- **Status unavailable**: initial loading, no heartbeat yet (`unknown`), or a failed backend request.
+
+Backend failures must never imply engine offline, even when RTK Query retains cached data.
+The compact header indicator shows only engine status and formatted uptime (days, hours, minutes,
+and seconds). Cached uptime during offline/error states is labeled “Last uptime”; it is omitted
+until a heartbeat is available. Version, applied route version, and last-seen time remain internal
+API/cache data and must not be rendered in the indicator. Backend error details use the hover title.
+Uptime is the last heartbeat value, not a browser estimate. Backend restart clears status history.
+
+From `control-plane/frontend`, run `npm install`, then `npm test` for mocked API/component tests,
+`npm run test:watch` for watch mode, and `npm run build` / `npm run lint` for production checks.
+Tests simulate online → offline → recovery and backend failures without SIPp or the route simulator.
+
+Optional shadow-rule diagnostics fail silently on the Routes page so simulator downtime does not
+interrupt route management. Successful diagnostics still show shadowed-rule badges. Errors from
+**Test a number** identify the route simulator separately from the control-plane backend.

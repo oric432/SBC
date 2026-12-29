@@ -1,0 +1,190 @@
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { Provider } from "react-redux";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { store } from "@/store/store";
+import { engineStatusApi } from "./api";
+import { EngineConnectivityIndicator } from "./components/EngineConnectivityIndicator";
+import type { EngineConnectivity, EngineStatus } from "./types";
+
+const heartbeat: EngineStatus = {
+    engine_id: "engine-01",
+    boot_id: "boot-01",
+    version: "2",
+    uptime_seconds: 1234,
+    state: "ready",
+    route_snapshot_version: 0,
+};
+const online: EngineConnectivity = {
+    status: "online",
+    last_seen_at: "2026-12-29T10:00:00.000Z",
+    engine_status: heartbeat,
+};
+const NativeRequest = globalThis.Request;
+let response: EngineConnectivity;
+let failure: "http" | "network" | undefined;
+const fetchMock = vi.fn(async () => {
+    if (failure === "network") throw new TypeError("Failed to fetch");
+    return new Response(
+        JSON.stringify(
+            failure === "http"
+                ? { success: false, error: { message: "Backend unavailable" } }
+                : { success: true, data: response },
+        ),
+        {
+            status: failure ? 503 : 200,
+            headers: { "Content-Type": "application/json" },
+        },
+    );
+});
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    response = structuredClone(online);
+    failure = undefined;
+    vi.stubGlobal(
+        "Request",
+        class extends NativeRequest {
+            constructor(input: RequestInfo | URL, init?: RequestInit) {
+                super(
+                    typeof input === "string" ? new URL(input, "http://localhost").href : input,
+                    // Mock fetch never consumes signals; jsdom signals are incompatible with Node Request.
+                    { ...init, signal: undefined },
+                );
+            }
+        },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => {
+    cleanup();
+    store.dispatch(engineStatusApi.util.resetApiState());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+});
+const mount = () =>
+    render(
+        <Provider store={store}>
+            <EngineConnectivityIndicator />
+        </Provider>,
+    );
+const label = async (text: string) => {
+    await vi.waitFor(() => expect(screen.getByRole("status").textContent).toBe(text));
+};
+const poll = async () => {
+    await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+    });
+};
+
+describe("status API and persistent indicator", () => {
+    it("loads, unwraps the API envelope and keeps diagnostic fields internal", async () => {
+        mount();
+        expect(screen.getByRole("status").textContent).toBe("Status unavailable");
+        await label("Engine online");
+        expect(fetchMock.mock.calls.length).toBe(1);
+        const request = (fetchMock.mock.calls as unknown as [Request][])[0][0];
+        expect(request.url).toBe("http://localhost/api/engine/status");
+        expect(request.method).toBe("GET");
+        expect(screen.getByText("20m 34s")).toBeTruthy();
+        expect(screen.queryByText(/version/i)).toBeNull();
+        expect(screen.queryByText(/last seen/i)).toBeNull();
+        expect(screen.queryByText(online.last_seen_at!)).toBeNull();
+        expect(engineStatusApi.endpoints.getEngineStatus.select()(store.getState()).data).toEqual(online);
+    });
+
+    it("shows starting with zero uptime before becoming ready", async () => {
+        response.engine_status = {
+            ...heartbeat,
+            state: "starting",
+            uptime_seconds: 0,
+        };
+        delete response.engine_status.route_snapshot_version;
+        mount();
+        await label("Engine starting");
+        expect(screen.getByText("0s")).toBeTruthy();
+        response = online;
+        await poll();
+        await label("Engine online");
+    });
+
+    it("simulates online → offline → recovery through five-second polls", async () => {
+        mount();
+        await label("Engine online");
+        response = { ...online, status: "offline" };
+        await poll();
+        await label("Engine offline");
+        expect(screen.getByText(/Last uptime/)).toBeTruthy();
+        response = {
+            ...online,
+            engine_status: { ...heartbeat, boot_id: "restarted", uptime_seconds: 1 },
+        };
+        await poll();
+        await label("Engine online");
+        expect(screen.getByText("1s")).toBeTruthy();
+    });
+
+    it.each(["http", "network"] as const)(
+        "reports %s backend failure despite cached online data, then recovers",
+        async (kind) => {
+            mount();
+            await label("Engine online");
+            failure = kind;
+            await poll();
+            await label("Status unavailable");
+            expect(screen.queryByText("Engine offline")).toBeNull();
+            expect(screen.getByText(/Last uptime/)).toBeTruthy();
+            expect(
+                screen.getByTitle(
+                    kind === "http"
+                        ? "Backend unavailable"
+                        : "Failed to establish HTTP connection to control plane backend",
+                ),
+            ).toBeTruthy();
+            failure = undefined;
+            await poll();
+            await label("Engine online");
+        },
+    );
+
+    it("shows unavailable for unknown status and a subsequent backend failure", async () => {
+        response = { status: "unknown", last_seen_at: null, engine_status: null };
+        mount();
+        await vi.waitFor(() =>
+            expect(engineStatusApi.endpoints.getEngineStatus.select()(store.getState()).isSuccess).toBe(true),
+        );
+        await label("Status unavailable");
+        expect(screen.queryByText(/Uptime/)).toBeNull();
+        failure = "http";
+        await poll();
+        await label("Status unavailable");
+        expect(screen.getByTitle("Backend unavailable")).toBeTruthy();
+    });
+
+    it.each(["http", "network"] as const)("shows unavailable when the first request fails with %s", async (kind) => {
+        failure = kind;
+        mount();
+        await vi.waitFor(() =>
+            expect(engineStatusApi.endpoints.getEngineStatus.select()(store.getState()).isError).toBe(true),
+        );
+        await label("Status unavailable");
+        expect(screen.queryByText("Engine offline")).toBeNull();
+        expect(screen.queryByText(/Version 2/)).toBeNull();
+        expect(screen.queryByText(/Uptime/)).toBeNull();
+    });
+
+    it("formats uptime across days, hours, minutes, and seconds", async () => {
+        response.engine_status!.uptime_seconds = 93784;
+        mount();
+        await label("Engine online");
+        expect(screen.getByText("1d 2h 3m 4s")).toBeTruthy();
+    });
+
+    it("stops polling when unmounted", async () => {
+        const view = mount();
+        await label("Engine online");
+        view.unmount();
+        const count = fetchMock.mock.calls.length;
+        await poll();
+        expect(fetchMock.mock.calls.length).toBe(count);
+    });
+});
