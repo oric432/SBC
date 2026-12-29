@@ -243,3 +243,11 @@ validate the payload and complete envelope with Zod, reject unknown properties, 
 access the database. `EngineStatus` is inferred from the payload schema. Validation is not yet
 connected to the websocket channel; consumers will be implemented separately. Run
 `npm run test:unit` to exercise validation without Postgres.
+
+`src/ws/engineStatusStore.ts` exports the process-local `engineStatusStore` and an isolated
+`EngineStatusStore` class for tests. `set` validates the payload and replaces the record for
+that engine ID in arrival order, including its owning socket. `get` returns a copy of the
+status and `received_at` (ISO-8601 UTC); socket references stay internal, with ownership
+checked via `isOwnedBy`. Receive timestamps come from the backend clock, not the engine.
+Records disappear on backend restart and assume a single backend instance. The store has
+no offline timeout or HTTP endpoint and is not yet connected to the websocket channel.

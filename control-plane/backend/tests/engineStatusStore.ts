@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { WebSocket } from 'ws';
+import type { EngineStatus } from '../src/types/controlPlaneWs';
+import { EngineStatusStore } from '../src/ws/engineStatusStore';
+
+const payload: EngineStatus = {
+  engine_id: 'engine-01',
+  boot_id: 'boot-01',
+  version: '2',
+  uptime_seconds: 1234,
+  state: 'ready',
+  route_snapshot_version: 42,
+};
+// Only socket identity is used by the store; no network connections are needed.
+const socket = (): WebSocket => Object.create(WebSocket.prototype);
+
+test('status is initially absent and has no socket owner', () => {
+  const store = new EngineStatusStore();
+  assert.equal(store.get(payload.engine_id), undefined);
+  assert.equal(store.isOwnedBy(payload.engine_id, socket()), false);
+});
+
+test('insertion stores the payload and injected backend receive time without exposing the socket', () => {
+  const store = new EngineStatusStore(() => new Date('2026-12-29T10:00:00Z'));
+  const owner = socket();
+  store.set(payload, owner);
+  assert.deepEqual(store.get(payload.engine_id), { status: payload, received_at: '2026-12-29T10:00:00.000Z' });
+  assert.equal(store.isOwnedBy(payload.engine_id, owner), true);
+  assert.equal(store.isOwnedBy(payload.engine_id, socket()), false);
+});
+
+test('latest arrival replaces payload, timestamp, and socket owner even after an engine restart', () => {
+  let time = new Date('2026-12-29T10:00:00Z');
+  const store = new EngineStatusStore(() => time);
+  const previousOwner = socket();
+  const nextOwner = socket();
+  store.set(payload, previousOwner);
+  time = new Date('2026-12-29T10:00:05Z');
+  const initial = { ...payload };
+  delete initial.route_snapshot_version;
+  const restarted: EngineStatus = { ...initial, boot_id: 'boot-02', uptime_seconds: 0, state: 'starting' };
+  store.set(restarted, nextOwner);
+  assert.deepEqual(store.get(payload.engine_id), { status: restarted, received_at: time.toISOString() });
+  assert.equal(store.isOwnedBy(payload.engine_id, previousOwner), false);
+  assert.equal(store.isOwnedBy(payload.engine_id, nextOwner), true);
+});
+
+test('engine identities retain independent records and owners', () => {
+  const store = new EngineStatusStore();
+  const first = socket();
+  const second = socket();
+  store.set(payload, first);
+  const original = store.get(payload.engine_id);
+  const other = { ...payload, engine_id: 'engine-02' };
+  store.set(other, second);
+  store.set({ ...other, uptime_seconds: 2000 }, second);
+  assert.deepEqual(store.get(payload.engine_id), original);
+  assert.equal(store.get(other.engine_id)?.status.uptime_seconds, 2000);
+  assert.equal(store.isOwnedBy(payload.engine_id, first), true);
+  assert.equal(store.isOwnedBy(other.engine_id, second), true);
+  assert.equal(store.isOwnedBy(other.engine_id, first), false);
+});
+
+test('invalid arrivals preserve the previous record and owner without sampling the clock', () => {
+  let clockCalls = 0;
+  const store = new EngineStatusStore(() => {
+    clockCalls++;
+    return new Date('2026-12-29T10:00:00Z');
+  });
+  const owner = socket();
+  store.set(payload, owner);
+  const original = store.get(payload.engine_id);
+  assert.throws(() => store.set({ ...payload, state: 'invalid' }, socket()));
+  assert.deepEqual(store.get(payload.engine_id), original);
+  assert.equal(store.isOwnedBy(payload.engine_id, owner), true);
+  assert.equal(clockCalls, 1);
+});
+
+test('mutating input or read results cannot change the authoritative record', () => {
+  const store = new EngineStatusStore();
+  const input = { ...payload };
+  store.set(input, socket());
+  input.state = 'starting';
+  const result = store.get(payload.engine_id)!;
+  result.status.state = 'starting';
+  result.received_at = 'changed';
+  assert.deepEqual(store.get(payload.engine_id)?.status, payload);
+  assert.notEqual(store.get(payload.engine_id)?.received_at, 'changed');
+});
