@@ -572,13 +572,13 @@ TEST_CASE_METHOD(MonitorFixture, "Rules sharing an endpoint share health and rec
         if (index == 2 || index == 3) {
             CHECK(health().state_ == TargetHealthState::kDown);
             for (const auto& rule : snapshot.routes) {
-                CHECK(select_route_candidates(rule.targets, lookup) == std::vector<std::size_t>{1});
+                CHECK(select_next_route_target(rule.targets, {}, lookup) == 1);
             }
         }
     }
     CHECK(health().state_ == TargetHealthState::kUp);
     for (const auto& rule : snapshot.routes) {
-        CHECK(select_route_candidates(rule.targets, lookup) == std::vector<std::size_t>{0, 1});
+        CHECK(select_next_route_target(rule.targets, {}, lookup) == 0);
     }
     CHECK(health().consecutive_successes_ == 2);
 }

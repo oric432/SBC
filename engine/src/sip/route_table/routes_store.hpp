@@ -47,11 +47,10 @@ struct SipTargetsSnapshot {
 
 enum class TargetHealthState : std::uint8_t;
 
-// Preserves original indices in order, excluding only explicitly down SIP targets.
-// Up, unknown, missing health and registered targets remain eligible; registered targets bypass lookup.
-// Evaluates the whole route once and returns every original index if all targets are down; empty stays empty.
-[[nodiscard]] std::vector<std::size_t> select_route_candidates(
+// All-down fallback applies only to unattempted targets, whose health is checked on each call.
+[[nodiscard]] std::optional<std::size_t> select_next_route_target(
     std::span<const Protocols::SipRouteTarget> targets,
+    std::span<const std::size_t> attempted_indices,
     const std::function<std::optional<TargetHealthState>(const SipTarget&)>& health_lookup);
 
 // Thread-safe in-memory holder for the current SIP routing table snapshot.

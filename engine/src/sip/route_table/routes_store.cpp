@@ -273,25 +273,25 @@ struct SourceRank {
 
 } // namespace
 
-std::vector<std::size_t> select_route_candidates(
+std::optional<std::size_t> select_next_route_target(
     std::span<const Protocols::SipRouteTarget> targets,
+    std::span<const std::size_t> attempted_indices,
     const std::function<std::optional<TargetHealthState>(const SipTarget&)>& health_lookup) {
-    std::vector<std::size_t> candidates;
-    candidates.reserve(targets.size());
-    std::size_t index = 0;
-    for (const auto& target : targets) {
-        if (target.kind != Protocols::SipRouteTargetKind::kSip ||
+    std::optional<std::size_t> first_remaining;
+    for (std::size_t index = 0; index < targets.size(); ++index) {
+        if (std::ranges::contains(attempted_indices, index)) {
+            continue;
+        }
+        if (!first_remaining) {
+            first_remaining = index;
+        }
+        const auto& target = targets.at(index);
+        if (target.kind != Protocols::SipRouteTargetKind::kSip || !health_lookup ||
             health_lookup({.address_ = target.address, .port_ = target.port}) != TargetHealthState::kDown) {
-            candidates.push_back(index);
-        }
-        ++index;
-    }
-    if (candidates.empty()) {
-        for (std::size_t fallback_index = 0; fallback_index < targets.size(); ++fallback_index) {
-            candidates.push_back(fallback_index);
+            return index;
         }
     }
-    return candidates;
+    return first_remaining;
 }
 
 std::size_t SipTargetHash::operator()(const SipTarget& target) const noexcept {

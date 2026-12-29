@@ -566,12 +566,14 @@ TEST_CASE("Health filtering preserves terminal setup guards", "[setup_sm][target
         },
         {.kind = Protocols::SipRouteTargetKind::kSip, .address = "successor", .port = 5060, .codec = std::nullopt},
     };
-    const auto candidates = select_route_candidates(targets, [](const SipTarget& target) {
+    const auto selected = select_next_route_target(targets, {}, [](const SipTarget& target) {
         return target.address_ == "down" ? TargetHealthState::kDown : TargetHealthState::kUp;
     });
-    REQUIRE(candidates == std::vector<std::size_t>{1, 2});
+    REQUIRE(selected == 1);
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access) -- Catch2 hides the assertion above.
+    const auto selected_index = selected.value();
     MockSetupActions actions;
-    for (const auto index : candidates) {
+    for (const auto index : {selected_index, std::size_t{2}}) {
         const auto& target = targets.at(index);
         actions.route_resolutions_.push_back({
             .kind_ = RouteResolution::Kind::kFound,
@@ -581,7 +583,7 @@ TEST_CASE("Health filtering preserves terminal setup guards", "[setup_sm][target
                     .destination_ = target.address,
                     .required_codec_ = std::nullopt,
                     .failoverable_ = target.kind != Protocols::SipRouteTargetKind::kRegistered,
-                    .has_successor_ = index == candidates.front(),
+                    .has_successor_ = index == selected_index,
                 },
         });
     }

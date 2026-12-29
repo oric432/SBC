@@ -156,27 +156,13 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
         Log::sip()->warn("[{}] route for {} has no target", session_.call_id(), request_uri);
         return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
     }
-    std::optional<std::size_t> first_remaining;
-    std::optional<std::size_t> selected;
-    for (std::size_t index = 0; index < route.targets.size(); ++index) {
-        if (std::ranges::contains(attempted_targets_, index)) {
-            continue;
-        }
-        if (!first_remaining) {
-            first_remaining = index;
-        }
-        const auto& candidate = route.targets.at(index);
-        const auto health = candidate.kind == Protocols::SipRouteTargetKind::kSip && health_lookup_
-                                ? health_lookup_({.address_ = candidate.address, .port_ = candidate.port})
-                                : std::nullopt;
-        if (!health || health->state_ != TargetHealthState::kDown) {
-            selected = index;
-            break;
-        }
-    }
-    if (!selected) {
-        selected = first_remaining;
-    }
+    const auto selected = select_next_route_target(
+        route.targets,
+        attempted_targets_,
+        [this](const SipTarget& target) -> std::optional<TargetHealthState> {
+            const auto health = health_lookup_ ? health_lookup_(target) : std::nullopt;
+            return health ? std::optional{health->state_} : std::nullopt;
+        });
     if (!selected || candidate_index >= route.targets.size()) {
         Log::sip()->warn("[{}] route for {} has no remaining target", session_.call_id(), request_uri);
         return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
