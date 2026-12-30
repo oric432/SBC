@@ -74,8 +74,11 @@ and `registered_users`. Omission means unavailable; zero is valid. When present,
 fields are required nonnegative integers, and `calls_peak >= calls_active`.
 The backend validates this strict nested object and rejects null, incomplete objects,
 invalid numbers, and unknown fields. Backend stored and returned status values own copies
-of metrics. Production population comes in the next issue; existing engine producers
-leave metrics unset, so Glaze omits the JSON key. UI rendering, polling, ACK handling,
+of metrics. The engine aggregator now populates all four fields, including zeros.
+Each component is internally consistent; collection uses separate brief reads without
+nested locks and does not represent one atomic instant across components. Registration
+counts are published by the SIP thread; call peak and total persist for the process lifetime.
+Each heartbeat replaces previous values without ACK. UI rendering, polling, ACK handling,
 and Prometheus export remain unchanged.
 
 The shared contract is `engine/src/protocols/control_plane_ws.hpp` and
@@ -83,7 +86,7 @@ The shared contract is `engine/src/protocols/control_plane_ws.hpp` and
 validation, tests, and documentation synchronized by hand whenever the contract changes.
 
 ```json
-{"type":"engine_status","engine_status":{"engine_id":"engine-01","boot_id":"unique-per-process-start","version":"2","uptime_seconds":1234,"state":"ready","route_snapshot_version":42}}
+{"type":"engine_status","engine_status":{"engine_id":"engine-01","boot_id":"unique-per-process-start","version":"2","uptime_seconds":1234,"state":"ready","route_snapshot_version":42,"metrics":{"calls_active":0,"calls_peak":2,"calls_total":10,"registered_users":3}}}
 ```
 
 IDs are nonempty strings; uptime is a nonnegative integer. `boot_id` stays unchanged across

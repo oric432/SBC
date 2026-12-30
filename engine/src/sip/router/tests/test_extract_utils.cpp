@@ -567,7 +567,8 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
         });
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
-    BindingStore bindings;
+    RegistrationMetrics registration_metrics;
+    BindingStore bindings{registration_metrics};
     const auto now = std::chrono::steady_clock::now();
     REQUIRE(
         bindings.apply_contacts(
@@ -638,7 +639,8 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
         });
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
-    BindingStore bindings;
+    RegistrationMetrics registration_metrics;
+    BindingStore bindings{registration_metrics};
     CallMetrics metrics;
     CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
@@ -690,7 +692,8 @@ TEST_CASE("SetupActions applies route user rewrites only to outbound requests", 
             });
         REQUIRE(routes.set_snapshot(std::move(snapshot)));
         UsersStore users;
-        BindingStore bindings;
+        RegistrationMetrics registration_metrics;
+        BindingStore bindings{registration_metrics};
         CallMetrics metrics;
         CallManager manager{metrics};
         auto request = parse_rdata(pool.get(), kInviteWithSdp);
@@ -748,7 +751,8 @@ TEST_CASE("SetupActions resolves a registered route target through its live bind
         });
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
-    BindingStore bindings;
+    RegistrationMetrics registration_metrics;
+    BindingStore bindings{registration_metrics};
     const auto now = std::chrono::steady_clock::now();
     REQUIRE(
         bindings.apply_contacts(
@@ -807,7 +811,8 @@ TEST_CASE("SetupActions fails registered route targets without a live binding", 
         });
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
-    BindingStore bindings;
+    RegistrationMetrics registration_metrics;
+    BindingStore bindings{registration_metrics};
     CallMetrics metrics;
     CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
@@ -871,7 +876,8 @@ TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][
         });
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
-    BindingStore bindings;
+    RegistrationMetrics registration_metrics;
+    BindingStore bindings{registration_metrics};
     CallMetrics metrics;
     CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
@@ -911,7 +917,8 @@ TEST_CASE("CallSession releases a leg's mod_data slot on destruction", "[call_se
     context.module_id_ = 0;
     RoutesStore routes;
     UsersStore users;
-    BindingStore bindings;
+    RegistrationMetrics registration_metrics;
+    BindingStore bindings{registration_metrics};
     CallMetrics metrics;
     CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
@@ -958,7 +965,8 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     context.module_id_ = 0;
     RoutesStore routes;
     UsersStore users;
-    BindingStore bindings;
+    RegistrationMetrics registration_metrics;
+    BindingStore bindings{registration_metrics};
     CallMetrics metrics;
     CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
@@ -1026,7 +1034,8 @@ TEST_CASE("CallSession invalidates replaced outbound attempt generations", "[cal
     context.endpt_ = pool.endpoint();
     RoutesStore routes;
     UsersStore users;
-    BindingStore bindings;
+    RegistrationMetrics registration_metrics;
+    BindingStore bindings{registration_metrics};
     CallMetrics metrics;
     CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
@@ -1065,7 +1074,8 @@ TEST_CASE("CallSession reports only active outbound attempt deadlines", "[call_s
     context.endpt_ = pool.endpoint();
     RoutesStore routes;
     UsersStore users;
-    BindingStore bindings;
+    RegistrationMetrics registration_metrics;
+    BindingStore bindings{registration_metrics};
     CallMetrics metrics;
     CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
@@ -1114,7 +1124,8 @@ TEST_CASE("CallSession pauses RTP inactivity during hold and restarts it on resu
     context.endpt_ = pool.endpoint();
     RoutesStore routes;
     UsersStore users;
-    BindingStore bindings;
+    RegistrationMetrics registration_metrics;
+    BindingStore bindings{registration_metrics};
     CallMetrics metrics;
     CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
@@ -1176,7 +1187,8 @@ TEST_CASE("CallSession tracks consecutive hold periods and cancels expiry on ter
     context.config_.max_hold_duration_s_ = kHoldLimitSeconds;
     RoutesStore routes;
     UsersStore users;
-    BindingStore bindings;
+    RegistrationMetrics registration_metrics;
+    BindingStore bindings{registration_metrics};
     CallMetrics metrics;
     CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);

@@ -484,7 +484,8 @@ TEST_CASE("Metrics aggregates process identity and engine state", "[engine_statu
     CHECK(
         *serialized ==
         "{\"engine_id\":\"engine-test\",\"boot_id\":\"" + boot.value() +
-            "\",\"version\":\"2\",\"uptime_seconds\":1,\"state\":\"ready\",\"route_snapshot_version\":0}");
+            "\",\"version\":\"2\",\"uptime_seconds\":1,\"state\":\"ready\",\"route_snapshot_version\":0,\"metrics\":{"
+            "\"calls_active\":0,\"calls_peak\":0,\"calls_total\":0,\"registered_users\":0}}");
     auto invalid = make_snapshot("default", 2, "192.0.2.2");
     invalid.schema_version = 3;
     const auto rejected = routes.set_snapshot(std::move(invalid));
@@ -545,6 +546,74 @@ TEST_CASE("CallMetrics retains coherent lifetime counts", "[call_metrics]") {
     CHECK(restarted.snapshot().active_ == 0);
     CHECK(restarted.snapshot().peak_ == 0);
     CHECK(restarted.snapshot().total_ == 0);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 assertions expand into control flow.
+TEST_CASE("Metrics aggregates independent owned component snapshots", "[engine_status]") {
+    constexpr std::int64_t kRouteVersion = 7;
+    constexpr std::chrono::milliseconds kElapsed{2999};
+    const auto startup = std::chrono::steady_clock::time_point{};
+    auto now = startup;
+    Metrics metrics("engine", "boot", startup, [&now] { return now; });
+    const auto initial = metrics.snapshot();
+    REQUIRE(initial.metrics.has_value());
+    const auto initial_metrics = initial.metrics.value_or(Protocols::EngineBusinessMetrics{});
+    CHECK(initial_metrics.calls_active == 0);
+    CHECK(initial_metrics.calls_peak == 0);
+    CHECK(initial_metrics.calls_total == 0);
+    CHECK(initial_metrics.registered_users == 0);
+
+    metrics.calls().session_created();
+    metrics.calls().session_created();
+    const auto calls = metrics.snapshot();
+    REQUIRE(calls.metrics.has_value());
+    const auto calls_metrics = calls.metrics.value_or(Protocols::EngineBusinessMetrics{});
+    CHECK(calls_metrics.calls_active == 2);
+    CHECK(calls_metrics.calls_peak == 2);
+    CHECK(calls_metrics.calls_total == 2);
+    CHECK(calls_metrics.registered_users == 0);
+    CHECK_FALSE(calls.route_snapshot_version.has_value());
+    CHECK(calls.state == Protocols::EngineState::Starting);
+
+    metrics.registrations().publish_registered_users(3);
+    metrics.routing().publish_applied_version(kRouteVersion);
+    metrics.set_ready(true);
+    now += kElapsed;
+    const auto complete = metrics.snapshot();
+    REQUIRE(complete.metrics.has_value());
+    const auto complete_metrics = complete.metrics.value_or(Protocols::EngineBusinessMetrics{});
+    CHECK(complete.engine_id == "engine");
+    CHECK(complete.boot_id == "boot");
+    CHECK(complete.version == kEngineVersion);
+    CHECK(complete.uptime_seconds == 2);
+    CHECK(complete.state == Protocols::EngineState::Ready);
+    CHECK(complete.route_snapshot_version == kRouteVersion);
+    CHECK(complete_metrics.calls_active == 2);
+    CHECK(complete_metrics.calls_peak == 2);
+    CHECK(complete_metrics.calls_total == 2);
+    CHECK(complete_metrics.registered_users == 3);
+
+    metrics.calls().session_removed();
+    metrics.calls().session_removed();
+    const auto ended = metrics.snapshot();
+    REQUIRE(ended.metrics.has_value());
+    const auto ended_metrics = ended.metrics.value_or(Protocols::EngineBusinessMetrics{});
+    CHECK(ended_metrics.calls_active == 0);
+    CHECK(ended_metrics.calls_peak == 2);
+    CHECK(ended_metrics.calls_total == 2);
+    CHECK(ended_metrics.registered_users == 3);
+    CHECK(ended.route_snapshot_version == kRouteVersion);
+    metrics.registrations().publish_registered_users(0);
+    const auto deregistered = metrics.snapshot();
+    REQUIRE(deregistered.metrics.has_value());
+    const auto deregistered_metrics = deregistered.metrics.value_or(Protocols::EngineBusinessMetrics{});
+    CHECK(deregistered_metrics.registered_users == 0);
+    CHECK(deregistered_metrics.calls_total == 2);
+    CHECK(deregistered_metrics.calls_peak == 2);
+    CHECK(complete_metrics.registered_users == 3);
+    CHECK(complete_metrics.calls_active == 2);
+    CHECK(initial_metrics.calls_total == 0);
+    CHECK(calls_metrics.registered_users == 0);
 }
 
 TEST_CASE("Metrics owns independent call storage", "[call_metrics]") {

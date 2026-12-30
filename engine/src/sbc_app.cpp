@@ -31,10 +31,11 @@ void SbcApp::init() {
     const Settings settings = init_settings();
     metrics_ = std::make_unique<Metrics>(settings.engine_id, init_boot_id(), startup);
     call_manager_ = std::make_unique<CallManager>(metrics_->calls());
+    binding_store_ = std::make_unique<BindingStore>(metrics_->registrations());
     router_ = std::make_unique<MessageRouter>(
         &ctx_,
         call_manager_.get(),
-        EngineStores{.routes_ = &routes_store_, .users_ = &users_store_, .bindings_ = &binding_store_},
+        EngineStores{.routes_ = &routes_store_, .users_ = &users_store_, .bindings_ = binding_store_.get()},
         &registrar_config_,
         ioc_.get_executor());
     registrar_config_.min_expires_s_ = settings.registrar.min_expires_s;

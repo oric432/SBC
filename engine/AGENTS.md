@@ -115,9 +115,8 @@ and `registered_users`. Omission means unavailable; zero is valid. When present,
 fields are required nonnegative integers, and `calls_peak >= calls_active`.
 The backend validates this strict nested object and rejects null, incomplete objects,
 invalid numbers, and unknown fields. Backend stored and returned status values own copies
-of metrics. Production population comes in the next issue; existing engine producers
-leave metrics unset, so Glaze omits the JSON key. UI rendering, polling, ACK handling,
-and Prometheus export remain unchanged.
+of metrics. `Metrics::snapshot()` always populates all four fields, including zeros.
+UI rendering, polling, ACK handling, and Prometheus export remain unchanged.
 
 The shared WebSocket contract lives in `src/protocols/control_plane_ws.hpp` and
 `../control-plane/backend/src/types/controlPlaneWs.ts`. Update both definitions, validation,
@@ -135,7 +134,7 @@ The engine publishes status on connection and every 5 seconds; the backend valid
 ## Status ownership and clock requirements
 
 - Configure a nonempty top-level `engine_id` once per deployment and retain it across restarts.
-- `SbcApp` owns `Metrics`, which owns `EngineStatusSource`, `RoutingMetrics`, and `CallMetrics`. `Metrics` must outlive its consumers, including `ControlPlaneClient` and its status callback. Complete aggregator initialization before starting consumers, and app initialization before exposing the app to status readers.
+- `SbcApp` owns `Metrics`, which owns `EngineStatusSource`, `RoutingMetrics`, `CallMetrics`, and `RegistrationMetrics`. `Metrics` must outlive its consumers, including `ControlPlaneClient` and its status callback. Complete aggregator initialization before starting consumers, and app initialization before exposing the app to status readers.
 - Keep boot identity and steady-clock startup time fixed for the application lifetime, including reconnects.
 - Use `metrics/engine_version.hpp` as the engine version source.
 - Return owned status values; readiness is atomic and routing status is copied under its own metrics lock.
@@ -178,3 +177,23 @@ contact whose `expires_at_ > now`. Multiple contacts count once; expired contact
 do not count, even before the next sweep. Refresh and deregistration affect the
 count through the existing bindings without changing cleanup scheduling.
 All BindingStore access, including counting, belongs exclusively to the SIP thread.
+
+## Complete status aggregation
+
+`Metrics::snapshot()` returns owned engine, routing, call, and registration values.
+Uptime uses the fixed startup time and existing steady clock. Call counts are copied
+under one lock, routing status under its separate lock, and readiness and the published
+registration count are atomic. Reads are brief and locks are never nested. Each component
+is internally consistent; the combined snapshot does not represent one atomic instant
+across components. Call peak and total survive removals and reads for the process lifetime.
+
+`Metrics` owns `RegistrationMetrics` and exposes it through `registrations()`.
+`BindingStore` borrows a reference and publishes the live AOR count after successful
+contact updates, wildcard removal, and sweeps. `MessageRouter::process_pending_media_events()`
+calls `BindingStore::refresh_metrics(now)` on the SIP thread even when expiry cleanup
+is disabled. The binding store throttles these expiry refreshes to once per second;
+mutation-triggered publication remains immediate. `SbcApp` only wires ownership and
+references. Status reads owned `RegistrationSnapshot` values
+through relaxed atomics, without touching bindings or acquiring another lock. The
+aggregator outlives the binding store and status readers. Silent expiry can take up to
+one sampling interval to appear in metrics, subject to SIP event-loop scheduling.

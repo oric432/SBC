@@ -92,7 +92,7 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 ## Process identity and status snapshots
 
 The `metrics` library in `src/metrics` provides the engine version and the `Metrics` aggregator.
-`SbcApp` owns `Metrics`, which owns `EngineStatusSource`, `RoutingMetrics`, and `CallMetrics`; `Metrics::snapshot()` is the collection
+`SbcApp` owns `Metrics`, which owns `EngineStatusSource`, `RoutingMetrics`, `CallMetrics`, and `RegistrationMetrics`; `Metrics::snapshot()` is the collection
 entry point and returns the existing `Protocols::EngineStatus` payload. The engine and unit tests
 link the same static library target.
 
@@ -110,7 +110,7 @@ on shutdown. Reconnects preserve readiness, boot identity, uptime, and the last 
 version. The route version is absent until a valid snapshot is applied, including an empty
 snapshot; rejected snapshots preserve the previous version. `ControlPlaneClient` publishes the
 version to `RoutingMetrics` only after successful route snapshot application. Collection combines
-owned engine and routing snapshots and never reads routing tables.
+owned component snapshots and never reads routing tables.
 
 ## SIP source rate limits
 
@@ -202,9 +202,8 @@ and `registered_users`. Omission means unavailable; zero is valid. When present,
 fields are required nonnegative integers, and `calls_peak >= calls_active`.
 The backend validates this strict nested object and rejects null, incomplete objects,
 invalid numbers, and unknown fields. Backend stored and returned status values own copies
-of metrics. Production population comes in the next issue; existing engine producers
-leave metrics unset, so Glaze omits the JSON key. UI rendering, polling, ACK handling,
-and Prometheus export remain unchanged.
+of metrics. `Metrics::snapshot()` always populates all four fields, including zeros.
+UI rendering, polling, ACK handling, and Prometheus export remain unchanged.
 
 The shared WebSocket contract lives in `src/protocols/control_plane_ws.hpp` and
 `../control-plane/backend/src/types/controlPlaneWs.ts`. Update both definitions, validation,
@@ -225,7 +224,7 @@ and stop cancel the timer; reconnect discards pending status and takes a fresh s
 Status uses the existing Glaze transport and JSON helpers without expecting a response.
 
 ```json
-{"type":"engine_status","engine_status":{"engine_id":"engine-01","boot_id":"unique-per-process-start","version":"2","uptime_seconds":1234,"state":"ready","route_snapshot_version":42}}
+{"type":"engine_status","engine_status":{"engine_id":"engine-01","boot_id":"unique-per-process-start","version":"2","uptime_seconds":1234,"state":"ready","route_snapshot_version":42,"metrics":{"calls_active":0,"calls_peak":2,"calls_total":10,"registered_users":3}}}
 ```
 
 ## Call metric storage
@@ -251,3 +250,23 @@ contact whose `expires_at_ > now`. Multiple contacts count once; expired contact
 do not count, even before the next sweep. Refresh and deregistration affect the
 count through the existing bindings without changing cleanup scheduling.
 All BindingStore access, including counting, belongs exclusively to the SIP thread.
+
+## Complete status aggregation
+
+`Metrics::snapshot()` returns owned engine, routing, call, and registration values.
+Uptime uses the fixed startup time and existing steady clock. Call counts are copied
+under one lock, routing status under its separate lock, and readiness and the published
+registration count are atomic. Reads are brief and locks are never nested. Each component
+is internally consistent; the combined snapshot does not represent one atomic instant
+across components. Call peak and total survive removals and reads for the process lifetime.
+
+`Metrics` owns `RegistrationMetrics` and exposes it through `registrations()`.
+`BindingStore` borrows a reference and publishes the live AOR count after successful
+contact updates, wildcard removal, and sweeps. `MessageRouter::process_pending_media_events()`
+calls `BindingStore::refresh_metrics(now)` on the SIP thread even when expiry cleanup
+is disabled. The binding store throttles these expiry refreshes to once per second;
+mutation-triggered publication remains immediate. `SbcApp` only wires ownership and
+references. Status reads owned `RegistrationSnapshot` values
+through relaxed atomics, without touching bindings or acquiring another lock. The
+aggregator outlives the binding store and status readers. Silent expiry can take up to
+one sampling interval to appear in metrics, subject to SIP event-loop scheduling.

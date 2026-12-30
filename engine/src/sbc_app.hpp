@@ -89,7 +89,7 @@ private:
     std::unique_ptr<Metrics> metrics_;
     std::unique_ptr<CallManager> call_manager_;
     UsersStore users_store_;
-    BindingStore binding_store_;
+    std::unique_ptr<BindingStore> binding_store_;
     RegistrarConfig registrar_config_{};
     PjContext ctx_;
     // Declared before router_: once router_ (and the RegistrarActions it

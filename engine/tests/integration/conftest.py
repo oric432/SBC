@@ -18,6 +18,7 @@ import struct
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -336,6 +337,17 @@ class RoutesStubServer:
             received = self._events_received.wait_for(lambda: len(self._statuses) >= count, timeout=timeout_s)
             assert received, f"timed out waiting for {count} status messages"
             return list(self._statuses)
+
+    def wait_for_status(
+        self, predicate: Callable[[dict], bool], *, after: int = 0, timeout_s: float = 12.0
+    ) -> dict:
+        def matching_status() -> dict | None:
+            return next((status for status in self._statuses[after:] if predicate(status)), None)
+
+        with self._events_received:
+            status = self._events_received.wait_for(matching_status, timeout=timeout_s)
+            assert status is not None, f"timed out waiting for matching status: {self._statuses[after:]}"
+            return status
 
     def event_count(self) -> int:
         with self._lock:

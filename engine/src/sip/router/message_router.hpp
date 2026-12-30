@@ -25,7 +25,8 @@ public:
         , options_actions_(ctx)
         , options_sm_(options_actions_, "")
         , registrar_actions_(ctx, stores.users_, stores.bindings_, registrar_config)
-        , ctx_(ctx) {}
+        , ctx_(ctx)
+        , bindings_(stores.bindings_) {}
 
     // Pass-through: RegistrarActions is constructed before ControlPlaneClient
     // exists (see its own doc comment), so the sink is wired up separately,
@@ -65,5 +66,6 @@ private:
     OptionsSmRunner options_sm_;
     RegistrarActions registrar_actions_;
     PjContext* ctx_;
+    BindingStore* bindings_;
 };
 } // namespace SbcEngine

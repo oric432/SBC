@@ -18,6 +18,13 @@ void Metrics::set_ready(bool ready) {
 Protocols::EngineStatus Metrics::snapshot() const {
     auto status = status_source_.snapshot();
     status.route_snapshot_version = routing_.snapshot().route_snapshot_version_;
+    const auto calls = calls_.snapshot();
+    status.metrics = Protocols::EngineBusinessMetrics{
+        .calls_active = calls.active_,
+        .calls_peak = calls.peak_,
+        .calls_total = calls.total_,
+        .registered_users = registrations_.snapshot().registered_users_,
+    };
     return status;
 }
 

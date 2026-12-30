@@ -200,7 +200,8 @@ private:
     pj_caching_pool caching_pool_{};
     pjsip_endpoint* endpoint_ = nullptr;
     UsersStore users_;
-    BindingStore bindings_;
+    RegistrationMetrics registration_metrics_;
+    BindingStore bindings_{registration_metrics_};
     RegistrarConfig config_{.min_expires_s_ = 60, .max_expires_s_ = 120, .binding_sweep_interval_s_ = 0};
     RegistrarActions actions_{nullptr, &users_, &bindings_, &config_};
 };
@@ -289,7 +290,8 @@ TEST_CASE(
 // the swept-out AOR's old binding is still in the store.
 TEST_CASE("RegistrarActions binding-sweep timer drops an expired binding once it fires", "[registrar_actions]") {
     boost::asio::io_context ioc;
-    BindingStore store;
+    RegistrationMetrics registration_metrics;
+    BindingStore store{registration_metrics};
     RegistrarConfig config{.min_expires_s_ = 60, .max_expires_s_ = 120, .binding_sweep_interval_s_ = 0};
     RegistrarActions actions(nullptr, nullptr, &store, &config);
 

@@ -95,3 +95,25 @@ test(
     }
   },
 );
+
+test('complete snapshots replace metrics independently without ACK', { timeout: 5000 }, async (t) => {
+  const { channel, store } = loadChannel();
+  const { engine, messages, flush, endpoint } = await connectFakeEngine(t, channel);
+  messages.length = 0;
+  const snapshots = [
+    { calls_active: 0, calls_peak: 0, calls_total: 0, registered_users: 0 },
+    { calls_active: 2, calls_peak: 2, calls_total: 2, registered_users: 0 },
+    { calls_active: 2, calls_peak: 2, calls_total: 2, registered_users: 3 },
+    { calls_active: 0, calls_peak: 2, calls_total: 2, registered_users: 3 },
+    { calls_active: 0, calls_peak: 2, calls_total: 2, registered_users: 0 },
+  ];
+  for (const [index, metrics] of snapshots.entries()) {
+    const current = { ...status, uptime_seconds: index * 5, route_snapshot_version: index, metrics };
+    engine.send(JSON.stringify({ type: 'engine_status', engine_status: current }));
+    await flush();
+    assert.deepEqual(store.get(status.engine_id)?.status, current);
+    assert.deepEqual(store.snapshot().engine_status, current);
+    assert.deepEqual((await endpoint()).data.engine_status, current);
+    assert.deepEqual(messages, []);
+  }
+});

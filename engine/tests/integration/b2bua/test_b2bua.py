@@ -2913,14 +2913,29 @@ def test_b2bua_periodic_status_preserves_call_events(
     sbc_engine, routes_stub_server, render_scenario, run_sipp_pair
 ):
     event_start = routes_stub_server.event_count()
+    baseline = routes_stub_server.wait_for_status(
+        lambda status: status["state"] == "ready", after=len(routes_stub_server.statuses())
+    )
     status_start = len(routes_stub_server.statuses())
+    before = baseline["metrics"]
     caller = render_scenario("caller.xml.j2", scenario_name="periodic_status", holds_ms=[6000])
     callee = render_scenario("callee.xml.j2", scenario_name="periodic_status", timed_probes=[])
     run_sipp_pair(caller, callee, trace=True)
     call_id = _header_value(caller.with_suffix(".messages.log").read_text(), "Call-ID")
     routes_stub_server.wait_for_call_terminated(call_id)
-    statuses = routes_stub_server.wait_for_statuses(status_start + 2, timeout_s=12.0)
-    first, latest = statuses[-2:]
+    active = routes_stub_server.wait_for_status(
+        lambda status: status["metrics"]["calls_active"] == before["calls_active"] + 1
+        and status["metrics"]["calls_total"] == before["calls_total"] + 1,
+        after=status_start,
+    )
+    latest = routes_stub_server.wait_for_status(
+        lambda status: status["metrics"]["calls_active"] == before["calls_active"]
+        and status["metrics"]["calls_total"] == before["calls_total"] + 1,
+        after=status_start,
+    )
+    first = active
+    assert latest["metrics"]["calls_peak"] == max(before["calls_peak"], before["calls_active"] + 1)
+    assert latest["metrics"]["registered_users"] == before["registered_users"]
     assert latest["boot_id"] == first["boot_id"]
     assert latest["engine_id"] == "integration-engine"
     assert latest["uptime_seconds"] >= first["uptime_seconds"] + 5
@@ -2933,4 +2948,60 @@ def test_b2bua_periodic_status_preserves_call_events(
     assert types[0] == "call_started"
     assert "call_updated" in types
     assert types[-1] == "call_terminated"
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize(
+    "sbc_engine", [{"registrar": {"min_expires_s": 1, "binding_sweep_interval_s": 0}}],
+    indirect=True, scope="function",
+)
+def test_b2bua_status_tracks_registration(
+    sbc_engine, routes_stub_server, render_scenario, run_sipp_register, registered_user
+):
+    def registration(name, *, expires=90):
+        return render_scenario(
+            "register.xml.j2", scenario_name=name, username=registered_user.username,
+            realm=registered_user.realm, password=registered_user.password,
+            expires=expires, expected_status=200,
+        )
+
+    deregister = registration("status_deregister", expires=0)
+    run_sipp_register(deregister)
+    start = len(routes_stub_server.statuses())
+    baseline = routes_stub_server.wait_for_status(lambda status: status["state"] == "ready", after=start)
+    before = baseline["metrics"]
+    start = len(routes_stub_server.statuses())
+    try:
+        run_sipp_register(registration("status_register"))
+        registered = routes_stub_server.wait_for_status(
+            lambda status: status["metrics"]["registered_users"] == before["registered_users"] + 1,
+            after=start,
+        )
+        assert registered["metrics"]["calls_total"] == before["calls_total"]
+        start = len(routes_stub_server.statuses())
+        run_sipp_register(registration("status_refresh"))
+        refreshed = routes_stub_server.wait_for_status(
+            lambda status: status["metrics"]["registered_users"] == before["registered_users"] + 1,
+            after=start,
+        )
+        assert refreshed["metrics"] == registered["metrics"]
+    finally:
+        run_sipp_register(registration("status_deregister", expires=0))
+    start = len(routes_stub_server.statuses())
+    ended = routes_stub_server.wait_for_status(
+        lambda status: status["metrics"]["registered_users"] == before["registered_users"], after=start,
+    )
+    assert ended["metrics"] == before
+    start = len(routes_stub_server.statuses())
+    run_sipp_register(registration("status_expiry", expires=10))
+    routes_stub_server.wait_for_status(
+        lambda status: status["metrics"]["registered_users"] == before["registered_users"] + 1, after=start,
+    )
+    start = len(routes_stub_server.statuses())
+    expired = routes_stub_server.wait_for_status(
+        lambda status: status["metrics"]["registered_users"] == before["registered_users"],
+        after=start, timeout_s=17.0,
+    )
+    assert expired["metrics"] == before
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()

@@ -13,6 +13,9 @@ bool conflicts(const Binding& existing, const Binding& incoming) {
 }
 } // namespace
 
+BindingStore::BindingStore(RegistrationMetrics& metrics)
+    : metrics_(metrics) {}
+
 BindingStore::ApplyResult BindingStore::apply_contacts(const std::string& aor, const std::vector<Binding>& contacts) {
     const auto aor_iter = bindings_.find(aor);
     const auto* existing_contacts = aor_iter != bindings_.end() ? &aor_iter->second : nullptr;
@@ -42,11 +45,13 @@ BindingStore::ApplyResult BindingStore::apply_contacts(const std::string& aor, c
         bindings_.erase(aor);
     }
 
+    publish_metrics(std::chrono::steady_clock::now());
     return ApplyResult::kApplied;
 }
 
 void BindingStore::remove_all(const std::string& aor) {
     bindings_.erase(aor);
+    publish_metrics(std::chrono::steady_clock::now());
 }
 
 std::vector<Binding> BindingStore::find_live(const std::string& aor, std::chrono::steady_clock::time_point now) const {
@@ -110,6 +115,19 @@ void BindingStore::sweep(std::chrono::steady_clock::time_point now) {
         std::erase_if(contacts, [now](const auto& entry) { return entry.second.expires_at_ <= now; });
         aor_iter = contacts.empty() ? bindings_.erase(aor_iter) : std::next(aor_iter);
     }
+    publish_metrics(now);
+}
+
+void BindingStore::refresh_metrics(std::chrono::steady_clock::time_point now) {
+    if (next_metrics_refresh_ && now < *next_metrics_refresh_) {
+        return;
+    }
+    publish_metrics(now);
+    next_metrics_refresh_ = now + std::chrono::seconds{1};
+}
+
+void BindingStore::publish_metrics(std::chrono::steady_clock::time_point now) const {
+    metrics_.publish_registered_users(count_registered_users(now));
 }
 
 } // namespace SbcEngine
