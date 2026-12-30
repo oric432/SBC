@@ -30,6 +30,7 @@ if(BUILD_TESTS)
 
     target_link_libraries(control_plane_tests PRIVATE
         control_plane
+        metrics
         third_party::catch2
         third_party::spdlog
     )

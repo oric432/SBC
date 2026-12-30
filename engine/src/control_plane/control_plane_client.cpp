@@ -31,7 +31,8 @@ ControlPlaneClient::ControlPlaneClient(
     ControlPlaneClientConfig config,
     RoutesStore* routes_store,
     UsersStore* users_store,
-    std::function<Protocols::EngineStatus()> status_snapshot)
+    std::function<Protocols::EngineStatus()> status_snapshot,
+    std::function<void(int)> route_version_applied)
     : executor_(std::move(executor))
     , config_(std::move(config))
     , routes_store_(routes_store)
@@ -40,6 +41,7 @@ ControlPlaneClient::ControlPlaneClient(
     , ack_timer_(executor_)
     , status_timer_(executor_)
     , status_snapshot_(std::move(status_snapshot))
+    , route_version_applied_(std::move(route_version_applied))
     , first_snapshot_(executor_, kFirstSnapshotTimeout)
     , outbound_queue_(kMaxOutboundQueueSize) {}
 
@@ -131,6 +133,9 @@ void ControlPlaneClient::on_message(const std::string& raw) {
     if (envelope.routes_snapshot) {
         const auto& snapshot = *envelope.routes_snapshot;
         if (auto result = routes_store_->set_snapshot(snapshot); result) {
+            if (route_version_applied_) {
+                route_version_applied_(snapshot.version);
+            }
             Log::app()->info(
                 "applied routing table '{}' version {} with {} routes",
                 snapshot.table_id,

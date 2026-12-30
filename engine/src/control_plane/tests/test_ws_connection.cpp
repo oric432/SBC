@@ -25,6 +25,7 @@
 
 #include "control_plane/ws_connection.hpp"
 #include "control_plane/control_plane_client.hpp"
+#include "metrics/metrics.hpp"
 
 namespace SbcEngine {
 
@@ -664,6 +665,54 @@ TEST_CASE("WsConnection discards pending status on cancellation", "[ws_connectio
     }));
     CHECK(recorder.failures_ == 0);
     CHECK_FALSE(connection->is_open());
+}
+
+TEST_CASE("ControlPlaneClient publishes only successfully applied route versions", "[control_plane_client][status]") {
+    const auto startup = std::chrono::steady_clock::time_point{};
+    Metrics metrics("engine-test", "boot-test", startup, [startup] { return startup; });
+    RoutesStore routes;
+    UsersStore users;
+    std::vector<int> published;
+    StatusServer server([](const auto& connection, std::string_view) {
+        connection->send_text(
+            R"({"type":"snapshot","seq":2,"routes_snapshot":{"schema_version":3,"table_id":"test","version":9,"routes":[]}})");
+        connection->send_text(
+            R"({"type":"snapshot","seq":3,"routes_snapshot":{"schema_version":2,"table_id":"test","version":0,"routes":[]}})");
+        connection->send_text(
+            R"({"type":"snapshot","seq":4,"routes_snapshot":{"schema_version":3,"table_id":"test","version":10,"routes":[]}})");
+        connection->send_text(
+            R"({"type":"snapshot","seq":3,"routes_snapshot":{"schema_version":2,"table_id":"test","version":11,"routes":[]}})");
+    });
+    Asio::io_context ioc;
+    const auto client = std::make_shared<ControlPlaneClient>(
+        ioc.get_executor(),
+        server.config(),
+        &routes,
+        &users,
+        [&] { return metrics.snapshot(); },
+        [&](int version) {
+            CHECK(routes.version() == version);
+            published.push_back(version);
+            metrics.routing().publish_applied_version(version);
+        });
+    CHECK_FALSE(metrics.snapshot().route_snapshot_version.has_value());
+    client->start();
+    constexpr std::chrono::milliseconds kSnapshotWait{300};
+    ioc.run_for(kSnapshotWait);
+    client->stop();
+    ioc.restart();
+    ioc.run();
+    CHECK(published == std::vector<int>{0});
+    CHECK(metrics.snapshot().route_snapshot_version == 0);
+    CHECK(routes.version() == 0);
+    const auto messages = server.messages();
+    REQUIRE(messages.size() == 1);
+    const auto initial = parse_envelope(messages.front());
+    REQUIRE(initial);
+    REQUIRE(initial->engine_status);
+    if (initial->engine_status) {
+        CHECK_FALSE(initial->engine_status->route_snapshot_version.has_value());
+    }
 }
 
 } // namespace SbcEngine

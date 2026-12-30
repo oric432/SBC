@@ -455,7 +455,7 @@ TEST_CASE("Metrics aggregates process identity and engine state", "[engine_statu
     REQUIRE(next_boot.has_value());
     CHECK_FALSE(boot.value().empty());
     CHECK(boot.value() != next_boot.value());
-    Metrics status("engine-test", boot.value(), routes, startup, [&now] { return now; });
+    Metrics status("engine-test", boot.value(), startup, [&now] { return now; });
     CHECK(status.snapshot().boot_id == boot.value());
     CHECK(status.snapshot().engine_id == "engine-test");
     CHECK(status.snapshot().version == kEngineVersion);
@@ -473,7 +473,15 @@ TEST_CASE("Metrics aggregates process identity and engine state", "[engine_statu
     CHECK(ready.boot_id == boot.value());
     CHECK(ready.version == "2");
     REQUIRE(routes.set_snapshot(make_snapshot("default", 0, "192.0.2.1")));
+    CHECK_FALSE(status.snapshot().route_snapshot_version.has_value());
+    status.routing().publish_applied_version(0);
     CHECK(status.snapshot().route_snapshot_version == 0);
+    const auto serialized = glz::write_json(status.snapshot());
+    REQUIRE(serialized);
+    CHECK(
+        *serialized ==
+        "{\"engine_id\":\"engine-test\",\"boot_id\":\"" + boot.value() +
+            "\",\"version\":\"2\",\"uptime_seconds\":1,\"state\":\"ready\",\"route_snapshot_version\":0}");
     auto invalid = make_snapshot("default", 2, "192.0.2.2");
     invalid.schema_version = 3;
     const auto rejected = routes.set_snapshot(std::move(invalid));
@@ -483,11 +491,12 @@ TEST_CASE("Metrics aggregates process identity and engine state", "[engine_statu
     CHECK(status.snapshot().state == Protocols::EngineState::Starting);
     CHECK(status.snapshot().boot_id == ready.boot_id);
 
-    const Metrics restarted("engine-test", next_boot.value(), routes, now, [&now] { return now; });
+    const Metrics restarted("engine-test", next_boot.value(), now, [&now] { return now; });
     CHECK(restarted.snapshot().engine_id == ready.engine_id);
     CHECK(restarted.snapshot().boot_id != ready.boot_id);
     CHECK(restarted.snapshot().uptime_seconds == 0);
     CHECK(restarted.snapshot().state == Protocols::EngineState::Starting);
+    CHECK_FALSE(restarted.snapshot().route_snapshot_version.has_value());
     CHECK(status.snapshot().route_snapshot_version == 0);
     CHECK_FALSE(ready.route_snapshot_version.has_value());
 }

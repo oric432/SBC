@@ -35,7 +35,7 @@ void SbcApp::init() {
     Log::init_logging();
 
     const Settings settings = init_settings();
-    metrics_ = std::make_unique<Metrics>(settings.engine_id, init_boot_id(), routes_store_, startup);
+    metrics_ = std::make_unique<Metrics>(settings.engine_id, init_boot_id(), startup);
     registrar_config_.min_expires_s_ = settings.registrar.min_expires_s;
     registrar_config_.max_expires_s_ = settings.registrar.max_expires_s;
     registrar_config_.binding_sweep_interval_s_ = settings.registrar.binding_sweep_interval_s;
@@ -83,10 +83,13 @@ void SbcApp::init_control_plane(const Settings& settings) {
         .connect_timeout_ = std::chrono::seconds{settings.control_plane.connect_timeout_s},
         .retry_interval_ = std::chrono::seconds{settings.control_plane.retry_interval_s}};
 
-    control_plane_client_ =
-        std::make_shared<ControlPlaneClient>(ioc_.get_executor(), client_config, &routes_store_, &users_store_, [this] {
-            return metrics_->snapshot();
-        });
+    control_plane_client_ = std::make_shared<ControlPlaneClient>(
+        ioc_.get_executor(),
+        client_config,
+        &routes_store_,
+        &users_store_,
+        [this] { return metrics_->snapshot(); },
+        [this](int version) { metrics_->routing().publish_applied_version(version); });
     router_.set_registration_sink(control_plane_client_.get());
     control_plane_client_->start();
 

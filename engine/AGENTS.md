@@ -126,10 +126,11 @@ The engine publishes status on connection and every 5 seconds; the backend valid
 ## Status ownership and clock requirements
 
 - Configure a nonempty top-level `engine_id` once per deployment and retain it across restarts.
-- `SbcApp` owns `Metrics`, which owns `EngineStatusSource`, and the referenced `RoutesStore`. The store must outlive `Metrics`; `Metrics` must outlive its consumers, including `ControlPlaneClient` and its status callback. Complete aggregator initialization before starting consumers, and app initialization before exposing the app to status readers.
+- `SbcApp` owns `Metrics`, which owns `EngineStatusSource` and `RoutingMetrics`. `Metrics` must outlive its consumers, including `ControlPlaneClient` and its status callback. Complete aggregator initialization before starting consumers, and app initialization before exposing the app to status readers.
 - Keep boot identity and steady-clock startup time fixed for the application lifetime, including reconnects.
 - Use `metrics/engine_version.hpp` as the engine version source.
-- Return owned status values; readiness is atomic and applied route version is copied under the route-store shared lock.
+- Return owned status values; readiness is atomic and routing status is copied under its own metrics lock.
+- Publish route version to `RoutingMetrics` only after successful snapshot application; rejection preserves the previous version. Collection never reads routing tables.
 - Injected clocks must share the startup time's steady-clock epoch, be nondecreasing, and support concurrent calls. Uptime is nonnegative whole seconds.
 - Publish ready only after startup wiring completes and SIP traffic can be accepted. Reconnects preserve readiness and route version; shutdown clears readiness.
 

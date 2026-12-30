@@ -92,11 +92,11 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 ## Process identity and status snapshots
 
 The `metrics` library in `src/metrics` provides the engine version and the `Metrics` aggregator.
-`SbcApp` owns `Metrics`, which owns `EngineStatusSource`; `Metrics::snapshot()` is the collection
+`SbcApp` owns `Metrics`, which owns `EngineStatusSource` and `RoutingMetrics`; `Metrics::snapshot()` is the collection
 entry point and returns the existing `Protocols::EngineStatus` payload. The engine and unit tests
 link the same static library target.
 
-The route store must outlive `Metrics`, and `Metrics` must outlive its consumers, including the
+`Metrics` must outlive its consumers, including the
 control-plane client and its status callback. Initialize the aggregator before starting consumers
 and stop consumers before destroying it.
 
@@ -108,7 +108,9 @@ boot identity and a fixed steady-clock startup time. Uptime is nonnegative whole
 becomes `ready` after startup wiring completes and SIP traffic can be accepted, and clears
 on shutdown. Reconnects preserve readiness, boot identity, uptime, and the last valid route
 version. The route version is absent until a valid snapshot is applied, including an empty
-snapshot; rejected snapshots preserve the previous version.
+snapshot; rejected snapshots preserve the previous version. `ControlPlaneClient` publishes the
+version to `RoutingMetrics` only after successful route snapshot application. Collection combines
+owned engine and routing snapshots and never reads routing tables.
 
 ## SIP source rate limits
 

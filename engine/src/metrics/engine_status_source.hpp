@@ -6,7 +6,7 @@
 #include <string>
 
 #include "protocols/control_plane_ws.hpp"
-#include "sip/route_table/routes_store.hpp"
+#include "core/utils/error.hpp"
 
 namespace SbcEngine {
 
@@ -18,7 +18,6 @@ public:
     EngineStatusSource(
         std::string engine_id,
         std::string boot_id,
-        RoutesStore& routes,
         std::chrono::steady_clock::time_point startup,
         std::function<std::chrono::steady_clock::time_point()> now = std::chrono::steady_clock::now);
 
@@ -31,7 +30,6 @@ public:
 private:
     std::string engine_id_;
     std::string boot_id_;
-    RoutesStore& routes_;
     std::chrono::steady_clock::time_point startup_;
     std::function<std::chrono::steady_clock::time_point()> now_;
     std::atomic<bool> ready_{false};

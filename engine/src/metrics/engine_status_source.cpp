@@ -29,12 +29,10 @@ Result<std::string> create_boot_id() {
 EngineStatusSource::EngineStatusSource(
     std::string engine_id,
     std::string boot_id,
-    RoutesStore& routes,
     std::chrono::steady_clock::time_point startup,
     std::function<std::chrono::steady_clock::time_point()> now)
     : engine_id_(std::move(engine_id))
     , boot_id_(std::move(boot_id))
-    , routes_(routes)
     , startup_(startup)
     , now_(std::move(now)) {}
 
@@ -57,7 +55,6 @@ Protocols::EngineStatus EngineStatusSource::snapshot() const {
         .boot_id = boot_id_,
         .uptime_seconds = static_cast<std::uint64_t>(std::max(elapsed, decltype(elapsed){0})),
         .state = ready_.load() ? Protocols::EngineState::Ready : Protocols::EngineState::Starting,
-        .route_snapshot_version = routes_.applied_version(),
     };
 }
 

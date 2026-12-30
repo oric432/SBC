@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine_status_source.hpp"
+#include "routing_metrics.hpp"
 
 namespace SbcEngine {
 
@@ -9,15 +10,16 @@ public:
     Metrics(
         std::string engine_id,
         std::string boot_id,
-        RoutesStore& routes,
         std::chrono::steady_clock::time_point startup,
         std::function<std::chrono::steady_clock::time_point()> now = std::chrono::steady_clock::now);
 
     void set_ready(bool ready);
+    [[nodiscard]] RoutingMetrics& routing() { return routing_; }
     [[nodiscard]] Protocols::EngineStatus snapshot() const;
 
 private:
     EngineStatusSource status_source_;
+    RoutingMetrics routing_;
 };
 
 } // namespace SbcEngine
