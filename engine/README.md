@@ -261,14 +261,14 @@ is internally consistent; the combined snapshot does not represent one atomic in
 across components. Call peak and total survive removals and reads for the process lifetime.
 
 `Metrics` owns `RegistrationMetrics` and exposes it through `registrations()`.
-`BindingStore` borrows a reference and publishes the live AOR count after successful
+`RegistrarActions` borrows a reference and publishes the live AOR count after successful
 contact updates, wildcard removal, and sweeps. `MessageRouter::process_pending_media_events()`
-calls `BindingStore::refresh_metrics(now)` on the SIP thread even when expiry cleanup
-is disabled. The binding store throttles these expiry refreshes to once per second;
+calls `RegistrarActions::refresh_metrics(now)` on the SIP thread even when expiry cleanup
+is disabled. The registrar throttles these expiry refreshes to once per second;
 mutation-triggered publication remains immediate. `SbcApp` only wires ownership and
 references. Status reads owned `RegistrationSnapshot` values
 through relaxed atomics, without touching bindings or acquiring another lock. The
-aggregator outlives the binding store and status readers. Silent expiry can take up to
+aggregator outlives registrar processing and status readers. Silent expiry can take up to
 one sampling interval to appear in metrics, subject to SIP event-loop scheduling.
 
 ## Status serialization dependencies

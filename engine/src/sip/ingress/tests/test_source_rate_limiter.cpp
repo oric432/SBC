@@ -88,7 +88,7 @@ struct IngressTest {
         users_.set_snapshot(
             {.users = {{.username = "bob", .realm = "127.0.0.1", .ha1 = "d57d64789440163c3141fca252a7d1b7"}}});
         const EngineStores stores{.routes_ = nullptr, .users_ = &users_, .bindings_ = nullptr};
-        router_.emplace(&context_, &manager_, stores, &registrar_, io_context_.get_executor());
+        router_.emplace(&context_, &manager_, stores, &registrar_, io_context_.get_executor(), registration_metrics_);
         stack_.set_router(&*router_);
 
         peer_.non_blocking(true);
@@ -219,6 +219,7 @@ private:
     CallManager manager_{metrics_};
     RegistrarConfig registrar_{};
     UsersStore users_;
+    RegistrationMetrics registration_metrics_;
     std::optional<MessageRouter> router_;
     unsigned short sip_port_ = 0;
 };

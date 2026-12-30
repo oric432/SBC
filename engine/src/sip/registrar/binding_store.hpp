@@ -8,8 +8,6 @@
 #include <unordered_map>
 #include <vector>
 
-#include "metrics/registration_metrics.hpp"
-
 namespace SbcEngine {
 
 // One registered Contact for an AOR.
@@ -38,8 +36,6 @@ struct Binding {
 // websocket on the asio thread -- this needs no mutex.
 class BindingStore {
 public:
-    explicit BindingStore(RegistrationMetrics& metrics);
-
     enum class ApplyResult : std::uint8_t { kApplied, kCallIdCseqConflict };
 
     // Applies every contact in `contacts` for `aor`, atomically: if any one
@@ -85,13 +81,8 @@ public:
     // this is only about not leaking memory for AORs nobody looks up again
     // -- call periodically, following RtpInactivityTimer's precedent.
     void sweep(std::chrono::steady_clock::time_point now);
-    void refresh_metrics(std::chrono::steady_clock::time_point now);
 
 private:
-    void publish_metrics(std::chrono::steady_clock::time_point now) const;
-
-    RegistrationMetrics& metrics_;
-    std::optional<std::chrono::steady_clock::time_point> next_metrics_refresh_;
     // aor -> contact_uri -> Binding.
     std::unordered_map<std::string, std::unordered_map<std::string, Binding>> bindings_;
 };
