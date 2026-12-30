@@ -16,13 +16,7 @@ constexpr std::chrono::milliseconds kShutdownFlushTimeout{2000};
 } // namespace
 
 SbcApp::SbcApp()
-    : work_guard_(boost::asio::make_work_guard(ioc_))
-    , router_(
-          &ctx_,
-          &call_manager_,
-          EngineStores{.routes_ = &routes_store_, .users_ = &users_store_, .bindings_ = &binding_store_},
-          &registrar_config_,
-          ioc_.get_executor()) {}
+    : work_guard_(boost::asio::make_work_guard(ioc_)) {}
 
 void SbcApp::handle_signal(int /*signum*/) {
     if (instance_ != nullptr) {
@@ -36,10 +30,17 @@ void SbcApp::init() {
 
     const Settings settings = init_settings();
     metrics_ = std::make_unique<Metrics>(settings.engine_id, init_boot_id(), startup);
+    call_manager_ = std::make_unique<CallManager>(metrics_->calls());
+    router_ = std::make_unique<MessageRouter>(
+        &ctx_,
+        call_manager_.get(),
+        EngineStores{.routes_ = &routes_store_, .users_ = &users_store_, .bindings_ = &binding_store_},
+        &registrar_config_,
+        ioc_.get_executor());
     registrar_config_.min_expires_s_ = settings.registrar.min_expires_s;
     registrar_config_.max_expires_s_ = settings.registrar.max_expires_s;
     registrar_config_.binding_sweep_interval_s_ = settings.registrar.binding_sweep_interval_s;
-    router_.set_register_lockouts(settings.registrar);
+    router_->set_register_lockouts(settings.registrar);
     const PjsipConfig config = init_pjsip(settings);
     init_pjmedia();
     start_asio_thread();
@@ -90,7 +91,7 @@ void SbcApp::init_control_plane(const Settings& settings) {
         &users_store_,
         [this] { return metrics_->snapshot(); },
         [this](int version) { metrics_->routing().publish_applied_version(version); });
-    router_.set_registration_sink(control_plane_client_.get());
+    router_->set_registration_sink(control_plane_client_.get());
     control_plane_client_->start();
 
     if (auto res = control_plane_client_->wait_for_first_snapshot(); !res) {
@@ -159,9 +160,9 @@ void SbcApp::init_context(const PjsipConfig& config) {
     ctx_.module_ = stack_.module();
     ctx_.pjmedia_endpoint_ = &pjmedia_endpoint_;
     ctx_.call_events_ = control_plane_client_.get();
-    call_manager_.set_module_id(ctx_.module_id_);
+    call_manager_->set_module_id(ctx_.module_id_);
 
-    stack_.set_router(&router_);
+    stack_.set_router(router_.get());
 }
 
 void SbcApp::init_signal_handlers() {
@@ -172,12 +173,12 @@ void SbcApp::init_signal_handlers() {
 
 void SbcApp::run() {
     if (ctx_.config_.rtp_inactivity_timeout_s_ > 0) {
-        call_manager_.start_rtp_inactivity_timer(
+        call_manager_->start_rtp_inactivity_timer(
             ioc_.get_executor(),
             std::chrono::seconds{ctx_.config_.rtp_inactivity_timeout_s_});
     }
     if (registrar_config_.binding_sweep_interval_s_ > 0) {
-        router_.start_binding_sweep_timer(
+        router_->start_binding_sweep_timer(
             ioc_.get_executor(),
             std::chrono::seconds{registrar_config_.binding_sweep_interval_s_});
     }
@@ -189,8 +190,8 @@ void SbcApp::run() {
 
     // Explicit call, not ~CallManager(): a destructor silently sending SIP
     // messages is a surprising side effect, not just a resource cleanup.
-    call_manager_.terminate_established_calls();
-    router_.stop_binding_sweep_timer();
+    call_manager_->terminate_established_calls();
+    router_->stop_binding_sweep_timer();
 
     // Lets the call_terminated events that terminate_established_calls() just
     // queued reach the control plane instead of being cut off by stop().

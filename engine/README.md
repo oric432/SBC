@@ -97,7 +97,7 @@ entry point and returns the existing `Protocols::EngineStatus` payload. The engi
 link the same static library target.
 
 `Metrics` must outlive its consumers, including the
-control-plane client and its status callback. Initialize the aggregator before starting consumers
+control-plane client, its status callback, and `CallManager`. Initialize the aggregator before starting consumers
 and stop consumers before destroying it.
 
 Set the required nonempty top-level `engine_id` in `settings.toml`. Keep it stable across
@@ -223,7 +223,11 @@ Status uses the existing Glaze transport and JSON helpers without expecting a re
 
 `SbcApp` owns `Metrics`, which owns `CallMetrics` and exposes it through `calls()`.
 Call storage is independent of serialization and transport; backend Prometheus export
-is separate from engine metric storage. CallManager integration is deferred.
+is separate from engine metric storage. `CallManager` borrows `CallMetrics&`; the aggregator
+must outlive the manager. Active counts live logical sessions, including setup, until
+`schedule_remove()` retires them. Only successful new-session creation increments active
+and total. Duplicate creation, SIP legs, retransmissions, failover attempts, and destruction
+of retired sessions do not affect counts.
 
 `session_created()` increments unsigned active and total counts and updates peak.
 `session_removed()` decrements only active and does nothing at zero. One mutex protects

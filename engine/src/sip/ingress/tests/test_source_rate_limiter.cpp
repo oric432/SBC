@@ -16,6 +16,7 @@
 
 #include "core/utils/log.hpp"
 #include "sip/call/call_manager.hpp"
+#include "metrics/call_metrics.hpp"
 #include "sip/call/i_call_event_sink.hpp"
 #include "sip/ingress/sip_request_validation.hpp"
 #include "sip/registrar/users_store.hpp"
@@ -214,7 +215,8 @@ private:
     pjsip_module transaction_observer_{};
     PjsipStack stack_;
     PjContext context_{};
-    CallManager manager_;
+    CallMetrics metrics_;
+    CallManager manager_{metrics_};
     RegistrarConfig registrar_{};
     UsersStore users_;
     std::optional<MessageRouter> router_;

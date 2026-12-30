@@ -85,14 +85,11 @@ private:
     boost::asio::executor_work_guard<boost::asio::io_context::executor_type> work_guard_;
     PjsipStack stack_;
     PjmediaEndpoint pjmedia_endpoint_;
-    CallManager call_manager_;
     RoutesStore routes_store_;
     std::unique_ptr<Metrics> metrics_;
+    std::unique_ptr<CallManager> call_manager_;
     UsersStore users_store_;
     BindingStore binding_store_;
-    // Populated from settings in init(), after router_ (and the
-    // RegistrarActions it owns) is already constructed -- same lazy-pointer
-    // reasoning as ctx_.endpt_ (see RegistrarActions).
     RegistrarConfig registrar_config_{};
     PjContext ctx_;
     // Declared before router_: once router_ (and the RegistrarActions it
@@ -100,7 +97,7 @@ private:
     // router_, which means it must destruct after it -- i.e. precede it in
     // declaration order.
     std::shared_ptr<ControlPlaneClient> control_plane_client_;
-    MessageRouter router_;
+    std::unique_ptr<MessageRouter> router_;
     std::thread asio_thread_;
 };
 

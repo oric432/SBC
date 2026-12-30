@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "core/utils/log.hpp"
+#include "metrics/call_metrics.hpp"
 #include "net/rtp/rtp_inactivity_timer.hpp"
 #include "sip/call/call_session.hpp"
 #include "sip/call/pj_context.hpp"
@@ -10,7 +11,8 @@
 
 namespace SbcEngine {
 
-CallManager::CallManager() = default;
+CallManager::CallManager(CallMetrics& metrics)
+    : metrics_(metrics) {}
 
 CallManager::~CallManager() = default;
 
@@ -23,6 +25,7 @@ CallSession* CallManager::create_session(
     auto [iter, inserted] = sessions_.try_emplace(call_id);
     if (inserted) {
         iter->second = std::make_unique<CallSession>(call_id, ctx, this, stores, executor, rdata);
+        metrics_.session_created();
     }
     return iter->second.get();
 }
@@ -145,6 +148,7 @@ void CallManager::schedule_remove(const std::string& call_id) {
     }
     retired_sessions_.push_back(std::move(iter->second));
     sessions_.erase(iter);
+    metrics_.session_removed();
 }
 
 void CallManager::purge_scheduled() {

@@ -151,7 +151,10 @@ The engine publishes status on connection and every 5 seconds; the backend valid
 
 `SbcApp` owns `Metrics`, which owns `CallMetrics` and exposes it through `calls()`.
 Call storage is independent of serialization and transport; backend Prometheus export
-is separate from engine metric storage. CallManager integration is deferred.
+is separate from engine metric storage. `CallManager` borrows `CallMetrics&`; the aggregator
+must outlive the manager. Active counts live logical sessions, including setup. Count only
+successful new-session creation and removal from the live map in `schedule_remove()`,
+never duplicate creation, SIP legs, retransmissions, failover attempts, or retired-object destruction.
 
 `session_created()` increments unsigned active and total counts and updates peak.
 `session_removed()` decrements only active and does nothing at zero. One mutex protects
