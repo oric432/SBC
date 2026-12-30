@@ -94,6 +94,16 @@ std::optional<std::string> BindingStore::find_aor_by_source_address(
     return preferred_aor != nullptr ? std::optional<std::string>(*preferred_aor) : std::nullopt;
 }
 
+std::size_t BindingStore::count_registered_users(std::chrono::steady_clock::time_point now) const {
+    std::size_t count = 0;
+    for (const auto& [aor, contacts] : bindings_) {
+        if (std::ranges::any_of(contacts, [now](const auto& entry) { return entry.second.expires_at_ > now; })) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 void BindingStore::sweep(std::chrono::steady_clock::time_point now) {
     for (auto aor_iter = bindings_.begin(); aor_iter != bindings_.end();) {
         auto& contacts = aor_iter->second;

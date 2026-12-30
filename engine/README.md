@@ -234,3 +234,11 @@ of retired sessions do not affect counts.
 all updates and coherent, owned `snapshot()` copies, preserving `peak >= active`.
 Peak and total persist for the process lifetime across removals and reads; only a new
 instance resets them to zero. Call snapshots do not change the WebSocket contract.
+
+## Live registration counting
+
+`BindingStore::count_registered_users(now)` counts distinct AORs with at least one
+contact whose `expires_at_ > now`. Multiple contacts count once; expired contacts
+do not count, even before the next sweep. Refresh and deregistration affect the
+count through the existing bindings without changing cleanup scheduling.
+All BindingStore access, including counting, belongs exclusively to the SIP thread.

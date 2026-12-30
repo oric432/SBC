@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -71,6 +72,9 @@ public:
     [[nodiscard]] std::optional<std::string> find_aor_by_source_address(
         const std::string& source_address,
         std::chrono::steady_clock::time_point now) const;
+
+    // SIP-thread-only: expiry is checked even before cleanup runs.
+    [[nodiscard]] std::size_t count_registered_users(std::chrono::steady_clock::time_point now) const;
 
     // Drops every expired contact (and any AOR left with none). find_live()/
     // find_preferred() already filter expired contacts out on their own, so

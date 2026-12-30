@@ -196,6 +196,82 @@ TEST_CASE("BindingStore find_preferred is nullopt for an unknown AOR") {
     CHECK_FALSE(store.find_preferred("nobody@sbc.local", kEpoch).has_value());
 }
 
+TEST_CASE("BindingStore counts distinct live AORs before and after sweeping") {
+    BindingStore store;
+    CHECK(store.count_registered_users(kEpoch) == 0);
+
+    REQUIRE(
+        store.apply_contacts(
+            "alice@sbc.local",
+            {make_binding("sip:alice@1.1.1.1", "call-1", 1, kEpoch, std::chrono::seconds(30)),
+             make_binding("sip:alice@2.2.2.2", "call-2", 1, kEpoch, std::chrono::seconds(60))}) ==
+        BindingStore::ApplyResult::kApplied);
+    REQUIRE(
+        store.apply_contacts(
+            "bob@sbc.local",
+            {make_binding("sip:bob@1.1.1.1", "call-3", 1, kEpoch, std::chrono::seconds(90))}) ==
+        BindingStore::ApplyResult::kApplied);
+
+    CHECK(store.count_registered_users(kEpoch) == 2);
+    CHECK(store.count_registered_users(kEpoch + std::chrono::seconds(30)) == 2);
+    CHECK(store.count_registered_users(kEpoch + std::chrono::seconds(59)) == 2);
+    CHECK(store.count_registered_users(kEpoch + std::chrono::seconds(60)) == 1);
+    store.sweep(kEpoch + std::chrono::seconds(60));
+    CHECK(store.count_registered_users(kEpoch + std::chrono::seconds(60)) == 1);
+    CHECK(store.count_registered_users(kEpoch + std::chrono::seconds(90)) == 0);
+    store.sweep(kEpoch + std::chrono::seconds(90));
+    CHECK(store.count_registered_users(kEpoch + std::chrono::seconds(90)) == 0);
+}
+
+TEST_CASE("BindingStore registered user count follows refreshed expiry") {
+    BindingStore store;
+    REQUIRE(
+        store.apply_contacts(
+            "alice@sbc.local",
+            {make_binding("sip:alice@1.1.1.1", "call-1", 1, kEpoch, std::chrono::seconds(60))}) ==
+        BindingStore::ApplyResult::kApplied);
+    const auto refreshed = kEpoch + std::chrono::seconds(50);
+    REQUIRE(
+        store.apply_contacts(
+            "alice@sbc.local",
+            {make_binding("sip:alice@1.1.1.1", "call-1", 2, refreshed, std::chrono::seconds(60))}) ==
+        BindingStore::ApplyResult::kApplied);
+
+    CHECK(store.count_registered_users(refreshed) == 1);
+    CHECK(store.count_registered_users(kEpoch + std::chrono::seconds(60)) == 1);
+    CHECK(store.count_registered_users(kEpoch + std::chrono::seconds(110)) == 0);
+}
+
+TEST_CASE("BindingStore registered user count follows contact and wildcard deregistration") {
+    BindingStore store;
+    REQUIRE(
+        store.apply_contacts(
+            "alice@sbc.local",
+            {make_binding("sip:alice@1.1.1.1", "call-1", 1, kEpoch, std::chrono::seconds(60)),
+             make_binding("sip:alice@2.2.2.2", "call-2", 1, kEpoch, std::chrono::seconds(60))}) ==
+        BindingStore::ApplyResult::kApplied);
+    const auto now = kEpoch + std::chrono::seconds(10);
+
+    REQUIRE(
+        store.apply_contacts(
+            "alice@sbc.local",
+            {make_binding("sip:alice@1.1.1.1", "call-1", 2, now, std::chrono::seconds(0))}) ==
+        BindingStore::ApplyResult::kApplied);
+    CHECK(store.count_registered_users(now) == 1);
+
+    SECTION("Removing the last contact clears the count") {
+        REQUIRE(
+            store.apply_contacts(
+                "alice@sbc.local",
+                {make_binding("sip:alice@2.2.2.2", "call-2", 2, now, std::chrono::seconds(0))}) ==
+            BindingStore::ApplyResult::kApplied);
+    }
+    SECTION("Wildcard deregistration clears the count") {
+        store.remove_all("alice@sbc.local");
+    }
+    CHECK(store.count_registered_users(now) == 0);
+}
+
 TEST_CASE("BindingStore resolves an AOR from a live binding source address") {
     BindingStore store;
     const auto now = kEpoch;
