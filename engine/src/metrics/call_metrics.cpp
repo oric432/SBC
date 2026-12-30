@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "core/utils/log.hpp"
+
 namespace SbcEngine {
 
 void CallMetrics::session_created() {
@@ -15,6 +17,9 @@ void CallMetrics::session_removed() {
     const std::scoped_lock lock(mutex_);
     if (active_ > 0) {
         --active_;
+    }
+    else {
+        Log::call()->warn("CallMetrics::session_removed() called with no active sessions; unmatched removal ignored");
     }
 }
 
