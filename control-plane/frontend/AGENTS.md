@@ -82,9 +82,8 @@ and `registered_users`. Omission means unavailable; zero is valid. When present,
 fields are required nonnegative integers, and `calls_peak >= calls_active`.
 The backend validates this strict nested object and rejects null, incomplete objects,
 invalid numbers, and unknown fields. Backend stored and returned status values own copies
-of metrics. Production population comes in the next issue; existing engine producers
-leave metrics unset, so Glaze omits the JSON key. UI rendering, polling, ACK handling,
-and Prometheus export remain unchanged.
+of metrics. The engine supplies all four metrics, including zeros. Missing metrics remain supported.
+ACK handling and Prometheus export remain unchanged.
 
 The application shell polls `GET /api/engine/status` every 5 seconds, independently of Prometheus.
 - **Engine online**: backend reports a fresh heartbeat on the current connection, with state `ready`.
@@ -95,8 +94,13 @@ The application shell polls `GET /api/engine/status` every 5 seconds, independen
 Backend failures must never imply engine offline, even when RTK Query retains cached data.
 The compact header indicator shows only engine status and formatted uptime (days, hours, minutes,
 and seconds). Cached uptime during offline/error states is labeled “Last uptime”; it is omitted
-until a heartbeat is available. Version, applied route version, and last-seen time remain internal
-API/cache data and must not be rendered in the indicator. Backend error details use the hover title.
+until a heartbeat is available. Expandable **Engine details** shows active, peak, and total calls,
+registered users, version, and applied route version from the same cached response. Zero displays as `0`; missing fields
+show `Unavailable`. Offline or failed requests retain values and label the details
+“Stale — last reported values”. A successful online poll clears the stale label and replaces
+all details, including lower counts after an engine restart and newly missing fields.
+An unknown response after backend restart clears previous details. Last-seen time stays internal.
+Backend error details use the hover title.
 Uptime always displays all four units (`0d 0h 20m 34s`). While online (starting or ready), a
 component-owned timer advances the display every second using monotonic elapsed time. Each
 successful five-second poll resets the baseline to the received uptime, including identical
@@ -105,4 +109,5 @@ reported uptime. Unmount clears the timer. Backend restart clears status history
 
 From `control-plane/frontend`, run `npm install`, then `npm test` for mocked API/component tests,
 `npm run test:watch` for watch mode, and `npm run build` / `npm run lint` for production checks.
-Tests simulate online → offline → recovery and backend failures without SIPp or the route simulator.
+Mocked API/component tests cover values, zeros, missing metrics, stale data, restart, and recovery.
+No new SIPp scenarios; the route simulator remains unchanged.

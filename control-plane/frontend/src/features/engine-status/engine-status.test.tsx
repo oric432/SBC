@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, within } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { store } from "@/store/store";
@@ -13,6 +13,12 @@ const heartbeat: EngineStatus = {
     uptime_seconds: 1234,
     state: "ready",
     route_snapshot_version: 0,
+    metrics: {
+        calls_active: 2,
+        calls_peak: 5,
+        calls_total: 12,
+        registered_users: 3,
+    },
 };
 const online: EngineConnectivity = {
     status: "online",
@@ -70,6 +76,10 @@ const mount = () =>
 const label = async (text: string) => {
     await vi.waitFor(() => expect(screen.getByRole("status").textContent).toBe(text));
 };
+const openDetails = () => {
+    fireEvent.click(screen.getByText("Engine details"));
+};
+const detail = (name: string) => screen.getByText(name).nextElementSibling?.textContent;
 const poll = async () => {
     await act(async () => {
         await vi.advanceTimersByTimeAsync(5000);
@@ -77,7 +87,7 @@ const poll = async () => {
 };
 
 describe("status API and persistent indicator", () => {
-    it("loads, unwraps the API envelope and keeps diagnostic fields internal", async () => {
+    it("loads, unwraps the API envelope and displays metric details", async () => {
         mount();
         expect(screen.getByRole("status").textContent).toBe("Status unavailable");
         await label("Engine online");
@@ -86,11 +96,82 @@ describe("status API and persistent indicator", () => {
         expect(request.url).toBe("http://localhost/api/engine/status");
         expect(request.method).toBe("GET");
         expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy();
-        expect(screen.queryByText(/version/i)).toBeNull();
+        openDetails();
+        expect(detail("Active calls")).toBe("2");
+        expect(detail("Peak calls")).toBe("5");
+        expect(detail("Total calls")).toBe("12");
+        expect(detail("Registered users")).toBe("3");
+        expect(detail("Version")).toBe("2");
+        expect(detail("Applied route version")).toBe("0");
+        expect(screen.queryByText(/Stale/)).toBeNull();
         expect(screen.queryByText(/last seen/i)).toBeNull();
         expect(screen.queryByText(online.last_seen_at!)).toBeNull();
         expect(engineStatusApi.endpoints.getEngineStatus.select()(store.getState()).data).toEqual(online);
     });
+
+    it("distinguishes zero metrics from unavailable values", async () => {
+        response.engine_status!.metrics = {
+            calls_active: 0,
+            calls_peak: 0,
+            calls_total: 0,
+            registered_users: 0,
+        };
+        mount();
+        await label("Engine online");
+        openDetails();
+        for (const name of ["Active calls", "Peak calls", "Total calls", "Registered users", "Applied route version"]) {
+            expect(detail(name)).toBe("0");
+        }
+        delete response.engine_status!.metrics;
+        delete response.engine_status!.route_snapshot_version;
+        await poll();
+        await vi.waitFor(() => expect(detail("Active calls")).toBe("Unavailable"));
+        for (const name of ["Peak calls", "Total calls", "Registered users", "Applied route version"]) {
+            expect(detail(name)).toBe("Unavailable");
+        }
+    });
+
+    it.each(["offline", "error"] as const)(
+        "labels retained details stale during %s and replaces them after restart",
+        async (state) => {
+            mount();
+            await label("Engine online");
+            openDetails();
+            if (state === "offline") response.status = "offline";
+            else failure = "http";
+            await poll();
+            await label(state === "offline" ? "Engine offline" : "Status unavailable");
+            expect(screen.getByText("Stale — last reported values")).toBeTruthy();
+            expect(detail("Total calls")).toBe("12");
+            expect(detail("Applied route version")).toBe("0");
+            response = {
+                ...online,
+                engine_status: {
+                    ...heartbeat,
+                    boot_id: "new-boot",
+                    uptime_seconds: 0,
+                    metrics: {
+                        calls_active: 0,
+                        calls_peak: 0,
+                        calls_total: 0,
+                        registered_users: 0,
+                    },
+                },
+            };
+            delete response.engine_status!.route_snapshot_version;
+            failure = undefined;
+            await poll();
+            await label("Engine online");
+            expect(screen.queryByText(/Stale/)).toBeNull();
+            expect(detail("Total calls")).toBe("0");
+            expect(detail("Applied route version")).toBe("Unavailable");
+            response = { status: "unknown", last_seen_at: null, engine_status: null };
+            await poll();
+            await label("Status unavailable");
+            expect(within(screen.getByLabelText("Engine metric details")).getAllByText("Unavailable")).toHaveLength(6);
+            expect(screen.queryByText(/Stale/)).toBeNull();
+        },
+    );
 
     it("shows starting with zero uptime before becoming ready", async () => {
         response.engine_status = {
@@ -225,7 +306,14 @@ describe("status API and persistent indicator", () => {
                 await vi.advanceTimersByTimeAsync(2000);
             });
             expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy();
-            response = { ...online, engine_status: { ...heartbeat, boot_id: "new-boot", uptime_seconds: 10 } };
+            response = {
+                ...online,
+                engine_status: {
+                    ...heartbeat,
+                    boot_id: "new-boot",
+                    uptime_seconds: 10,
+                },
+            };
             failure = undefined;
             await act(async () => {
                 await vi.advanceTimersByTimeAsync(3000);
