@@ -119,7 +119,6 @@ void RegistrarActions::process_registration(pjsip_rx_data* rdata, const std::str
             mirror_registration(aor, binding, /*removed=*/true, user_agent);
         }
         binding_store_->remove_all(aor);
-        publish_metrics(now);
         send_ok(rdata, aor);
         return;
     }
@@ -169,7 +168,6 @@ void RegistrarActions::process_registration(pjsip_rx_data* rdata, const std::str
         return;
     }
 
-    publish_metrics(now);
     for (std::size_t i = 0; i < new_bindings.size(); ++i) {
         if (!mirror_decisions[i]) {
             continue;
@@ -370,7 +368,6 @@ void RegistrarActions::process_pending_binding_sweep() {
     binding_sweep_timer_->run_pending_scan([this]([[maybe_unused]] std::chrono::steady_clock::duration interval) {
         const auto now = std::chrono::steady_clock::now();
         binding_store_->sweep(now);
-        publish_metrics(now);
     });
 }
 

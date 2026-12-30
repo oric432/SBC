@@ -261,15 +261,16 @@ is internally consistent; the combined snapshot does not represent one atomic in
 across components. Call peak and total survive removals and reads for the process lifetime.
 
 `Metrics` owns `RegistrationMetrics` and exposes it through `registrations()`.
-`RegistrarActions` borrows a reference and publishes the live AOR count after successful
-contact updates, wildcard removal, and sweeps. `MessageRouter::process_pending_media_events()`
-calls `RegistrarActions::refresh_metrics(now)` on the SIP thread even when expiry cleanup
-is disabled. The registrar throttles these expiry refreshes to once per second;
-mutation-triggered publication remains immediate. `SbcApp` only wires ownership and
-references. Status reads owned `RegistrationSnapshot` values
-through relaxed atomics, without touching bindings or acquiring another lock. The
-aggregator outlives registrar processing and status readers. Silent expiry can take up to
-one sampling interval to appear in metrics, subject to SIP event-loop scheduling.
+`RegistrarActions` borrows a reference and publishes the live AOR count only through
+`refresh_metrics(now)`, throttled to once per second.
+`MessageRouter::process_pending_media_events()` calls it on the SIP thread even when
+expiry cleanup is disabled. Contact updates, wildcard removal, and binding sweeps do
+not publish metrics. `SbcApp` only wires ownership and references. Status reads owned
+`RegistrationSnapshot` values through relaxed atomics, without touching bindings or
+acquiring another lock. The aggregator outlives registrar processing and status readers.
+Registration changes and silent expiry can take up to one second to appear in metrics,
+plus SIP event-loop scheduling delay. WebSocket visibility additionally depends on the
+existing five-second status sampling interval.
 
 ## Status serialization dependencies
 
