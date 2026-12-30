@@ -36,6 +36,13 @@ constexpr std::string_view kCallTerminated = "call_terminated";
 
 enum class EngineState { Starting, Ready };
 
+struct EngineBusinessMetrics {
+    std::uint64_t calls_active{};
+    std::uint64_t calls_peak{};
+    std::uint64_t calls_total{};
+    std::uint64_t registered_users{};
+};
+
 struct EngineStatus {
     std::string engine_id;
     std::string boot_id;
@@ -43,6 +50,7 @@ struct EngineStatus {
     std::uint64_t uptime_seconds{};
     EngineState state{EngineState::Starting};
     std::optional<std::int64_t> route_snapshot_version = std::nullopt;
+    std::optional<EngineBusinessMetrics> metrics = std::nullopt;
 };
 
 struct WsAck {

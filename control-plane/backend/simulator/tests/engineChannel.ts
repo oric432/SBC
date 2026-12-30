@@ -61,3 +61,37 @@ test('connectivity endpoint follows heartbeats, silence, close and reconnect', {
   await closed;
   assert.deepEqual(await second.endpoint(), { ...online, data: { ...online.data, status: 'offline' } });
 });
+
+test(
+  'business metrics are stored without ACK and invalid metrics preserve payload and receive time',
+  { timeout: 5000 },
+  async (t) => {
+    const { channel, store, setTime } = loadChannel();
+    const { engine, messages, flush } = await connectFakeEngine(t, channel);
+    messages.length = 0;
+    const metrics = { calls_active: 3, calls_peak: 7, calls_total: 12, registered_users: 5 };
+    const extended = { ...status, metrics };
+    engine.send(JSON.stringify({ type: 'engine_status', engine_status: extended }));
+    await flush();
+    const original = store.get(status.engine_id);
+    assert.deepEqual(original, { status: extended, received_at: '2026-12-29T10:00:00.000Z' });
+    assert.deepEqual(messages, []);
+    setTime('2026-12-29T10:00:05Z');
+    for (const invalid of [
+      null,
+      {},
+      { ...metrics, calls_peak: 2 },
+      { ...metrics, registered_users: -1 },
+      { ...metrics, calls_total: 1.5 },
+      { ...metrics, calls_active: '3' },
+      { ...metrics, extra: 0 },
+    ]) {
+      engine.send(JSON.stringify({ type: 'engine_status', engine_status: { ...extended, metrics: invalid } }));
+      await flush();
+      assert.deepEqual(store.get(status.engine_id), original);
+      assert.deepEqual(store.snapshot().engine_status, extended);
+      assert.equal(store.snapshot().last_seen_at, original!.received_at);
+      assert.deepEqual(messages, []);
+    }
+  },
+);

@@ -7,6 +7,11 @@ export interface EngineStatusRecord {
   received_at: string;
 }
 
+const copyStatus = (status: EngineStatus): EngineStatus => ({
+  ...status,
+  ...(status.metrics === undefined ? {} : { metrics: { ...status.metrics } }),
+});
+
 // Process-local state for a single backend instance. Socket references never leave the store.
 export class EngineStatusStore {
   #records = new Map<string, { record: EngineStatusRecord; socket: WebSocket }>();
@@ -33,7 +38,7 @@ export class EngineStatusStore {
     last_seen_at: string | null;
     engine_status: EngineStatus | null;
   } {
-    return { ...this.connectivity(), engine_status: this.#latestStatus ? { ...this.#latestStatus } : null };
+    return { ...this.connectivity(), engine_status: this.#latestStatus ? copyStatus(this.#latestStatus) : null };
   }
 
   isCurrent(socket: WebSocket): boolean {
@@ -59,10 +64,10 @@ export class EngineStatusStore {
   set(payload: unknown, socket: WebSocket): void {
     if (this.#connectionManaged && !this.isCurrent(socket)) return;
     const status = engineStatusSchema.parse(payload);
-    const record = { status, received_at: this.now().toISOString() };
+    const record = { status: copyStatus(status), received_at: this.now().toISOString() };
     this.#records.set(status.engine_id, { record, socket });
     if (this.isCurrent(socket)) {
-      this.#latestStatus = { ...status };
+      this.#latestStatus = copyStatus(status);
       this.#heartbeatSocket = socket;
       this.#lastSeenAt = record.received_at;
       this.#lastSeenMonotonic = this.monotonicNow();
@@ -71,7 +76,7 @@ export class EngineStatusStore {
 
   get(engineId: string): EngineStatusRecord | undefined {
     const entry = this.#records.get(engineId);
-    return entry ? { status: { ...entry.record.status }, received_at: entry.record.received_at } : undefined;
+    return entry ? { status: copyStatus(entry.record.status), received_at: entry.record.received_at } : undefined;
   }
 
   isOwnedBy(engineId: string, socket: WebSocket): boolean {

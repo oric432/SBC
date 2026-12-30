@@ -154,3 +154,25 @@ test('REST snapshot retains copied heartbeat details across offline and invalid 
   assert.equal(store.snapshot().status, 'online');
   assert.equal(store.snapshot().engine_status!.state, 'starting');
 });
+
+test('business metrics are preserved with independent input, record, and REST snapshot ownership', () => {
+  const store = new EngineStatusStore();
+  const owner = socket();
+  store.connect(owner);
+  const metrics = { calls_active: 3, calls_peak: 7, calls_total: 12, registered_users: 5 };
+  const expected = { ...payload, metrics: { ...metrics } };
+  const input = { ...payload, metrics };
+  store.set(input, owner);
+  assert.deepEqual(store.get(payload.engine_id)?.status, expected);
+  assert.deepEqual(store.snapshot().engine_status, expected);
+  input.metrics.calls_active = 0;
+  const record = store.get(payload.engine_id)!;
+  record.status.metrics!.calls_peak = 0;
+  assert.deepEqual(store.get(payload.engine_id)?.status, expected);
+  assert.deepEqual(store.snapshot().engine_status, expected);
+  const snapshot = store.snapshot();
+  snapshot.engine_status!.metrics!.calls_total = 0;
+  snapshot.engine_status!.metrics!.registered_users = 0;
+  assert.deepEqual(store.get(payload.engine_id)?.status, expected);
+  assert.deepEqual(store.snapshot().engine_status, expected);
+});

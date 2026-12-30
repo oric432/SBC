@@ -76,3 +76,30 @@ test('engine status rejects malformed payloads and envelopes', () => {
   assert.equal(valid({ ...payload, extra: true }), false);
   assert.equal(engineStatusEnvelopeSchema.safeParse({ engine_status: payload }).success, false);
 });
+
+test('engine status accepts omitted, populated, and zero business metrics', () => {
+  assert.ok(valid(payload));
+  for (const metrics of [
+    { calls_active: 3, calls_peak: 7, calls_total: 12, registered_users: 5 },
+    { calls_active: 0, calls_peak: 0, calls_total: 0, registered_users: 0 },
+  ]) {
+    const status = { ...payload, metrics };
+    assert.deepEqual(engineStatusSchema.parse(status), status);
+    assert.ok(valid(status));
+  }
+});
+
+test('engine status rejects incomplete, invalid, and unknown business metrics', () => {
+  const metrics = { calls_active: 3, calls_peak: 7, calls_total: 12, registered_users: 5 };
+  for (const key of Object.keys(metrics)) {
+    const incomplete: Record<string, unknown> = { ...metrics };
+    delete incomplete[key];
+    assert.equal(valid({ ...payload, metrics: incomplete }), false, key);
+    for (const value of [undefined, null, -1, 1.5, '3', true, [], {}, NaN, Infinity, -Infinity]) {
+      assert.equal(valid({ ...payload, metrics: { ...metrics, [key]: value } }), false, key);
+    }
+  }
+  for (const value of [null, true, 1, 'metrics', [], {}, { ...metrics, extra: 0 }, { ...metrics, calls_peak: 2 }]) {
+    assert.equal(valid({ ...payload, metrics: value }), false);
+  }
+});

@@ -9,6 +9,18 @@ export type WsMessageType =
   'snapshot' | 'ack' | 'registration' | 'call_started' | 'call_updated' | 'call_terminated' | 'engine_status';
 
 // Pure runtime validation: importing these schemas does not initialize the database.
+const engineBusinessMetricsSchema = z
+  .strictObject({
+    calls_active: z.number().int().nonnegative(),
+    calls_peak: z.number().int().nonnegative(),
+    calls_total: z.number().int().nonnegative(),
+    registered_users: z.number().int().nonnegative(),
+  })
+  .refine((metrics) => metrics.calls_peak >= metrics.calls_active, {
+    message: 'calls_peak must be at least calls_active',
+    path: ['calls_peak'],
+  });
+
 export const engineStatusSchema = z.strictObject({
   engine_id: z.string().min(1),
   boot_id: z.string().min(1),
@@ -16,6 +28,7 @@ export const engineStatusSchema = z.strictObject({
   uptime_seconds: z.number().int().nonnegative(),
   state: z.enum(['starting', 'ready']),
   route_snapshot_version: z.number().int().optional(),
+  metrics: engineBusinessMetricsSchema.optional(),
 });
 
 export const engineStatusEnvelopeSchema = z.strictObject({

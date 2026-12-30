@@ -190,6 +190,7 @@ TEST_CASE("engine status serializes both startup states and optional route versi
     CHECK(json->contains(state == Protocols::EngineState::Starting ? R"("state":"starting")" : R"("state":"ready")"));
     CHECK(json->contains("route_snapshot_version") == route_version.has_value());
     CHECK_FALSE(json->contains(R"("route_snapshot_version":null)"));
+    CHECK_FALSE(json->contains("metrics"));
     CHECK_FALSE(json->contains("registration"));
     CHECK_FALSE(json->contains("seq"));
     const auto parsed = parse_envelope(*json);
@@ -202,6 +203,37 @@ TEST_CASE("engine status serializes both startup states and optional route versi
     CHECK(parsed->engine_status->uptime_seconds == kUptimeSeconds);
     CHECK(parsed->engine_status->state == state);
     CHECK(parsed->engine_status->route_snapshot_version == route_version);
+}
+
+TEST_CASE("engine status round-trips populated and zero business metrics") {
+    const auto metrics = GENERATE(
+        Protocols::EngineBusinessMetrics{},
+        (Protocols::EngineBusinessMetrics{
+            .calls_active = 3,
+            .calls_peak = 7,
+            .calls_total = 12,
+            .registered_users = 5}));
+    const Protocols::EngineStatus status{
+        .engine_id = "engine-01",
+        .boot_id = "process-01",
+        .metrics = metrics,
+    };
+    const auto json = serialize_envelope(make_envelope(status));
+    REQUIRE(json.has_value());
+    CHECK(json->contains(R"("metrics":{)"));
+    CHECK(json->contains("calls_active"));
+    CHECK(json->contains("calls_peak"));
+    CHECK(json->contains("calls_total"));
+    CHECK(json->contains("registered_users"));
+    const auto parsed = parse_envelope(*json);
+    REQUIRE(parsed.has_value());
+    REQUIRE(parsed->engine_status.has_value());
+    REQUIRE(parsed->engine_status->metrics.has_value());
+    const auto& actual = *parsed->engine_status->metrics;
+    CHECK(actual.calls_active == metrics.calls_active);
+    CHECK(actual.calls_peak == metrics.calls_peak);
+    CHECK(actual.calls_total == metrics.calls_total);
+    CHECK(actual.registered_users == metrics.registered_users);
 }
 
 TEST_CASE("engine status rejects unsupported state") {

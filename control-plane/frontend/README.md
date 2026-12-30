@@ -116,6 +116,15 @@ Schema lives in `backend/src/db/schema.ts`; generated migrations land in `backen
 
 ## Engine connectivity indicator
 
+Optional `engine_status.metrics` contains `calls_active`, `calls_peak`, `calls_total`,
+and `registered_users`. Omission means unavailable; zero is valid. When present, all four
+fields are required nonnegative integers, and `calls_peak >= calls_active`.
+The backend validates this strict nested object and rejects null, incomplete objects,
+invalid numbers, and unknown fields. Backend stored and returned status values own copies
+of metrics. Production population comes in the next issue; existing engine producers
+leave metrics unset, so Glaze omits the JSON key. UI rendering, polling, ACK handling,
+and Prometheus export remain unchanged.
+
 The application shell polls `GET /api/engine/status` every 5 seconds, independently of Prometheus.
 - **Engine online**: backend reports a fresh heartbeat on the current connection, with state `ready`.
 - **Engine starting**: connection is online, with state `starting`.

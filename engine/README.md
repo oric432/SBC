@@ -197,12 +197,21 @@ Unit tests cover the state machines (mocked actions), `Sdp`, `extract_utils`, `R
 
 ## Engine status contract
 
+Optional `engine_status.metrics` contains `calls_active`, `calls_peak`, `calls_total`,
+and `registered_users`. Omission means unavailable; zero is valid. When present, all four
+fields are required nonnegative integers, and `calls_peak >= calls_active`.
+The backend validates this strict nested object and rejects null, incomplete objects,
+invalid numbers, and unknown fields. Backend stored and returned status values own copies
+of metrics. Production population comes in the next issue; existing engine producers
+leave metrics unset, so Glaze omits the JSON key. UI rendering, polling, ACK handling,
+and Prometheus export remain unchanged.
+
 The shared WebSocket contract lives in `src/protocols/control_plane_ws.hpp` and
 `../control-plane/backend/src/types/controlPlaneWs.ts`. Update both definitions, validation,
 tests, and documentation together whenever the contract changes; there is no code generation.
 
 `engine_status` carries `engine_status: { engine_id, boot_id, version: "2", uptime_seconds,
-state, route_snapshot_version }`. IDs are nonempty strings; uptime is a nonnegative integer.
+state, route_snapshot_version, metrics }`. IDs are nonempty strings; uptime is a nonnegative integer.
 `boot_id` identifies one process start: it stays unchanged across reconnects and changes on restart.
 State supports only `starting` and `ready`; ready means startup completed and the engine can
 accept SIP traffic. `route_snapshot_version` is an optional integer, omitted until a valid

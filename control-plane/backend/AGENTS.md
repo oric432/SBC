@@ -69,6 +69,15 @@ field names, optionality, or int ranges.
 
 ## Engine status contract
 
+Optional `engine_status.metrics` contains `calls_active`, `calls_peak`, `calls_total`,
+and `registered_users`. Omission means unavailable; zero is valid. When present, all four
+fields are required nonnegative integers, and `calls_peak >= calls_active`.
+The backend validates this strict nested object and rejects null, incomplete objects,
+invalid numbers, and unknown fields. Backend stored and returned status values own copies
+of metrics. Production population comes in the next issue; existing engine producers
+leave metrics unset, so Glaze omits the JSON key. UI rendering, polling, ACK handling,
+and Prometheus export remain unchanged.
+
 The shared contract is `engine/src/protocols/control_plane_ws.hpp` and
 `control-plane/backend/src/types/controlPlaneWs.ts` (repository-relative). Keep both definitions,
 validation, tests, and documentation synchronized by hand whenever the contract changes.
@@ -109,8 +118,8 @@ report; the next valid heartbeat restores online status. Socket closure is repor
 Elapsed time uses a monotonic clock; `last_seen_at` is the backend UTC receive timestamp.
 Only the current socket may update connectivity or close it; superseded socket messages
 and close callbacks are ignored. Backend restart resets connectivity to `unknown`.
-Online means control-plane connectivity, not SIP readiness. Metrics remain in Prometheus;
-readiness, offline reasons, and additional details are deferred.
+Online means control-plane connectivity, not SIP readiness. Prometheus export remains separate;
+offline reasons and additional details are deferred.
 
 **Status messages must not enter the call-event ACK chain.** Valid and invalid status
 messages receive no ACK; invalid status leaves the stored payload and receive timestamp unchanged.
