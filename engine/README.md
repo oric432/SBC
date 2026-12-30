@@ -275,7 +275,7 @@ one sampling interval to appear in metrics, subject to SIP event-loop scheduling
 
 `Metrics::serialize_status()` collects a fresh snapshot, builds the existing `engine_status`
 envelope, and returns `Result<std::string>` using the shared Glaze helpers in
-`src/protocols/ws_serialization.hpp`. `ControlPlaneClient` borrows a non-owning `Metrics*`
+`src/protocols/ws_serialization.hpp`. `ControlPlaneClient` borrows a non-owning `Metrics&`
 and only schedules serialization and hands successful payloads to `WsConnection::write_status()`.
 Serialization failures are logged and the next periodic send is still scheduled.
 

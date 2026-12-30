@@ -399,7 +399,7 @@ TEST_CASE("ControlPlaneClient reconnects when an acknowledgement times out", "[c
             .ack_timeout_ = std::chrono::milliseconds{100}},
         &routes_store,
         &users_store,
-        &metrics);
+        metrics);
     client->start();
     client->send_call_started(Protocols::CallStarted{});
     client->send_call_updated(Protocols::CallUpdated{});
@@ -560,7 +560,7 @@ TEST_CASE(
     int snapshots = 0;
     const auto startup = std::chrono::steady_clock::time_point{};
     Metrics metrics("engine", "boot", startup, [&] { return startup + std::chrono::seconds{snapshots++}; });
-    auto client = std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, &metrics);
+    auto client = std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, metrics);
     client->start();
     client->send_call_started({});
     client->send_call_terminated({});
@@ -626,7 +626,7 @@ TEST_CASE(
     const auto startup = std::chrono::steady_clock::time_point{};
     Metrics metrics("engine", "same-boot", startup, [&] { return startup + std::chrono::seconds{snapshots++}; });
     const auto client =
-        std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, &metrics);
+        std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, metrics);
     client->start();
     constexpr std::chrono::milliseconds kDisconnectedWait{5500};
     ioc.run_for(kDisconnectedWait);
@@ -699,7 +699,7 @@ TEST_CASE("ControlPlaneClient publishes only successfully applied route versions
     });
     Asio::io_context ioc;
     const auto client =
-        std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, &metrics);
+        std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, metrics);
     CHECK_FALSE(metrics.snapshot().route_snapshot_version.has_value());
     client->start();
     constexpr std::chrono::milliseconds kSnapshotWait{300};

@@ -51,7 +51,7 @@ public:
         ControlPlaneClientConfig config,
         RoutesStore* routes_store,
         UsersStore* users_store,
-        Metrics* metrics);
+        Metrics& metrics);
     ~ControlPlaneClient() override = default;
 
     ControlPlaneClient(const ControlPlaneClient&) = delete;
@@ -123,7 +123,7 @@ private:
     boost::asio::steady_timer retry_timer_;
     boost::asio::steady_timer ack_timer_;
     boost::asio::steady_timer status_timer_;
-    Metrics* metrics_;
+    Metrics& metrics_;
     std::uint64_t status_generation_{0};
     std::uint64_t ack_timer_generation_{0};
     FirstSnapshotLatch first_snapshot_;

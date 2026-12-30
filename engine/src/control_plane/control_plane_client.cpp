@@ -32,7 +32,7 @@ ControlPlaneClient::ControlPlaneClient(
     ControlPlaneClientConfig config,
     RoutesStore* routes_store,
     UsersStore* users_store,
-    Metrics* metrics)
+    Metrics& metrics)
     : executor_(std::move(executor))
     , config_(std::move(config))
     , routes_store_(routes_store)
@@ -132,7 +132,7 @@ void ControlPlaneClient::on_message(const std::string& raw) {
     if (envelope.routes_snapshot) {
         const auto& snapshot = *envelope.routes_snapshot;
         if (auto result = routes_store_->set_snapshot(snapshot); result) {
-            metrics_->routing().publish_applied_version(snapshot.version);
+            metrics_.routing().publish_applied_version(snapshot.version);
             Log::app()->info(
                 "applied routing table '{}' version {} with {} routes",
                 snapshot.table_id,
@@ -224,7 +224,7 @@ void ControlPlaneClient::send_status() {
     if (stopped_ || !connected()) {
         return;
     }
-    auto payload = metrics_->serialize_status();
+    auto payload = metrics_.serialize_status();
     if (payload) {
         connection_->write_status(std::move(*payload));
     }
