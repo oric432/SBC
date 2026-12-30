@@ -1,4 +1,5 @@
-import { act, cleanup, render, screen, fireEvent, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { EngineDetailsPage } from "./EngineDetailsPage";
 import { Provider } from "react-redux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { store } from "@/store/store";
@@ -67,17 +68,10 @@ afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
 });
-const mount = () =>
-    render(
-        <Provider store={store}>
-            <EngineConnectivityIndicator />
-        </Provider>,
-    );
+const mount = (details = false) =>
+    render(<Provider store={store}>{details ? <EngineDetailsPage /> : <EngineConnectivityIndicator />}</Provider>);
 const label = async (text: string) => {
     await vi.waitFor(() => expect(screen.getByRole("status").textContent).toBe(text));
-};
-const openDetails = () => {
-    fireEvent.click(screen.getByText("Engine details"));
 };
 const detail = (name: string) => screen.getByText(name).nextElementSibling?.textContent;
 const poll = async () => {
@@ -88,7 +82,7 @@ const poll = async () => {
 
 describe("status API and persistent indicator", () => {
     it("loads, unwraps the API envelope and displays metric details", async () => {
-        mount();
+        mount(true);
         expect(screen.getByRole("status").textContent).toBe("Status unavailable");
         await label("Engine online");
         expect(fetchMock.mock.calls.length).toBe(1);
@@ -96,7 +90,6 @@ describe("status API and persistent indicator", () => {
         expect(request.url).toBe("http://localhost/api/engine/status");
         expect(request.method).toBe("GET");
         expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy();
-        openDetails();
         expect(detail("Active calls")).toBe("2");
         expect(detail("Peak calls")).toBe("5");
         expect(detail("Total calls")).toBe("12");
@@ -116,9 +109,8 @@ describe("status API and persistent indicator", () => {
             calls_total: 0,
             registered_users: 0,
         };
-        mount();
+        mount(true);
         await label("Engine online");
-        openDetails();
         for (const name of ["Active calls", "Peak calls", "Total calls", "Registered users", "Applied route version"]) {
             expect(detail(name)).toBe("0");
         }
@@ -134,9 +126,8 @@ describe("status API and persistent indicator", () => {
     it.each(["offline", "error"] as const)(
         "labels retained details stale during %s and replaces them after restart",
         async (state) => {
-            mount();
+            mount(true);
             await label("Engine online");
-            openDetails();
             if (state === "offline") response.status = "offline";
             else failure = "http";
             await poll();
@@ -168,10 +159,40 @@ describe("status API and persistent indicator", () => {
             response = { status: "unknown", last_seen_at: null, engine_status: null };
             await poll();
             await label("Status unavailable");
-            expect(within(screen.getByLabelText("Engine metric details")).getAllByText("Unavailable")).toHaveLength(6);
+            expect(within(screen.getByLabelText("Engine metric details")).getAllByText("Unavailable")).toHaveLength(7);
             expect(screen.queryByText(/Stale/)).toBeNull();
         },
     );
+
+    it("shares polling and synchronized uptime between header and page", async () => {
+        const view = render(
+            <Provider store={store}>
+                <EngineConnectivityIndicator />
+                <EngineDetailsPage />
+            </Provider>,
+        );
+        await vi.waitFor(() => expect(screen.getAllByText("Engine online")).toHaveLength(2));
+        expect(fetchMock.mock.calls.length).toBe(1);
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+        });
+        expect(screen.getAllByText("0d 0h 20m 35s")).toHaveLength(2);
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(4000);
+        });
+        await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBe(2));
+        expect(screen.getAllByText("0d 0h 20m 34s")).toHaveLength(2);
+        view.unmount();
+        await poll();
+        expect(fetchMock.mock.calls.length).toBe(2);
+    });
+
+    it("keeps metric details out of the compact header", async () => {
+        mount();
+        await label("Engine online");
+        expect(screen.queryByText("Active calls")).toBeNull();
+        expect(screen.queryByText("Engine details")).toBeNull();
+    });
 
     it("shows starting with zero uptime before becoming ready", async () => {
         response.engine_status = {

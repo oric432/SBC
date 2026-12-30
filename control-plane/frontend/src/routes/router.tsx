@@ -1,5 +1,6 @@
 import { createBrowserRouter, Navigate } from "react-router-dom";
 
+import { EngineDetailsPage } from "@/features/engine-status/EngineDetailsPage";
 import { AppShell } from "@/components/layout/AppShell";
 import { ActiveCallsPage } from "@/features/active-calls/ActiveCallsPage";
 import { CallHistoryPage } from "@/features/call-history/CallHistoryPage";
@@ -12,6 +13,7 @@ export const router = createBrowserRouter([
         path: "/",
         element: <AppShell />,
         children: [
+            { path: "engine-details", element: <EngineDetailsPage />, handle: { title: "Engine Details" } },
             { index: true, element: <Navigate to="/routes" replace /> },
             { path: "routes", element: <RoutesPage />, handle: { title: "Routes" } },
             { path: "active-calls", element: <ActiveCallsPage />, handle: { title: "Active Calls" } },

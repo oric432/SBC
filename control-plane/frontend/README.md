@@ -133,8 +133,11 @@ The application shell polls `GET /api/engine/status` every 5 seconds, independen
 Backend failures must never imply engine offline, even when RTK Query retains cached data.
 The compact header indicator shows only engine status and formatted uptime (days, hours, minutes,
 and seconds). Cached uptime during offline/error states is labeled “Last uptime”; it is omitted
-until a heartbeat is available. Expandable **Engine details** shows active, peak, and total calls,
-registered users, version, and applied route version from the same cached response. Zero displays as `0`; missing fields
+until a heartbeat is available. **Engine Details** in the sidebar opens `/engine-details` in the main content area.
+The page shows four metric cards (active, peak, and total calls, registered users) and an engine
+information panel with connectivity, uptime, version, and applied route version. The header
+keeps only connectivity and uptime. Both views share the RTK Query cache and five-second polling;
+opening the page does not create a separate polling stream. Zero displays as `0`; missing fields
 show `Unavailable`. Offline or failed requests retain values and label the details
 “Stale — last reported values”. A successful online poll clears the stale label and replaces
 all details, including lower counts after an engine restart and newly missing fields.
