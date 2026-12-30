@@ -41,3 +41,8 @@ db-studio:
 # Seed the database
 db-seed:
     npm run db:seed
+
+# Validate optional local observability configuration without starting services
+prometheus-check:
+    docker compose --profile observability config --quiet
+    docker compose --profile observability run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml

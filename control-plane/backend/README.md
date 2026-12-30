@@ -362,3 +362,83 @@ tests/.venv/bin/pytest tests/integration/b2bua --live-engine -k prometheus --liv
 The tests expect no concurrent traffic: they verify one new call, stable repeated scrapes,
 REGISTER, refresh without double counting, and deregistration. Live mode provisions test SIP
 users through the existing harness. These cases are excluded from stub-only runs.
+
+
+## Optional local Prometheus history
+
+The existing Compose file includes a pinned Prometheus service under the `observability`
+profile. Plain `docker compose up -d` still starts only Postgres. The engine, backend,
+and simulator do not depend on Prometheus and keep operating if it is stopped.
+
+After starting the backend on its default port 3001 and the engine normally, run from
+`control-plane/backend`:
+
+```sh
+just prometheus-check
+docker compose --profile observability up -d prometheus
+curl -fsS http://127.0.0.1:3001/metrics
+curl -fsS --get http://127.0.0.1:9090/api/v1/query --data-urlencode 'query=up{job="sbc-backend"}'
+```
+
+Open <http://127.0.0.1:9090> for queries and `/targets` for scrape errors. The configuration
+scrapes backend `/metrics` every 5 seconds with a 4-second timeout. Allow a heartbeat plus
+a scrape (about 10 seconds) for changes to appear. Short calls or registrations between
+samples may never appear in active gauges; cumulative call totals still include short calls.
+
+The container reaches the host backend at `host.docker.internal:3001`. The Compose
+`host-gateway` mapping supports Linux Docker Engine; Docker Desktop provides host access
+through the same hostname. The backend must listen on an interface reachable from Docker
+(it currently listens on all interfaces). A backend bound only to host loopback cannot be
+scraped this way on Linux. If `PORT` changes, update the target in `prometheus.yml` and
+restart Prometheus. Permit the Docker bridge to reach that HTTP port through the host firewall.
+Prometheus's UI/API is published only on host `127.0.0.1:9090`; `/metrics` shares the backend's
+HTTP port and has no authentication. Keep backend access restricted to trusted local networks;
+the localhost Prometheus binding does not restrict backend access.
+
+Useful PromQL queries (select a time range in the graph UI):
+
+| Query | Meaning |
+| --- | --- |
+| `up{job="sbc-backend"}` | Backend scrape succeeded (1) or failed (0). |
+| `sbc_engine_connected{job="sbc-backend"}` | Engine heartbeat freshness, independent of scrape health. |
+| `sbc_engine_calls_active{job="sbc-backend"}` | Live logical calls at sampling time. |
+| `sbc_engine_calls_peak{job="sbc-backend"}` | Process lifetime peak calls. |
+| `increase(sbc_engine_calls_total{job="sbc-backend"}[5m])` | Calls created over five minutes, accounting for observed counter resets. |
+| `sbc_engine_registered_users{job="sbc-backend"}` | Live registered AORs at sampling time. |
+
+Prometheus retains 15 days in its `prometheus_data` named volume. Container restart or
+`docker compose --profile observability stop prometheus` preserves stored samples. Engine
+restart resets call peak, total, uptime, and in-memory registrations; retain `engine_id` so
+Prometheus can handle counter resets on the same series. Backend restart clears only its latest
+snapshot until the next heartbeat; it does not clear Prometheus history. Offline business
+series become absent rather than zero. Scraping downtime is a history gap and cannot be backfilled.
+
+To reset only Prometheus history, first stop and remove its container, then explicitly remove
+its named volume and start it again. Use `docker volume ls` to identify the Compose-project
+prefixed `prometheus_data` volume. This is destructive: obtain approval before deleting data.
+Avoid `docker compose down -v`, which also deletes the local Postgres volume.
+
+Validation from `control-plane/backend`:
+
+```sh
+# Works without starting the backend, engine, or Prometheus server:
+just prometheus-check
+# Equivalent configuration validation:
+docker compose --profile observability config --quiet
+docker compose --profile observability run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
+# Existing suites run with Prometheus stopped:
+npm run build
+npm run test:unit
+npm run simulator:test
+```
+
+For end-to-end history validation, use an isolated engine/backend pair with no concurrent
+traffic and route `service` to `127.0.0.1:5061`. Start Prometheus as above, then from `engine/`:
+
+```sh
+SBC_TEST_PROMETHEUS_URL=http://127.0.0.1:9090 tests/.venv/bin/pytest tests/integration/b2bua --live-engine -k prometheus --live-backend-url http://127.0.0.1:3001
+```
+
+The existing call and REGISTER tests then poll both backend exposition and Prometheus's query
+API for call totals, registration, refresh, and deregistration. Without
+`SBC_TEST_PROMETHEUS_URL`, they continue checking backend exposition alone.

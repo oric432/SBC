@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import select
 import socket
@@ -3007,7 +3008,8 @@ def test_b2bua_status_tracks_registration(
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
-def _wait_for_prometheus(base_url, predicate, timeout_s=12):
+def _wait_for_prometheus(base_url, predicate, timeout_s=20):
+    prometheus_url = os.environ.get("SBC_TEST_PROMETHEUS_URL")
     deadline = time.monotonic() + timeout_s
     values = {}
     while time.monotonic() < deadline:
@@ -3018,7 +3020,16 @@ def _wait_for_prometheus(base_url, predicate, timeout_s=12):
             for match in re.finditer(r"^(sbc_engine_\w+)(?:\{[^\n]*\})? ([0-9.eE+-]+)$", raw.decode(), re.MULTILINE)
         }
         if values.get("sbc_engine_connected") == 1 and predicate(values):
-            return values
+            if not prometheus_url:
+                return values
+            query = urllib.parse.urlencode({"query": '{job="sbc-backend",__name__=~"sbc_engine_.+"}'})
+            code, raw = _backend_call(prometheus_url, "GET", f"/api/v1/query?{query}")
+            assert code == 200, raw.decode()
+            result = json.loads(raw)
+            assert result["status"] == "success", result
+            stored = {sample["metric"]["__name__"]: float(sample["value"][1]) for sample in result["data"]["result"]}
+            if stored.get("sbc_engine_connected") == 1 and predicate(stored):
+                return stored
         time.sleep(0.1)
     pytest.fail(f"Prometheus snapshot did not reach expected values: {values}")
 
@@ -3050,7 +3061,7 @@ def test_b2bua_prometheus_registration_snapshot(
 
     def registration(name, expires):
         return render_scenario(
-            "register.xml.j2", scenario_name=name, username=registered_user.username,
+            "register.xml.j2", scenario_name=name, filename=f"{name}.xml", username=registered_user.username,
             realm=registered_user.realm, password=registered_user.password,
             expires=expires, expected_status=200,
         )

@@ -200,3 +200,20 @@ tests/.venv/bin/pytest tests/integration/b2bua --live-engine -k prometheus --liv
 The tests expect no concurrent traffic: they verify one new call, stable repeated scrapes,
 REGISTER, refresh without double counting, and deregistration. Live mode provisions test SIP
 users through the existing harness. These cases are excluded from stub-only runs.
+
+
+## Optional local scraping
+
+Keep Prometheus in the Compose `observability` profile, with no engine/backend dependency
+on it. Scrape backend `/metrics`, never the engine. Keep the image version pinned, the
+configuration mount read-only, the UI bound to `127.0.0.1:9090`, and history in its own volume.
+The host backend target is `host.docker.internal:3001` with Linux `host-gateway` mapping;
+backend port changes require updating that target. Do not expose the unauthenticated backend
+to untrusted networks to make scraping work.
+
+Run `just prometheus-check` (`promtool check config` in the pinned service image) after
+configuration changes. Run `npm run build`, `npm run test:unit`, and `npm run simulator:test`
+without Prometheus. For live SIPp history checks, set `SBC_TEST_PROMETHEUS_URL` as documented
+in README's "Optional local Prometheus history" section. Preserve standalone test behavior.
+That section documents startup, queries, retention, resets, and Docker network access.
+Never delete the Postgres volume when resetting Prometheus history; data deletion needs approval.
