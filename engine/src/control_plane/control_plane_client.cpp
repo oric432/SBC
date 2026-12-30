@@ -6,6 +6,7 @@
 
 #include "core/utils/log.hpp"
 #include "ws_connection.hpp"
+#include "metrics/metrics.hpp"
 
 namespace SbcEngine {
 
@@ -31,8 +32,7 @@ ControlPlaneClient::ControlPlaneClient(
     ControlPlaneClientConfig config,
     RoutesStore* routes_store,
     UsersStore* users_store,
-    std::function<Protocols::EngineStatus()> status_snapshot,
-    std::function<void(int)> route_version_applied)
+    Metrics* metrics)
     : executor_(std::move(executor))
     , config_(std::move(config))
     , routes_store_(routes_store)
@@ -40,8 +40,7 @@ ControlPlaneClient::ControlPlaneClient(
     , retry_timer_(executor_)
     , ack_timer_(executor_)
     , status_timer_(executor_)
-    , status_snapshot_(std::move(status_snapshot))
-    , route_version_applied_(std::move(route_version_applied))
+    , metrics_(metrics)
     , first_snapshot_(executor_, kFirstSnapshotTimeout)
     , outbound_queue_(kMaxOutboundQueueSize) {}
 
@@ -133,9 +132,7 @@ void ControlPlaneClient::on_message(const std::string& raw) {
     if (envelope.routes_snapshot) {
         const auto& snapshot = *envelope.routes_snapshot;
         if (auto result = routes_store_->set_snapshot(snapshot); result) {
-            if (route_version_applied_) {
-                route_version_applied_(snapshot.version);
-            }
+            metrics_->routing().publish_applied_version(snapshot.version);
             Log::app()->info(
                 "applied routing table '{}' version {} with {} routes",
                 snapshot.table_id,
@@ -227,7 +224,7 @@ void ControlPlaneClient::send_status() {
     if (stopped_ || !connected()) {
         return;
     }
-    auto payload = serialize_envelope(make_envelope(status_snapshot_()));
+    auto payload = metrics_->serialize_status();
     if (payload) {
         connection_->write_status(std::move(*payload));
     }

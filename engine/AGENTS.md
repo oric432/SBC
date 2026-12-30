@@ -134,7 +134,7 @@ The engine publishes status on connection and every 5 seconds; the backend valid
 ## Status ownership and clock requirements
 
 - Configure a nonempty top-level `engine_id` once per deployment and retain it across restarts.
-- `SbcApp` owns `Metrics`, which owns `EngineStatusSource`, `RoutingMetrics`, `CallMetrics`, and `RegistrationMetrics`. `Metrics` must outlive its consumers, including `ControlPlaneClient` and its status callback. Complete aggregator initialization before starting consumers, and app initialization before exposing the app to status readers.
+- `SbcApp` owns `Metrics`, which owns `EngineStatusSource`, `RoutingMetrics`, `CallMetrics`, and `RegistrationMetrics`. `Metrics` must outlive its consumers, including `ControlPlaneClient`. Complete aggregator initialization before starting consumers, and app initialization before exposing the app to status readers.
 - Keep boot identity and steady-clock startup time fixed for the application lifetime, including reconnects.
 - Use `metrics/engine_version.hpp` as the engine version source.
 - Return owned status values; readiness is atomic and routing status is copied under its own metrics lock.
@@ -153,7 +153,7 @@ The engine publishes status on connection and every 5 seconds; the backend valid
   consume an event ACK, change its timeout generation, or wait for its ACK.
 - Cancel the status timer on stop and disconnect. Use weak ownership and generation checks
   so stale timer callbacks cannot send, rearm, or keep a stopped client alive.
-- State referenced by the status provider outlives the client; it returns owned snapshots safe for its executor.
+- The client borrows `Metrics*`, which must outlive it; serialization returns an owned string safe for its executor.
 
 ## Call metric storage
 
@@ -197,3 +197,19 @@ references. Status reads owned `RegistrationSnapshot` values
 through relaxed atomics, without touching bindings or acquiring another lock. The
 aggregator outlives the binding store and status readers. Silent expiry can take up to
 one sampling interval to appear in metrics, subject to SIP event-loop scheduling.
+
+## Status serialization dependencies
+
+`Metrics::serialize_status()` collects a fresh snapshot, builds the existing `engine_status`
+envelope, and returns `Result<std::string>` using the shared Glaze helpers in
+`src/protocols/ws_serialization.hpp`. `ControlPlaneClient` borrows a non-owning `Metrics*`
+and only schedules serialization and hands successful payloads to `WsConnection::write_status()`.
+Serialization failures are logged and the next periodic send is still scheduled.
+
+The CMake dependency map is `control_plane -> metrics -> protocols -> sbc_core`,
+with `control_plane -> protocols` for reliable event serialization. `protocols` owns
+the shared envelope helpers and depends on Glaze; it has no dependency on the metrics
+library or control-plane transport. The protocol's version header is a compile-time constant.
+`SbcApp` initializes the aggregator before starting the client and keeps it alive until
+the client and its asynchronous work have stopped. Timer, replacement, reconnect, and ACK
+queue responsibilities remain in the client and transport.

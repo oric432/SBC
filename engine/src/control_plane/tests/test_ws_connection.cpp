@@ -389,6 +389,7 @@ TEST_CASE("ControlPlaneClient reconnects when an acknowledgement times out", "[c
     Asio::io_context ioc;
     RoutesStore routes_store;
     UsersStore users_store;
+    Metrics metrics("test", "boot", std::chrono::steady_clock::now());
     auto client = std::make_shared<ControlPlaneClient>(
         ioc.get_executor(),
         ControlPlaneClientConfig{
@@ -398,7 +399,7 @@ TEST_CASE("ControlPlaneClient reconnects when an acknowledgement times out", "[c
             .ack_timeout_ = std::chrono::milliseconds{100}},
         &routes_store,
         &users_store,
-        [] { return Protocols::EngineStatus{.engine_id = "test", .boot_id = "boot"}; });
+        &metrics);
     client->start();
     client->send_call_started(Protocols::CallStarted{});
     client->send_call_updated(Protocols::CallUpdated{});
@@ -557,13 +558,9 @@ TEST_CASE(
     RoutesStore routes;
     UsersStore users;
     int snapshots = 0;
-    auto client = std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, [&] {
-        return Protocols::EngineStatus{
-            .engine_id = "engine",
-            .boot_id = "boot",
-            .uptime_seconds = static_cast<std::uint64_t>(snapshots++),
-        };
-    });
+    const auto startup = std::chrono::steady_clock::time_point{};
+    Metrics metrics("engine", "boot", startup, [&] { return startup + std::chrono::seconds{snapshots++}; });
+    auto client = std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, &metrics);
     client->start();
     client->send_call_started({});
     client->send_call_terminated({});
@@ -574,6 +571,11 @@ TEST_CASE(
     REQUIRE(parse_envelope(messages.front()));
     CHECK(parse_envelope(messages.front())->engine_status.has_value());
     CHECK(parse_envelope(messages.back())->type == Protocols::WsMessageType::kCallStarted);
+    metrics.set_ready(true);
+    metrics.calls().session_created();
+    metrics.registrations().publish_registered_users(3);
+    constexpr int kRouteVersion = 42;
+    metrics.routing().publish_applied_version(kRouteVersion);
     ioc.restart();
     constexpr std::chrono::seconds kStatusInterval{5};
     ioc.run_for(kStatusInterval);
@@ -584,6 +586,16 @@ TEST_CASE(
     REQUIRE(periodic->engine_status);
     if (periodic->engine_status) {
         CHECK(periodic->engine_status->uptime_seconds == 1);
+        CHECK(periodic->engine_status->state == Protocols::EngineState::Ready);
+        CHECK(periodic->engine_status->route_snapshot_version == kRouteVersion);
+        REQUIRE(periodic->engine_status->metrics);
+        if (periodic->engine_status->metrics) {
+            const auto& business = *periodic->engine_status->metrics;
+            CHECK(business.calls_active == 1);
+            CHECK(business.calls_peak == 1);
+            CHECK(business.calls_total == 1);
+            CHECK(business.registered_users == 3);
+        }
     }
     CHECK(parse_envelope(messages.at(3))->type == Protocols::WsMessageType::kCallTerminated);
     CHECK(server.connections_ == 1);
@@ -611,19 +623,18 @@ TEST_CASE(
     RoutesStore routes;
     UsersStore users;
     int snapshots = 0;
-    const auto client = std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, [&] {
-        return Protocols::EngineStatus{
-            .engine_id = "engine",
-            .boot_id = "same-boot",
-            .uptime_seconds = static_cast<std::uint64_t>(snapshots++),
-        };
-    });
+    const auto startup = std::chrono::steady_clock::time_point{};
+    Metrics metrics("engine", "same-boot", startup, [&] { return startup + std::chrono::seconds{snapshots++}; });
+    const auto client =
+        std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, &metrics);
     client->start();
     constexpr std::chrono::milliseconds kDisconnectedWait{5500};
     ioc.run_for(kDisconnectedWait);
     CHECK(snapshots == 1);
     CHECK(server.connections_ == 1);
     ioc.restart();
+    constexpr std::uint64_t kRegisteredUsers = 7;
+    metrics.registrations().publish_registered_users(kRegisteredUsers);
     constexpr std::chrono::seconds kReconnectWait{1};
     ioc.run_for(kReconnectWait);
     CHECK(server.connections_ == 2);
@@ -635,6 +646,10 @@ TEST_CASE(
     if (fresh->engine_status) {
         CHECK(fresh->engine_status->boot_id == "same-boot");
         CHECK(fresh->engine_status->uptime_seconds == 1);
+        REQUIRE(fresh->engine_status->metrics);
+        if (fresh->engine_status->metrics) {
+            CHECK(fresh->engine_status->metrics->registered_users == kRegisteredUsers);
+        }
     }
     client->stop();
     ioc.restart();
@@ -672,7 +687,6 @@ TEST_CASE("ControlPlaneClient publishes only successfully applied route versions
     Metrics metrics("engine-test", "boot-test", startup, [startup] { return startup; });
     RoutesStore routes;
     UsersStore users;
-    std::vector<int> published;
     StatusServer server([](const auto& connection, std::string_view) {
         connection->send_text(
             R"({"type":"snapshot","seq":2,"routes_snapshot":{"schema_version":3,"table_id":"test","version":9,"routes":[]}})");
@@ -684,17 +698,8 @@ TEST_CASE("ControlPlaneClient publishes only successfully applied route versions
             R"({"type":"snapshot","seq":3,"routes_snapshot":{"schema_version":2,"table_id":"test","version":11,"routes":[]}})");
     });
     Asio::io_context ioc;
-    const auto client = std::make_shared<ControlPlaneClient>(
-        ioc.get_executor(),
-        server.config(),
-        &routes,
-        &users,
-        [&] { return metrics.snapshot(); },
-        [&](int version) {
-            CHECK(routes.version() == version);
-            published.push_back(version);
-            metrics.routing().publish_applied_version(version);
-        });
+    const auto client =
+        std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, &metrics);
     CHECK_FALSE(metrics.snapshot().route_snapshot_version.has_value());
     client->start();
     constexpr std::chrono::milliseconds kSnapshotWait{300};
@@ -702,7 +707,6 @@ TEST_CASE("ControlPlaneClient publishes only successfully applied route versions
     client->stop();
     ioc.restart();
     ioc.run();
-    CHECK(published == std::vector<int>{0});
     CHECK(metrics.snapshot().route_snapshot_version == 0);
     CHECK(routes.version() == 0);
     const auto messages = server.messages();

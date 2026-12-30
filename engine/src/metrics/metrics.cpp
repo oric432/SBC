@@ -2,6 +2,8 @@
 
 #include <utility>
 
+#include "protocols/ws_serialization.hpp"
+
 namespace SbcEngine {
 
 Metrics::Metrics(
@@ -26,6 +28,10 @@ Protocols::EngineStatus Metrics::snapshot() const {
         .registered_users = registrations_.snapshot().registered_users_,
     };
     return status;
+}
+
+Result<std::string> Metrics::serialize_status() const {
+    return serialize_envelope(make_envelope(snapshot()));
 }
 
 } // namespace SbcEngine

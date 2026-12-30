@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cstdint>
 #include <future>
-#include <functional>
 #include <memory>
 #include <string>
 #include <boost/asio/any_io_executor.hpp>
@@ -23,6 +22,7 @@
 
 namespace SbcEngine {
 
+class Metrics;
 class WsConnection;
 enum class WsStage : std::uint8_t;
 
@@ -51,8 +51,7 @@ public:
         ControlPlaneClientConfig config,
         RoutesStore* routes_store,
         UsersStore* users_store,
-        std::function<Protocols::EngineStatus()> status_snapshot,
-        std::function<void(int)> route_version_applied = {});
+        Metrics* metrics);
     ~ControlPlaneClient() override = default;
 
     ControlPlaneClient(const ControlPlaneClient&) = delete;
@@ -124,8 +123,7 @@ private:
     boost::asio::steady_timer retry_timer_;
     boost::asio::steady_timer ack_timer_;
     boost::asio::steady_timer status_timer_;
-    std::function<Protocols::EngineStatus()> status_snapshot_;
-    std::function<void(int)> route_version_applied_;
+    Metrics* metrics_;
     std::uint64_t status_generation_{0};
     std::uint64_t ack_timer_generation_{0};
     FirstSnapshotLatch first_snapshot_;

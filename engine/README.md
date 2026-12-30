@@ -97,7 +97,7 @@ entry point and returns the existing `Protocols::EngineStatus` payload. The engi
 link the same static library target.
 
 `Metrics` must outlive its consumers, including the
-control-plane client, its status callback, and `CallManager`. Initialize the aggregator before starting consumers
+control-plane client and `CallManager`. Initialize the aggregator before starting consumers
 and stop consumers before destroying it.
 
 Set the required nonempty top-level `engine_id` in `settings.toml`. Keep it stable across
@@ -270,3 +270,19 @@ references. Status reads owned `RegistrationSnapshot` values
 through relaxed atomics, without touching bindings or acquiring another lock. The
 aggregator outlives the binding store and status readers. Silent expiry can take up to
 one sampling interval to appear in metrics, subject to SIP event-loop scheduling.
+
+## Status serialization dependencies
+
+`Metrics::serialize_status()` collects a fresh snapshot, builds the existing `engine_status`
+envelope, and returns `Result<std::string>` using the shared Glaze helpers in
+`src/protocols/ws_serialization.hpp`. `ControlPlaneClient` borrows a non-owning `Metrics*`
+and only schedules serialization and hands successful payloads to `WsConnection::write_status()`.
+Serialization failures are logged and the next periodic send is still scheduled.
+
+The CMake dependency map is `control_plane -> metrics -> protocols -> sbc_core`,
+with `control_plane -> protocols` for reliable event serialization. `protocols` owns
+the shared envelope helpers and depends on Glaze; it has no dependency on the metrics
+library or control-plane transport. The protocol's version header is a compile-time constant.
+`SbcApp` initializes the aggregator before starting the client and keeps it alive until
+the client and its asynchronous work have stopped. Timer, replacement, reconnect, and ACK
+queue responsibilities remain in the client and transport.

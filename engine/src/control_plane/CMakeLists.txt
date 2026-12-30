@@ -11,6 +11,7 @@ target_link_libraries(control_plane PUBLIC
     sbc_core
     sip
     protocols
+    metrics
     third_party::boost_asio
     third_party::boost_system
     third_party::glaze

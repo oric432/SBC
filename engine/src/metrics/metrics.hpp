@@ -22,6 +22,7 @@ public:
     [[nodiscard]] RegistrationMetrics& registrations() { return registrations_; }
     [[nodiscard]] const RegistrationMetrics& registrations() const { return registrations_; }
     [[nodiscard]] Protocols::EngineStatus snapshot() const;
+    [[nodiscard]] Result<std::string> serialize_status() const;
 
 private:
     EngineStatusSource status_source_;

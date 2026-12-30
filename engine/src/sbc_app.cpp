@@ -90,8 +90,7 @@ void SbcApp::init_control_plane(const Settings& settings) {
         client_config,
         &routes_store_,
         &users_store_,
-        [this] { return metrics_->snapshot(); },
-        [this](int version) { metrics_->routing().publish_applied_version(version); });
+        metrics_.get());
     router_->set_registration_sink(control_plane_client_.get());
     control_plane_client_->start();
 

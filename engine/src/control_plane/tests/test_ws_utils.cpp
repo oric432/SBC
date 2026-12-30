@@ -4,6 +4,7 @@
 
 #include "control_plane/ws_utils.hpp"
 #include "core/utils/error.hpp"
+#include "metrics/metrics.hpp"
 
 namespace SbcEngine {
 
@@ -234,6 +235,31 @@ TEST_CASE("engine status round-trips populated and zero business metrics") {
     CHECK(actual.calls_peak == metrics.calls_peak);
     CHECK(actual.calls_total == metrics.calls_total);
     CHECK(actual.registered_users == metrics.registered_users);
+}
+
+TEST_CASE("Metrics serializes complete owned status envelopes with fresh values") {
+    const auto startup = std::chrono::steady_clock::time_point{};
+    auto now = startup;
+    Metrics metrics("engine-\"01", "boot-01", startup, [&] { return now; });
+    const auto initial = metrics.serialize_status();
+    REQUIRE(initial);
+    CHECK(
+        *initial ==
+        R"({"type":"engine_status","engine_status":{"engine_id":"engine-\"01","boot_id":"boot-01","version":"2","uptime_seconds":0,"state":"starting","metrics":{"calls_active":0,"calls_peak":0,"calls_total":0,"registered_users":0}}})");
+    metrics.set_ready(true);
+    metrics.routing().publish_applied_version(0);
+    metrics.calls().session_created();
+    metrics.calls().session_created();
+    metrics.calls().session_removed();
+    metrics.registrations().publish_registered_users(3);
+    constexpr std::chrono::seconds kElapsed{12};
+    now += kElapsed;
+    const auto updated = metrics.serialize_status();
+    REQUIRE(updated);
+    CHECK(
+        *updated ==
+        R"({"type":"engine_status","engine_status":{"engine_id":"engine-\"01","boot_id":"boot-01","version":"2","uptime_seconds":12,"state":"ready","route_snapshot_version":0,"metrics":{"calls_active":1,"calls_peak":2,"calls_total":2,"registered_users":3}}})");
+    CHECK(initial->contains(R"("calls_active":0)"));
 }
 
 TEST_CASE("engine status rejects unsupported state") {
