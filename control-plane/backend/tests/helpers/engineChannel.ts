@@ -49,6 +49,7 @@ export const loadChannel = () => {
   }
   delete requireModule.cache[requireModule.resolve('../../src/ws/engineChannel')];
   delete requireModule.cache[requireModule.resolve('../../src/routes/engineRouter')];
+  delete requireModule.cache[requireModule.resolve('../../src/controllers/metricsController')];
   const channel = requireModule('../../src/ws/engineChannel') as typeof import('../../src/ws/engineChannel');
   return {
     channel,
@@ -75,6 +76,11 @@ export const connectFakeEngine = async (t: TestContext, channel: ReturnType<type
   const app = express();
   const router = (require('../../src/routes/engineRouter') as typeof import('../../src/routes/engineRouter')).default;
   app.use('/api/engine', router);
+  app.get(
+    '/metrics',
+    (require('../../src/controllers/metricsController') as typeof import('../../src/controllers/metricsController'))
+      .exposeMetrics,
+  );
   const server = createServer(app);
   const connection: { engine?: WebSocket } = {};
   t.after(async () => {
@@ -112,6 +118,12 @@ export const connectFakeEngine = async (t: TestContext, channel: ReturnType<type
   return {
     engine: socket,
     endpoint: async () => (await fetch(`http://127.0.0.1:${address.port}/api/engine/status`)).json(),
+    scrape: async () => {
+      const response = await fetch(`http://127.0.0.1:${address.port}/metrics`);
+      if (!response.ok) throw new Error(`Metrics scrape failed: ${response.status}`);
+      assertContentType(response.headers.get('content-type'));
+      return response.text();
+    },
     messages,
     // Pong is a wire-order barrier, not a delay: preceding inbound frames have been dispatched.
     flush: async () => {
@@ -120,4 +132,9 @@ export const connectFakeEngine = async (t: TestContext, channel: ReturnType<type
       await pong;
     },
   };
+};
+
+const assertContentType = (value: string | null) => {
+  if (!value?.startsWith('text/plain;') || !value.includes('version=0.0.4'))
+    throw new Error(`Invalid metrics content type: ${value}`);
 };

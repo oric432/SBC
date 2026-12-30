@@ -117,3 +117,22 @@ test('complete snapshots replace metrics independently without ACK', { timeout: 
     assert.deepEqual(messages, []);
   }
 });
+
+test('fake-engine snapshots produce absolute Prometheus exposition', { timeout: 5000 }, async (t) => {
+  const { channel, advance } = loadChannel();
+  const { engine, messages, flush, scrape } = await connectFakeEngine(t, channel);
+  messages.length = 0;
+  for (const calls_total of [0, 5, 5, 0]) {
+    const current = { ...status, metrics: { calls_active: 0, calls_peak: 0, calls_total, registered_users: 0 } };
+    engine.send(JSON.stringify({ type: 'engine_status', engine_status: current }));
+    await flush();
+    const text = await scrape();
+    assert.ok(text.includes(`sbc_engine_calls_total{engine_id="channel-engine"} ${calls_total}\n`));
+    assert.match(text, /# TYPE sbc_engine_calls_total counter/);
+    assert.equal(await scrape(), text);
+    assert.deepEqual(messages, []);
+  }
+  advance(10000);
+  assert.doesNotMatch(await scrape(), /sbc_engine_calls_total/);
+  assert.match(await scrape(), /sbc_engine_connected 0/);
+});

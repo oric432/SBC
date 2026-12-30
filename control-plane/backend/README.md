@@ -234,8 +234,7 @@ of metrics. The engine aggregator now populates all four fields, including zeros
 Each component is internally consistent; collection uses separate brief reads without
 nested locks and does not represent one atomic instant across components. Registration
 counts are published by the SIP thread; call peak and total persist for the process lifetime.
-Each heartbeat replaces previous values without ACK. UI rendering, polling, ACK handling,
-and Prometheus export remain unchanged.
+Each heartbeat replaces previous values without ACK. UI rendering, polling, and ACK handling remain unchanged.
 
 The shared contract is `engine/src/protocols/control_plane_ws.hpp` and
 `control-plane/backend/src/types/controlPlaneWs.ts` (repository-relative). Keep both definitions,
@@ -314,3 +313,52 @@ or `null` before the first heartbeat. Offline responses retain the last payload 
 information. This exposes readiness, version, uptime and optional route snapshot version without
 Prometheus; the WebSocket contract is unchanged. Backend request failure is status unavailable
 in the frontend, never proof that the engine is offline.
+
+
+## Prometheus snapshot export
+
+`GET /metrics` returns Prometheus text using `@prometheus-io/client`, outside the JSON API
+envelope. Scrapes read only an owned process-local status snapshot, with no database queries.
+Configure Prometheus to scrape the backend HTTP port at `/metrics`.
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `sbc_engine_connected` | gauge | 1 for a fresh current connection; otherwise 0, including unknown. |
+| `sbc_engine_last_received_timestamp_seconds` | gauge | Backend UTC heartbeat receive time in Unix seconds; absent before first heartbeat, retained offline. |
+| `sbc_engine_calls_active` | gauge | Absolute live logical sessions, including setup. |
+| `sbc_engine_calls_peak` | gauge | Process lifetime peak live sessions. |
+| `sbc_engine_calls_total` | counter | Absolute process lifetime logical sessions created. |
+| `sbc_engine_registered_users` | gauge | Live registered AOR count. |
+| `sbc_engine_uptime_seconds` | gauge | Latest reported whole-second uptime. |
+| `sbc_engine_info` | gauge | 1 with a `version` label. |
+| `sbc_engine_route_snapshot_version` | gauge | Applied route version, omitted until available. |
+
+Business metrics carry `engine_id`; info also carries `version`. Connectivity and receive time
+are backend-wide for the single current engine channel. Business values are omitted at the
+existing monotonic 10-second heartbeat timeout, on socket closure, or while a replacement socket
+awaits its first heartbeat. Missing optional values are omitted; valid zeros are exposed.
+Starting engines can be connected. Uptime is not extrapolated between heartbeats.
+
+An isolated registry per scrape exposes absolute totals: repeated snapshots and concurrent or
+repeated scrapes never add calls. Engine restart may lower the counter on the same engine series;
+Prometheus reset handling applies (`rate`/`increase`). Old version labels disappear at the next
+scrape. Backend restart clears status history. Engine transport remains exclusively WebSocket.
+
+Prometheus `up` measures backend scrape availability, which differs from engine connectivity:
+a successful scrape may report `sbc_engine_connected 0`. A failed scrape cannot establish engine
+offline status. Prometheus stores history; the backend retains only the latest snapshot.
+
+Run `npm run test:unit` and `npm run simulator:test` for exposition and fake-engine coverage.
+Reuse the SIPp call and REGISTER scenarios for full-stack verification; scrape after a heartbeat
+to check call totals and live registrations, including deregistration and expiry.
+
+The full-stack assertions reuse the existing SIPp templates. Against an isolated, configured
+engine/backend pair (route `service` to the suite's callee on port 5061), run from `engine/`:
+
+```sh
+tests/.venv/bin/pytest tests/integration/b2bua --live-engine -k prometheus --live-backend-url http://127.0.0.1:3001
+```
+
+The tests expect no concurrent traffic: they verify one new call, stable repeated scrapes,
+REGISTER, refresh without double counting, and deregistration. Live mode provisions test SIP
+users through the existing harness. These cases are excluded from stub-only runs.

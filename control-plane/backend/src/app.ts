@@ -11,6 +11,7 @@ import { checkDbConnection } from './db/client';
 import { scheduleCallHistoryCleanup } from './jobs/callHistoryCleanup';
 import errorHandlerMiddleware from './middlewares/errorHandlerMiddleware';
 import engineRouter from './routes/engineRouter';
+import { exposeMetrics } from './controllers/metricsController';
 import callsRouter from './routes/callsRouter';
 import registrationsRouter from './routes/registrationsRouter';
 import routesRouter from './routes/routesRouter';
@@ -33,6 +34,8 @@ app.use(
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+app.get('/metrics', exposeMetrics);
 
 // API routes
 app.use('/api/b2bua/routes', routesRouter);

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from .conftest import PCAP_PATHS, fetch_control_plane_calls, start_sipp, stop_sipp
+from .conftest import PCAP_PATHS, _backend_call, fetch_control_plane_calls, start_sipp, stop_sipp
 from .scenarios import SCENARIOS
 
 _log = logging.getLogger("integration.b2bua")
@@ -3004,4 +3004,81 @@ def test_b2bua_status_tracks_registration(
         after=start, timeout_s=17.0,
     )
     assert expired["metrics"] == before
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+def _wait_for_prometheus(base_url, predicate, timeout_s=12):
+    deadline = time.monotonic() + timeout_s
+    values = {}
+    while time.monotonic() < deadline:
+        code, raw = _backend_call(base_url, "GET", "/metrics")
+        assert code == 200, raw.decode()
+        values = {
+            match[1]: float(match[2])
+            for match in re.finditer(r"^(sbc_engine_\w+)(?:\{[^\n]*\})? ([0-9.eE+-]+)$", raw.decode(), re.MULTILINE)
+        }
+        if values.get("sbc_engine_connected") == 1 and predicate(values):
+            return values
+        time.sleep(0.1)
+    pytest.fail(f"Prometheus snapshot did not reach expected values: {values}")
+
+
+@pytest.mark.requires_backend
+def test_b2bua_prometheus_call_snapshot(sbc_engine, request, render_scenario, run_sipp_pair):
+    base_url = request.config.getoption("--live-backend-url")
+    before = _wait_for_prometheus(base_url, lambda values: "sbc_engine_calls_total" in values)
+    caller = render_scenario("caller.xml.j2", scenario_name="prometheus_call", holds_ms=[100])
+    callee = render_scenario("callee.xml.j2", scenario_name="prometheus_call", timed_probes=[])
+    run_sipp_pair(caller, callee)
+    latest = _wait_for_prometheus(
+        base_url,
+        lambda values: values.get("sbc_engine_calls_total") == before["sbc_engine_calls_total"] + 1
+        and values.get("sbc_engine_calls_active") == before["sbc_engine_calls_active"],
+    )
+    assert latest["sbc_engine_calls_peak"] >= before["sbc_engine_calls_peak"]
+    for _ in range(3):
+        current = _wait_for_prometheus(base_url, lambda values: "sbc_engine_calls_total" in values)
+        assert current["sbc_engine_calls_total"] == latest["sbc_engine_calls_total"]
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+@pytest.mark.requires_backend
+def test_b2bua_prometheus_registration_snapshot(
+    sbc_engine, request, render_scenario, run_sipp_register, registered_user,
+):
+    base_url = request.config.getoption("--live-backend-url")
+
+    def registration(name, expires):
+        return render_scenario(
+            "register.xml.j2", scenario_name=name, username=registered_user.username,
+            realm=registered_user.realm, password=registered_user.password,
+            expires=expires, expected_status=200,
+        )
+
+    deregister = registration("prometheus_deregister", 0)
+    run_sipp_register(deregister)
+    # Wait beyond one heartbeat so the baseline includes the preceding deregistration.
+    baseline_time = time.time()
+    before = _wait_for_prometheus(
+        base_url, lambda values: values.get("sbc_engine_last_received_timestamp_seconds", 0) >= baseline_time
+        and "sbc_engine_registered_users" in values,
+    )
+    try:
+        register = registration("prometheus_register", 90)
+        run_sipp_register(register)
+        registered = _wait_for_prometheus(
+            base_url, lambda values: values.get("sbc_engine_registered_users") == before["sbc_engine_registered_users"] + 1,
+        )
+        run_sipp_register(register)
+        refreshed_at = time.time()
+        refreshed = _wait_for_prometheus(
+            base_url, lambda values: values.get("sbc_engine_last_received_timestamp_seconds", 0) >= refreshed_at,
+        )
+        assert refreshed["sbc_engine_registered_users"] == registered["sbc_engine_registered_users"]
+        assert refreshed["sbc_engine_calls_total"] == before["sbc_engine_calls_total"]
+    finally:
+        run_sipp_register(deregister)
+    _wait_for_prometheus(
+        base_url, lambda values: values.get("sbc_engine_registered_users") == before["sbc_engine_registered_users"],
+    )
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()

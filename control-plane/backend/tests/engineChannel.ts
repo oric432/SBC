@@ -6,7 +6,9 @@ test('status preserves call and registration ACKs over WebSocket', { timeout: 10
   const { channel, store, applied, errors, setTime, setApply } = loadChannel();
   const storeSet = t.mock.method(store, 'set');
   const { engine, messages, flush } = await connectFakeEngine(t, channel);
-  assert.deepEqual(messages, [{ type: 'snapshot', routes_snapshot: { routes: [] }, users_snapshot: { users: [] }, seq: 1 }]);
+  assert.deepEqual(messages, [
+    { type: 'snapshot', routes_snapshot: { routes: [] }, users_snapshot: { users: [] }, seq: 1 },
+  ]);
   messages.length = 0;
 
   engine.send(JSON.stringify({ type: 'engine_status', engine_status: status }));
@@ -23,7 +25,8 @@ test('status preserves call and registration ACKs over WebSocket', { timeout: 10
     { type: 'engine_status', engine_status: { ...status, uptime_seconds: -1 } },
     { type: 'engine_status', engine_status: status, extra: true },
     { type: 'engine_status', engine_status: null },
-  ]) engine.send(JSON.stringify(invalid));
+  ])
+    engine.send(JSON.stringify(invalid));
   await flush();
   assert.deepEqual(store.get(status.engine_id), original);
   assert.equal(errors.length, 4);
@@ -41,7 +44,9 @@ test('status preserves call and registration ACKs over WebSocket', { timeout: 10
   for (const [index, type] of ['call_updated', 'registration'].entries()) {
     let release!: () => void;
     let completed = false;
-    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     t.after(() => release());
     setApply(async (eventType) => {
       assert.equal(eventType, type);
@@ -79,7 +84,9 @@ test('status preserves call and registration ACKs over WebSocket', { timeout: 10
   }
 
   // Preserve negative ACKs as well as the normal success path.
-  setApply(async (type) => { if (type === 'call_terminated' || type === 'registration') throw new Error('DB failed'); });
+  setApply(async (type) => {
+    if (type === 'call_terminated' || type === 'registration') throw new Error('DB failed');
+  });
   for (const type of ['call_terminated', 'registration']) {
     const response = waitForFrame(engine, 'message');
     engine.send(JSON.stringify({ type, [type]: {} }));
@@ -90,3 +97,72 @@ test('status preserves call and registration ACKs over WebSocket', { timeout: 10
   }
   assert.deepEqual(applied, ['call_started', 'call_updated', 'registration', 'call_terminated', 'registration']);
 });
+
+test(
+  'Prometheus absolute snapshots, types, zeros, resets, timeout, closure and recovery',
+  { timeout: 10000 },
+  async (t) => {
+    const { channel, advance } = loadChannel();
+    const first = await connectFakeEngine(t, channel);
+    assert.match(await first.scrape(), /sbc_engine_connected 0/);
+    assert.doesNotMatch(await first.scrape(), /sbc_engine_last_received_timestamp_seconds/);
+    const send = async (value: typeof status) => {
+      first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: value }));
+      await first.flush();
+    };
+    await send(status);
+    assert.doesNotMatch(await first.scrape(), /sbc_engine_calls_total|sbc_engine_route_snapshot_version/);
+    const current = {
+      ...status,
+      route_snapshot_version: 0,
+      metrics: { calls_active: 0, calls_peak: 3, calls_total: 7, registered_users: 0 },
+    };
+    await send(current);
+    const text = await first.scrape();
+    assert.match(text, /sbc_engine_connected 1/);
+    assert.match(text, /sbc_engine_last_received_timestamp_seconds 1798538400/);
+    assert.match(text, /sbc_engine_info\{engine_id="channel-engine",version="2"\} 1/);
+    for (const [name, value] of Object.entries({
+      calls_active: 0,
+      calls_peak: 3,
+      calls_total: 7,
+      registered_users: 0,
+      route_snapshot_version: 0,
+      uptime_seconds: 10,
+    })) {
+      assert.ok(text.includes(`# TYPE sbc_engine_${name} ${name === 'calls_total' ? 'counter' : 'gauge'}\n`));
+      assert.ok(text.includes(`sbc_engine_${name}{engine_id="channel-engine"} ${value}\n`));
+    }
+    await send(current);
+    assert.deepEqual(await Promise.all([first.scrape(), first.scrape()]), [text, text]);
+    advance(9999);
+    assert.equal(await first.scrape(), text);
+    advance(1);
+    const offline = await first.scrape();
+    assert.match(offline, /sbc_engine_connected 0/);
+    assert.match(offline, /sbc_engine_last_received_timestamp_seconds/);
+    assert.doesNotMatch(
+      offline,
+      /sbc_engine_calls_|sbc_engine_registered_users|sbc_engine_uptime_seconds|sbc_engine_info|sbc_engine_route_snapshot_version/,
+    );
+    await send({
+      ...status,
+      boot_id: 'new-boot',
+      uptime_seconds: 0,
+      metrics: { calls_active: 0, calls_peak: 0, calls_total: 0, registered_users: 0 },
+    });
+    assert.match(await first.scrape(), /sbc_engine_calls_total\{engine_id="channel-engine"\} 0/);
+    assert.doesNotMatch(await first.scrape(), /sbc_engine_route_snapshot_version/);
+    await send(status);
+    assert.doesNotMatch(await first.scrape(), /sbc_engine_calls_total/);
+    const closed = waitForFrame(first.engine, 'close');
+    first.engine.close();
+    await closed;
+    assert.match(await first.scrape(), /sbc_engine_connected 0/);
+    const next = await connectFakeEngine(t, channel);
+    assert.doesNotMatch(await next.scrape(), /sbc_engine_uptime_seconds/);
+    next.engine.send(JSON.stringify({ type: 'engine_status', engine_status: current }));
+    await next.flush();
+    assert.equal(await next.scrape(), text);
+  },
+);
