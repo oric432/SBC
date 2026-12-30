@@ -92,7 +92,7 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 ## Process identity and status snapshots
 
 The `metrics` library in `src/metrics` provides the engine version and the `Metrics` aggregator.
-`SbcApp` owns `Metrics`, which owns `EngineStatusSource` and `RoutingMetrics`; `Metrics::snapshot()` is the collection
+`SbcApp` owns `Metrics`, which owns `EngineStatusSource`, `RoutingMetrics`, and `CallMetrics`; `Metrics::snapshot()` is the collection
 entry point and returns the existing `Protocols::EngineStatus` payload. The engine and unit tests
 link the same static library target.
 
@@ -218,3 +218,15 @@ Status uses the existing Glaze transport and JSON helpers without expecting a re
 ```json
 {"type":"engine_status","engine_status":{"engine_id":"engine-01","boot_id":"unique-per-process-start","version":"2","uptime_seconds":1234,"state":"ready","route_snapshot_version":42}}
 ```
+
+## Call metric storage
+
+`SbcApp` owns `Metrics`, which owns `CallMetrics` and exposes it through `calls()`.
+Call storage is independent of serialization and transport; backend Prometheus export
+is separate from engine metric storage. CallManager integration is deferred.
+
+`session_created()` increments unsigned active and total counts and updates peak.
+`session_removed()` decrements only active and does nothing at zero. One mutex protects
+all updates and coherent, owned `snapshot()` copies, preserving `peak >= active`.
+Peak and total persist for the process lifetime across removals and reads; only a new
+instance resets them to zero. Call snapshots do not change the WebSocket contract.

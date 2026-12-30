@@ -126,7 +126,7 @@ The engine publishes status on connection and every 5 seconds; the backend valid
 ## Status ownership and clock requirements
 
 - Configure a nonempty top-level `engine_id` once per deployment and retain it across restarts.
-- `SbcApp` owns `Metrics`, which owns `EngineStatusSource` and `RoutingMetrics`. `Metrics` must outlive its consumers, including `ControlPlaneClient` and its status callback. Complete aggregator initialization before starting consumers, and app initialization before exposing the app to status readers.
+- `SbcApp` owns `Metrics`, which owns `EngineStatusSource`, `RoutingMetrics`, and `CallMetrics`. `Metrics` must outlive its consumers, including `ControlPlaneClient` and its status callback. Complete aggregator initialization before starting consumers, and app initialization before exposing the app to status readers.
 - Keep boot identity and steady-clock startup time fixed for the application lifetime, including reconnects.
 - Use `metrics/engine_version.hpp` as the engine version source.
 - Return owned status values; readiness is atomic and routing status is copied under its own metrics lock.
@@ -146,3 +146,15 @@ The engine publishes status on connection and every 5 seconds; the backend valid
 - Cancel the status timer on stop and disconnect. Use weak ownership and generation checks
   so stale timer callbacks cannot send, rearm, or keep a stopped client alive.
 - State referenced by the status provider outlives the client; it returns owned snapshots safe for its executor.
+
+## Call metric storage
+
+`SbcApp` owns `Metrics`, which owns `CallMetrics` and exposes it through `calls()`.
+Call storage is independent of serialization and transport; backend Prometheus export
+is separate from engine metric storage. CallManager integration is deferred.
+
+`session_created()` increments unsigned active and total counts and updates peak.
+`session_removed()` decrements only active and does nothing at zero. One mutex protects
+all updates and coherent, owned `snapshot()` copies, preserving `peak >= active`.
+Peak and total persist for the process lifetime across removals and reads; only a new
+instance resets them to zero. Call snapshots do not change the WebSocket contract.

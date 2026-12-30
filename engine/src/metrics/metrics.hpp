@@ -1,5 +1,6 @@
 #pragma once
 
+#include "call_metrics.hpp"
 #include "engine_status_source.hpp"
 #include "routing_metrics.hpp"
 
@@ -15,11 +16,14 @@ public:
 
     void set_ready(bool ready);
     [[nodiscard]] RoutingMetrics& routing() { return routing_; }
+    [[nodiscard]] CallMetrics& calls() { return calls_; }
+    [[nodiscard]] const CallMetrics& calls() const { return calls_; }
     [[nodiscard]] Protocols::EngineStatus snapshot() const;
 
 private:
     EngineStatusSource status_source_;
     RoutingMetrics routing_;
+    CallMetrics calls_;
 };
 
 } // namespace SbcEngine

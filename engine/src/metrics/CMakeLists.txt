@@ -1,4 +1,5 @@
 add_library(metrics STATIC
+    call_metrics.cpp
     engine_status_source.cpp
     metrics.cpp
     routing_metrics.cpp

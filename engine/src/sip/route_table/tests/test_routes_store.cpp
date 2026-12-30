@@ -1,6 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <atomic>
+#include <barrier>
+#include <thread>
 #include <map>
 #include <optional>
 #include <string_view>
@@ -499,6 +502,117 @@ TEST_CASE("Metrics aggregates process identity and engine state", "[engine_statu
     CHECK_FALSE(restarted.snapshot().route_snapshot_version.has_value());
     CHECK(status.snapshot().route_snapshot_version == 0);
     CHECK_FALSE(ready.route_snapshot_version.has_value());
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 assertions expand into control flow.
+TEST_CASE("CallMetrics retains coherent lifetime counts", "[call_metrics]") {
+    CallMetrics calls;
+    const auto initial = calls.snapshot();
+    CHECK(initial.active_ == 0);
+    CHECK(initial.peak_ == 0);
+    CHECK(initial.total_ == 0);
+    calls.session_removed();
+    CHECK(calls.snapshot().active_ == 0);
+
+    calls.session_created();
+    const auto first = calls.snapshot();
+    CHECK(first.active_ == 1);
+    CHECK(first.peak_ == 1);
+    CHECK(first.total_ == 1);
+    calls.session_created();
+    calls.session_removed();
+    calls.session_created();
+    const auto overlapping = calls.snapshot();
+    CHECK(overlapping.active_ == 2);
+    CHECK(overlapping.peak_ == 2);
+    CHECK(overlapping.total_ == 3);
+    calls.session_removed();
+    const auto removed = calls.snapshot();
+    CHECK(removed.active_ == 1);
+    CHECK(removed.peak_ == 2);
+    CHECK(removed.total_ == 3);
+    calls.session_removed();
+    calls.session_removed();
+    for (int read = 0; read < 3; ++read) {
+        const auto empty = calls.snapshot();
+        CHECK(empty.active_ == 0);
+        CHECK(empty.peak_ == 2);
+        CHECK(empty.total_ == 3);
+    }
+    CHECK(first.active_ == 1);
+    CHECK(first.total_ == 1);
+    const CallMetrics restarted;
+    CHECK(restarted.snapshot().active_ == 0);
+    CHECK(restarted.snapshot().peak_ == 0);
+    CHECK(restarted.snapshot().total_ == 0);
+}
+
+TEST_CASE("Metrics owns independent call storage", "[call_metrics]") {
+    Metrics metrics("engine-test", "boot-test", std::chrono::steady_clock::now());
+    metrics.calls().session_created();
+    const Metrics& reader = metrics;
+    CHECK(reader.calls().snapshot().active_ == 1);
+    CHECK(reader.calls().snapshot().total_ == 1);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 assertions expand into control flow.
+TEST_CASE("CallMetrics supports concurrent updates and coherent reads", "[call_metrics]") {
+    constexpr int kWorkers = 4;
+    constexpr int kRounds = 1000;
+    CallMetrics calls;
+    std::barrier phase(kWorkers + 1);
+    std::atomic<bool> consistent{true};
+    std::vector<std::jthread> workers;
+    workers.reserve(kWorkers);
+    for (int worker = 0; worker < kWorkers; ++worker) {
+        workers.emplace_back([&] {
+            for (int round = 0; round < kRounds; ++round) {
+                phase.arrive_and_wait();
+                calls.session_created();
+                phase.arrive_and_wait();
+                phase.arrive_and_wait();
+                calls.session_removed();
+                phase.arrive_and_wait();
+            }
+        });
+    }
+    std::jthread reader([&] {
+        CallSnapshot previous;
+        for (int round = 0; round < kRounds; ++round) {
+            phase.arrive_and_wait();
+            for (int read = 0; read < kWorkers; ++read) {
+                const auto current = calls.snapshot();
+                if (current.peak_ < current.active_ || current.total_ < current.peak_ ||
+                    current.total_ < previous.total_ || current.peak_ < previous.peak_ || current.active_ > kWorkers) {
+                    consistent.store(false);
+                }
+                previous = current;
+            }
+            phase.arrive_and_wait();
+            const auto full = calls.snapshot();
+            if (full.active_ != kWorkers || full.peak_ != kWorkers ||
+                full.total_ != (static_cast<std::uint64_t>(round) + 1) * kWorkers) {
+                consistent.store(false);
+            }
+            phase.arrive_and_wait();
+            for (int read = 0; read < kWorkers; ++read) {
+                const auto current = calls.snapshot();
+                if (current.peak_ != kWorkers || current.active_ > current.peak_ || current.total_ != full.total_) {
+                    consistent.store(false);
+                }
+            }
+            phase.arrive_and_wait();
+        }
+    });
+    reader.join();
+    for (auto& worker : workers) {
+        worker.join();
+    }
+    CHECK(consistent.load());
+    const auto final = calls.snapshot();
+    CHECK(final.active_ == 0);
+    CHECK(final.peak_ == kWorkers);
+    CHECK(final.total_ == std::uint64_t{kWorkers} * kRounds);
 }
 
 } // namespace SbcEngine
