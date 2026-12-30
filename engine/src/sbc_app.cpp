@@ -35,7 +35,7 @@ void SbcApp::init() {
     Log::init_logging();
 
     const Settings settings = init_settings();
-    status_source_ = std::make_unique<EngineStatusSource>(settings.engine_id, init_boot_id(), routes_store_, startup);
+    metrics_ = std::make_unique<Metrics>(settings.engine_id, init_boot_id(), routes_store_, startup);
     registrar_config_.min_expires_s_ = settings.registrar.min_expires_s;
     registrar_config_.max_expires_s_ = settings.registrar.max_expires_s;
     registrar_config_.binding_sweep_interval_s_ = settings.registrar.binding_sweep_interval_s;
@@ -46,7 +46,7 @@ void SbcApp::init() {
     init_control_plane(settings);
     init_context(config);
     init_signal_handlers();
-    status_source_->set_ready(true);
+    metrics_->set_ready(true);
 }
 
 std::string SbcApp::init_boot_id() {
@@ -85,7 +85,7 @@ void SbcApp::init_control_plane(const Settings& settings) {
 
     control_plane_client_ =
         std::make_shared<ControlPlaneClient>(ioc_.get_executor(), client_config, &routes_store_, &users_store_, [this] {
-            return status_source_->snapshot();
+            return metrics_->snapshot();
         });
     router_.set_registration_sink(control_plane_client_.get());
     control_plane_client_->start();
@@ -182,7 +182,7 @@ void SbcApp::run() {
     Log::app()->info("SBC running: SIP on {}:{}", ctx_.config_.bind_ip_, ctx_.config_.sip_port_);
 
     stack_.run(); // blocks until stop()
-    status_source_->set_ready(false);
+    metrics_->set_ready(false);
 
     // Explicit call, not ~CallManager(): a destructor silently sending SIP
     // messages is a surprising side effect, not just a resource cleanup.

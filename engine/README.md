@@ -91,8 +91,14 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 
 ## Process identity and status snapshots
 
-The `metrics` library in `src/metrics` provides the engine version and status snapshot source.
-`SbcApp` owns the source; the engine and unit tests link the same static library target.
+The `metrics` library in `src/metrics` provides the engine version and the `Metrics` aggregator.
+`SbcApp` owns `Metrics`, which owns `EngineStatusSource`; `Metrics::snapshot()` is the collection
+entry point and returns the existing `Protocols::EngineStatus` payload. The engine and unit tests
+link the same static library target.
+
+The route store must outlive `Metrics`, and `Metrics` must outlive its consumers, including the
+control-plane client and its status callback. Initialize the aggregator before starting consumers
+and stop consumers before destroying it.
 
 Set the required nonempty top-level `engine_id` in `settings.toml`. Keep it stable across
 restarts and use distinct values for distinct engines. Each application lifetime gets a fresh

@@ -6,7 +6,7 @@
 
 #include "control_plane/control_plane_client.hpp"
 #include "core/settings.hpp"
-#include "metrics/engine_status_source.hpp"
+#include "metrics/metrics.hpp"
 #include "net/rtp/pjmedia_endpoint.hpp"
 #include "sip/call/call_manager.hpp"
 #include "sip/call/pj_context.hpp"
@@ -48,7 +48,7 @@ public:
     void run();
 
     // Initialize before publishing this app to concurrent status readers.
-    [[nodiscard]] Protocols::EngineStatus status_snapshot() const { return status_source_->snapshot(); }
+    [[nodiscard]] Protocols::EngineStatus status_snapshot() const { return metrics_->snapshot(); }
 
 private:
     // Loads settings.toml and sets the log level. Crashes the process on failure.
@@ -87,7 +87,7 @@ private:
     PjmediaEndpoint pjmedia_endpoint_;
     CallManager call_manager_;
     RoutesStore routes_store_;
-    std::unique_ptr<EngineStatusSource> status_source_;
+    std::unique_ptr<Metrics> metrics_;
     UsersStore users_store_;
     BindingStore binding_store_;
     // Populated from settings in init(), after router_ (and the

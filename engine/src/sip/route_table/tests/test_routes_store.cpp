@@ -8,7 +8,7 @@
 
 #include <glaze/glaze.hpp>
 
-#include "metrics/engine_status_source.hpp"
+#include "metrics/metrics.hpp"
 #include "sip/route_table/dial_pattern.hpp"
 #include "sip/route_table/routes_store.hpp"
 
@@ -445,7 +445,7 @@ TEST_CASE("RoutesStore rejects an unmatched route query", "[routes_store]") {
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 assertions expand into control flow.
-TEST_CASE("Status preserves process identity and publishes engine state", "[engine_status]") {
+TEST_CASE("Metrics aggregates process identity and engine state", "[engine_status]") {
     RoutesStore routes;
     const auto startup = std::chrono::steady_clock::time_point{};
     auto now = startup;
@@ -455,11 +455,11 @@ TEST_CASE("Status preserves process identity and publishes engine state", "[engi
     REQUIRE(next_boot.has_value());
     CHECK_FALSE(boot.value().empty());
     CHECK(boot.value() != next_boot.value());
-    EngineStatusSource status("engine-test", boot.value(), routes, startup, [&now] { return now; });
-    CHECK(status.boot_id() == boot.value());
-    CHECK(status.startup_time() == startup);
+    Metrics status("engine-test", boot.value(), routes, startup, [&now] { return now; });
+    CHECK(status.snapshot().boot_id == boot.value());
     CHECK(status.snapshot().engine_id == "engine-test");
     CHECK(status.snapshot().version == kEngineVersion);
+    CHECK(status.snapshot().version == "2");
     CHECK(status.snapshot().uptime_seconds == 0);
     CHECK(status.snapshot().state == Protocols::EngineState::Starting);
     CHECK_FALSE(status.snapshot().route_snapshot_version.has_value());
@@ -469,6 +469,9 @@ TEST_CASE("Status preserves process identity and publishes engine state", "[engi
     const auto ready = status.snapshot();
     CHECK(ready.uptime_seconds == 1);
     CHECK(ready.state == Protocols::EngineState::Ready);
+    CHECK(ready.engine_id == "engine-test");
+    CHECK(ready.boot_id == boot.value());
+    CHECK(ready.version == "2");
     REQUIRE(routes.set_snapshot(make_snapshot("default", 0, "192.0.2.1")));
     CHECK(status.snapshot().route_snapshot_version == 0);
     auto invalid = make_snapshot("default", 2, "192.0.2.2");
@@ -479,9 +482,8 @@ TEST_CASE("Status preserves process identity and publishes engine state", "[engi
     status.set_ready(false);
     CHECK(status.snapshot().state == Protocols::EngineState::Starting);
     CHECK(status.snapshot().boot_id == ready.boot_id);
-    CHECK(status.boot_id() == ready.boot_id);
-    CHECK(status.startup_time() == startup);
-    const EngineStatusSource restarted("engine-test", next_boot.value(), routes, now, [&now] { return now; });
+
+    const Metrics restarted("engine-test", next_boot.value(), routes, now, [&now] { return now; });
     CHECK(restarted.snapshot().engine_id == ready.engine_id);
     CHECK(restarted.snapshot().boot_id != ready.boot_id);
     CHECK(restarted.snapshot().uptime_seconds == 0);
