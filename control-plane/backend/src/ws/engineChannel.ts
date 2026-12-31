@@ -82,7 +82,6 @@ const inboundTaskFor = (envelope: WsEnvelope): (() => Promise<void>) | undefined
 };
 
 const handleEngineMessage = (socket: WebSocket, raw: RawData): void => {
-  if (!engineStatusStore.isCurrent(socket)) return;
   let envelope: WsEnvelope;
   try {
     envelope = JSON.parse(raw.toString()) as WsEnvelope;
@@ -116,7 +115,6 @@ const handleEngineMessage = (socket: WebSocket, raw: RawData): void => {
   // Through the same chain for every type, so a call_terminated can never
   // apply before its own call_started.
   enqueueInbound(async () => {
-    if (!engineStatusStore.isCurrent(socket)) return;
     let success = true;
     try {
       await task();
@@ -125,7 +123,7 @@ const handleEngineMessage = (socket: WebSocket, raw: RawData): void => {
       success = false;
     }
 
-    if (engineStatusStore.isCurrent(socket) && socket.readyState === WebSocket.OPEN) {
+    if (socket.readyState === WebSocket.OPEN) {
       const ack: AckDto = { type: 'ack', success };
       socket.send(JSON.stringify(ack), (err) => {
         if (err) {

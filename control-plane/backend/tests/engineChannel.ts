@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { WebSocket } from 'ws';
 import { connectFakeEngine, loadChannel, status, waitForFrame } from './helpers/engineChannel';
 
 test('status preserves call and registration ACKs over WebSocket', { timeout: 10000 }, async (t) => {
@@ -166,3 +167,100 @@ test(
     assert.equal(await next.scrape(), text);
   },
 );
+
+test('concurrent engines retain snapshots, queued events and originating ACKs', { timeout: 10000 }, async (t) => {
+  const { channel, applied, setApply } = loadChannel();
+  const first = await connectFakeEngine(t, channel);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  t.after(() => release());
+  setApply(async () => pending);
+  first.messages.length = 0;
+  first.engine.send(JSON.stringify({ type: 'call_started', call_started: {} }));
+  first.engine.send(JSON.stringify({ type: 'registration', registration: {} }));
+  await first.flush();
+  assert.deepEqual(applied, ['call_started']);
+
+  const second = new WebSocket(first.engine.url);
+  t.after(async () => {
+    if (second.readyState !== WebSocket.CLOSED) {
+      const closed = waitForFrame(second, 'close');
+      second.close();
+      await closed;
+    }
+  });
+  const messages: Record<string, unknown>[] = [];
+  second.on('message', (raw) => messages.push(JSON.parse(raw.toString())));
+  const initial = waitForFrame(second, 'message');
+  await waitForFrame(second, 'open');
+  await initial;
+  assert.deepEqual(messages, [
+    { type: 'snapshot', routes_snapshot: { routes: [] }, users_snapshot: { users: [] }, seq: 2 },
+  ]);
+  messages.length = 0;
+
+  const firstAck = waitForFrame(first.engine, 'message');
+  release();
+  await firstAck;
+  await first.flush();
+  assert.deepEqual(applied, ['call_started', 'registration']);
+  assert.deepEqual(first.messages, [
+    { type: 'ack', success: true },
+    { type: 'ack', success: true },
+  ]);
+  assert.deepEqual(messages, []);
+  first.messages.length = 0;
+  setApply(async () => {});
+
+  for (const [socket, received] of [
+    [first.engine, first.messages],
+    [second, messages],
+  ] as const) {
+    for (const type of ['call_started', 'call_updated', 'call_terminated', 'registration']) {
+      const ack = waitForFrame(socket, 'message');
+      socket.send(JSON.stringify({ type, [type]: {} }));
+      await ack;
+      assert.deepEqual(received, [{ type: 'ack', success: true }]);
+      received.length = 0;
+    }
+  }
+  assert.deepEqual(applied.slice(2), [
+    'call_started',
+    'call_updated',
+    'call_terminated',
+    'registration',
+    'call_started',
+    'call_updated',
+    'call_terminated',
+    'registration',
+  ]);
+
+  const snapshots = Promise.all([waitForFrame(first.engine, 'message'), waitForFrame(second, 'message')]);
+  channel.broadcastSnapshot();
+  await snapshots;
+  assert.deepEqual(first.messages, messages);
+  assert.deepEqual(messages, [
+    { type: 'snapshot', routes_snapshot: { routes: [] }, users_snapshot: { users: [] }, seq: 3 },
+  ]);
+  first.messages.length = 0;
+
+  const closed = waitForFrame(second, 'close');
+  second.close();
+  await closed;
+  for (const type of ['call_updated', 'registration']) {
+    const ack = waitForFrame(first.engine, 'message');
+    first.engine.send(JSON.stringify({ type, [type]: {} }));
+    await ack;
+    assert.deepEqual(first.messages, [{ type: 'ack', success: true }]);
+    first.messages.length = 0;
+  }
+  assert.deepEqual(applied.slice(-2), ['call_updated', 'registration']);
+  const snapshot = waitForFrame(first.engine, 'message');
+  channel.broadcastSnapshot();
+  await snapshot;
+  assert.deepEqual(first.messages, [
+    { type: 'snapshot', routes_snapshot: { routes: [] }, users_snapshot: { users: [] }, seq: 4 },
+  ]);
+});

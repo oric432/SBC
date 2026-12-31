@@ -118,10 +118,17 @@ A 5-second timeout would expire when the next heartbeat is due, leaving no margi
 or scheduling delays. At the 10-second boundary, a late heartbeat can still cause a brief offline
 report; the next valid heartbeat restores online status. Socket closure is reported immediately.
 Elapsed time uses a monotonic clock; `last_seen_at` is the backend UTC receive timestamp.
-Only the current socket may update connectivity or close it; superseded socket messages
+Only the current socket may update connectivity or close it; superseded socket status messages
 and close callbacks are ignored. Backend restart resets connectivity to `unknown`.
 Online means control-plane connectivity, not SIP readiness. Prometheus export remains separate;
 offline reasons and additional details are deferred.
+
+The event channel supports concurrent engine connections. Every connection receives an initial
+snapshot, and snapshot broadcasts reach all open sockets. Call and registration events from
+all connections share ordered processing; each event receives its ACK on its originating socket
+when open. Disconnecting one engine does not interrupt another engine's events or snapshots.
+Status ownership must never globally gate event reception, queued processing, or ACK delivery.
+The current-socket restriction applies only to status tracking.
 
 **Status messages must not enter the call-event ACK chain.** Valid and invalid status
 messages receive no ACK; invalid status leaves the stored payload and receive timestamp unchanged.
