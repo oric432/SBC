@@ -7,7 +7,6 @@ export function useEngineStatus() {
     isError: queryIsError,
     error: queryError,
     isFetching,
-    fulfilledTimeStamp,
   } = useGetEngineStatusQuery(undefined, {
     pollingInterval: ENGINE_STATUS_POLL_INTERVAL_MS,
     refetchOnMountOrArgChange: true,
@@ -28,25 +27,63 @@ export function useEngineStatus() {
   const error = isFetching ? lastResult.error : queryError;
   const live =
     !isError && !!data?.engines.some((engine) => engine.status === "online");
-  const [tick, setTick] = useState({
-    snapshot: data,
-    receivedAt: fulfilledTimeStamp,
-    elapsed: 0,
+  const [baselines, setBaselines] = useState({
+    snapshot: undefined as typeof data,
+    engines: new Map<
+      string,
+      {
+        bootId: string;
+        lastSeenAt: string;
+        online: boolean;
+        seconds: number;
+        startedAt: number;
+      }
+    >(),
   });
+  const [, setTick] = useState(0);
+  const now = performance.now();
+
+  if (baselines.snapshot !== data) {
+    const engines = new Map(baselines.engines);
+    for (const engineId of engines.keys()) {
+      if (
+        !data?.engines.some(
+          (engine) => engine.engine_status.engine_id === engineId,
+        )
+      ) {
+        engines.delete(engineId);
+      }
+    }
+    for (const engine of data?.engines ?? []) {
+      const status = engine.engine_status;
+      const previous = engines.get(status.engine_id);
+      const online = engine.status === "online";
+      if (
+        previous?.bootId === status.boot_id &&
+        previous.lastSeenAt === engine.last_seen_at &&
+        previous.online === online
+      )
+        continue;
+      const elapsed = previous?.online ? (now - previous.startedAt) / 1000 : 0;
+      engines.set(status.engine_id, {
+        bootId: status.boot_id,
+        lastSeenAt: engine.last_seen_at,
+        online,
+        seconds:
+          online && previous?.bootId === status.boot_id
+            ? Math.max(status.uptime_seconds, previous.seconds + elapsed)
+            : status.uptime_seconds,
+        startedAt: now,
+      });
+    }
+    setBaselines({ snapshot: data, engines });
+  }
 
   useEffect(() => {
-    const startedAt = performance.now();
-    setTick({ snapshot: data, receivedAt: fulfilledTimeStamp, elapsed: 0 });
     if (!live) return;
-    const timer = window.setInterval(() => {
-      setTick({
-        snapshot: data,
-        receivedAt: fulfilledTimeStamp,
-        elapsed: Math.floor((performance.now() - startedAt) / 1000),
-      });
-    }, 1000);
+    const timer = window.setInterval(() => setTick((tick) => tick + 1), 1000);
     return () => window.clearInterval(timer);
-  }, [data, fulfilledTimeStamp, live]);
+  }, [live]);
 
   const engines = [...(data?.engines ?? [])]
     .sort((a, b) =>
@@ -59,14 +96,11 @@ export function useEngineStatus() {
     .map((engine) => {
       const status = engine.engine_status;
       const online = !isError && engine.status === "online";
-      // A new collection or boot identity cannot inherit elapsed time from the previous snapshot.
+      const baseline = baselines.engines.get(status.engine_id);
       const seconds =
-        status.uptime_seconds +
-        (online &&
-        tick.snapshot === data &&
-        tick.receivedAt === fulfilledTimeStamp
-          ? tick.elapsed
-          : 0);
+        online && baseline
+          ? Math.floor(baseline.seconds + (now - baseline.startedAt) / 1000)
+          : status.uptime_seconds;
       const uptime = [
         [Math.floor(seconds / 86400), "d"],
         [Math.floor((seconds % 86400) / 3600), "h"],

@@ -145,8 +145,11 @@ backend error panel below the page heading; hide all engine sections and stale v
 or newly omitted metrics. A successful empty collection clears prior sections.
 
 Online uptime (starting or ready) advances every second using monotonic elapsed time and displays
-all four units (`0d 0h 20m 34s`). Each successful collection poll resets each reported baseline,
-even for identical payloads; a changed `boot_id` must never inherit another process's elapsed time.
+all four units (`0d 0h 20m 34s`). Each engine keeps its own baseline keyed by `engine_id`,
+with `boot_id` identifying the process and `last_seen_at` identifying the heartbeat.
+Repeated heartbeats preserve elapsed time. Fresh heartbeats synchronize the baseline without
+moving online uptime backward within the same boot. A changed `boot_id` resets to reported uptime.
+Other engines' updates and restarts leave that engine's timer unchanged.
 Offline engines show “Last uptime” from that engine's payload. Unmount clears timers.
 Last-seen time stays internal. The header links to Engine Details and shows online/offline counts for known engines
 (e.g. “1 engine online · 0 engines offline”), and never shows uptime.

@@ -240,7 +240,7 @@ describe("status collection API, details and persistent indicator", () => {
       },
     };
     delete response.engines[0].engine_status.route_snapshot_version;
-    second.engine_status.uptime_seconds = 105;
+    second.engine_status.uptime_seconds = 100;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(4000);
     });
@@ -369,7 +369,7 @@ describe("status collection API, details and persistent indicator", () => {
       await vi.advanceTimersByTimeAsync(4000);
     });
     await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBe(2));
-    expect(screen.getAllByText("0d 0h 20m 34s")).toHaveLength(1);
+    expect(screen.getAllByText("0d 0h 20m 39s")).toHaveLength(1);
     view.unmount();
     await poll();
     expect(fetchMock.mock.calls.length).toBe(2);
@@ -534,7 +534,7 @@ describe("status collection API, details and persistent indicator", () => {
     },
   );
 
-  it("ticks and resynchronizes identical snapshots and formats day rollover", async () => {
+  it("preserves repeated heartbeats while ticking through day rollover", async () => {
     response.engines[0].engine_status.uptime_seconds = 86399;
     mount(true);
     await label("Online");
@@ -547,8 +547,37 @@ describe("status collection API, details and persistent indicator", () => {
       await vi.advanceTimersByTimeAsync(4000);
     });
     await vi.waitFor(() =>
-      expect(screen.getByText("0d 23h 59m 59s")).toBeTruthy(),
+      expect(screen.getByText("1d 0h 0m 4s")).toBeTruthy(),
     );
+  });
+
+  it("ticks when details mount with an already cached heartbeat", async () => {
+    const header = mount();
+    await label("1 engine online · 0 engines offline");
+    header.unmount();
+    mount(true);
+    await label("Online");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(detail("Uptime")).toBe("0d 0h 20m 35s");
+  });
+
+  it("synchronizes fresh heartbeats without moving backward within a boot", async () => {
+    mount(true);
+    await label("Online");
+    await poll();
+    expect(detail("Uptime")).toBe("0d 0h 20m 39s");
+    response.engines[0].last_seen_at = "2026-12-29T10:00:05.000Z";
+    response.engines[0].engine_status.uptime_seconds = 1236;
+    await poll();
+    expect(detail("Uptime")).toBe("0d 0h 20m 44s");
+    response.engines[0].last_seen_at = "2026-12-29T10:00:10.000Z";
+    response.engines[0].engine_status.uptime_seconds = 1260;
+    await poll();
+    expect(detail("Uptime")).toBe("0d 0h 21m 0s");
+    await poll();
+    expect(detail("Uptime")).toBe("0d 0h 21m 5s");
   });
 
   it("freezes offline uptime independently and resumes after recovery", async () => {
@@ -563,11 +592,16 @@ describe("status collection API, details and persistent indicator", () => {
     });
     expect(detail("Last uptime")).toBe("0d 0h 20m 34s");
     response.engines[0].status = "online";
-    response.engines[0].engine_status.uptime_seconds = 10;
+    response.engines[0].last_seen_at = "2026-12-29T10:00:10.000Z";
+    response.engines[0].engine_status.uptime_seconds = 1244;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
     await label("Online");
-    expect(detail("Uptime")).toBe("0d 0h 0m 10s");
+    expect(detail("Uptime")).toBe("0d 0h 20m 44s");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(detail("Uptime")).toBe("0d 0h 20m 45s");
   });
 });
