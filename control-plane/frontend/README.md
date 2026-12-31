@@ -136,6 +136,9 @@ uptime, version, applied route version, active/peak/total calls, and registered 
 Use `engine_id` as the React key; never array index or `boot_id`. A process restart changes
 `boot_id` while retaining deployment identity and the section's React identity.
 Zero displays as `0`; missing metrics and route versions display `Unavailable`.
+A funnel button beside the heading toggles the engine ID search box and focuses it on open.
+Filtering is case-insensitive; closing the box preserves the query and highlights the funnel.
+Escape closes the box and returns focus to the button; Clear filter restores all engines.
 
 Each engine's connectivity and stale values are independent. Offline sections retain their own
 last reported values, label them “Stale — last reported values”, and freeze reported uptime.

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -6,6 +6,7 @@ import {
   Activity,
   Clock3,
   GitBranch,
+  Filter,
   PhoneCall,
   Radio,
   Tag,
@@ -18,6 +19,8 @@ import { useEngineStatusPresentation } from "./useEngineStatus";
 export function EngineDetailsPage() {
   const { engines, isError, error, isLoading } = useEngineStatusPresentation();
   const [engineIdFilter, setEngineIdFilter] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterButton = useRef<HTMLButtonElement>(null);
   const query = engineIdFilter.trim().toLowerCase();
   const filteredEngines = engines.filter((engine) =>
     engine.status.engine_id.toLowerCase().includes(query),
@@ -26,7 +29,7 @@ export function EngineDetailsPage() {
     <div className="space-y-6">
       <div className="flex items-center gap-3">
         <Activity className="h-5 w-5 text-primary" aria-hidden="true" />
-        <div>
+        <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-semibold tracking-tight">
             Engine Details
           </h1>
@@ -35,6 +38,28 @@ export function EngineDetailsPage() {
             5 seconds.
           </p>
         </div>
+        {!isLoading && !isError && engines.length > 0 && (
+          <Button
+            ref={filterButton}
+            variant={query ? "secondary" : "ghost"}
+            size="icon"
+            className="shrink-0"
+            aria-label="Filter by engine ID"
+            aria-expanded={filterOpen}
+            aria-controls="engine-id-filter-panel"
+            title={
+              query
+                ? `Engine ID filter: ${engineIdFilter.trim()}`
+                : "Filter by engine ID"
+            }
+            onClick={() => setFilterOpen((open) => !open)}
+          >
+            <Filter
+              aria-hidden="true"
+              className={query ? "text-primary" : undefined}
+            />
+          </Button>
+        )}
       </div>
       {isError && (
         <div
@@ -51,33 +76,49 @@ export function EngineDetailsPage() {
           No engines have reported yet.
         </p>
       )}
-      {!isLoading && !isError && engines.length > 0 && (
-        <div className="space-y-2">
-          <label htmlFor="engine-id-filter" className="text-sm font-medium">
-            Filter by engine ID
-          </label>
-          <div className="flex items-center gap-2">
-            <Input
-              id="engine-id-filter"
-              type="search"
-              placeholder="Search engine ID…"
-              value={engineIdFilter}
-              onChange={(event) => setEngineIdFilter(event.target.value)}
-              className="max-w-sm"
-            />
-            {engineIdFilter && (
-              <Button variant="outline" onClick={() => setEngineIdFilter("")}>
-                Clear filter
-              </Button>
+      {!isLoading &&
+        !isError &&
+        engines.length > 0 &&
+        (filterOpen || filteredEngines.length === 0) && (
+          <div className="space-y-2">
+            {filterOpen && (
+              <div
+                id="engine-id-filter-panel"
+                className="flex items-center gap-2"
+              >
+                <Input
+                  id="engine-id-filter"
+                  aria-label="Filter by engine ID"
+                  autoFocus
+                  type="search"
+                  placeholder="Search engine ID…"
+                  value={engineIdFilter}
+                  onChange={(event) => setEngineIdFilter(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      setFilterOpen(false);
+                      filterButton.current?.focus();
+                    }
+                  }}
+                  className="max-w-sm"
+                />
+                {engineIdFilter && (
+                  <Button
+                    variant="outline"
+                    onClick={() => setEngineIdFilter("")}
+                  >
+                    Clear filter
+                  </Button>
+                )}
+              </div>
+            )}
+            {filteredEngines.length === 0 && (
+              <p className="text-sm text-muted-foreground">
+                No engines match this engine ID.
+              </p>
             )}
           </div>
-          {filteredEngines.length === 0 && (
-            <p className="text-sm text-muted-foreground">
-              No engines match this engine ID.
-            </p>
-          )}
-        </div>
-      )}
+        )}
       {!isError &&
         filteredEngines.map((engine) => (
           <EngineSection key={engine.status.engine_id} engine={engine} />

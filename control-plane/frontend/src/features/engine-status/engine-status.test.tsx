@@ -212,9 +212,15 @@ describe("status collection API, details and persistent indicator", () => {
     await vi.waitFor(() =>
       expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(2),
     );
-    const input = screen.getByRole("searchbox", {
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Filter by engine ID" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    let input = screen.getByRole("searchbox", {
       name: "Filter by engine ID",
     });
+    expect(document.activeElement).toBe(input);
     fireEvent.change(input, { target: { value: " ENGINE-02 " } });
     expect(
       screen.queryByRole("region", { name: "Engine engine-01" }),
@@ -222,6 +228,15 @@ describe("status collection API, details and persistent indicator", () => {
     expect(
       screen.getByRole("region", { name: "Engine engine-02" }),
     ).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(toggle.getAttribute("title")).toBe("Engine ID filter: ENGINE-02");
+    expect(
+      screen.queryByRole("region", { name: "Engine engine-01" }),
+    ).toBeNull();
+    fireEvent.click(toggle);
+    input = screen.getByRole("searchbox", { name: "Filter by engine ID" });
+    expect((input as HTMLInputElement).value).toBe(" ENGINE-02 ");
     response.engines[1].engine_status.metrics!.calls_total = 99;
     await poll();
     expect(detail("Total calls")).toBe("99");
@@ -240,6 +255,10 @@ describe("status collection API, details and persistent indicator", () => {
     ).toEqual(["engine-01", "engine-02"]);
     fireEvent.change(input, { target: { value: "engine-" } });
     expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(2);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle);
   });
 
   it("replaces missing fields and resets only the restarted engine's reported baseline", async () => {
