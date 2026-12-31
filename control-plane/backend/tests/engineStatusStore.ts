@@ -22,6 +22,12 @@ const socket = (): WebSocket => {
 test('status is initially absent and has no socket owner', () => {
   const store = new EngineStatusStore();
   assert.equal(store.get(payload.engine_id), undefined);
+  const snapshot = store.snapshot(payload.engine_id);
+  assert.equal(snapshot.status, 'unknown');
+  if (snapshot.status === 'unknown') {
+    const missing: null = snapshot.engine_status;
+    assert.equal(missing, null);
+  }
   assert.equal(store.isOwnedBy(payload.engine_id, socket()), false);
 });
 
@@ -346,8 +352,14 @@ test('collection snapshots are sorted, retain offline engines and own all return
   store.set({ ...payload, metrics }, first);
   store.disconnect(second);
   const expected = store.snapshots();
+  for (const snapshot of expected) {
+    const engineId: string = snapshot.engine_status.engine_id;
+    const receivedAt: string = snapshot.last_seen_at;
+    assert.ok(engineId);
+    assert.equal(receivedAt, store.get(engineId)!.received_at);
+  }
   assert.deepEqual(
-    expected.map((record) => record.engine_status!.engine_id),
+    expected.map((record) => record.engine_status.engine_id),
     ['engine-01', 'engine-02'],
   );
   assert.deepEqual(
@@ -355,8 +367,8 @@ test('collection snapshots are sorted, retain offline engines and own all return
     ['online', 'offline'],
   );
   const read = store.snapshots();
-  read[0].engine_status!.metrics!.calls_total = 999;
-  read[0].engine_status!.engine_id = 'changed';
+  read[0].engine_status.metrics!.calls_total = 999;
+  read[0].engine_status.engine_id = 'changed';
   read[1].last_seen_at = 'changed';
   read.reverse();
   read.pop();

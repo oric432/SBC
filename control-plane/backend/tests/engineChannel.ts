@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
+import type { EngineConnectivitySnapshot } from '../src/ws/engineStatusStore';
 import { connectFakeEngine, loadChannel, status, waitForFrame } from './helpers/engineChannel';
 
 test('status preserves call and registration ACKs over WebSocket', { timeout: 10000 }, async (t) => {
@@ -103,7 +104,7 @@ test(
   'Prometheus absolute snapshots, types, zeros, resets, timeout, closure and recovery',
   { timeout: 10000 },
   async (t) => {
-    const { channel, advance } = loadChannel();
+    const { channel, store, advance } = loadChannel();
     const first = await connectFakeEngine(t, channel);
     assert.doesNotMatch(await first.scrape(), /sbc_engine_/);
     assert.doesNotMatch(await first.scrape(), /sbc_engine_last_received_timestamp_seconds/);
@@ -139,7 +140,15 @@ test(
     advance(9999);
     assert.equal(await first.scrape(), text);
     advance(1);
+    const offlineSnapshot = store.snapshots()[0];
+    const receivedAt: string = offlineSnapshot.last_seen_at;
+    assert.equal(offlineSnapshot.engine_status.engine_id, status.engine_id);
     const offline = await first.scrape();
+    assert.ok(
+      offline.includes(
+        `sbc_engine_last_received_timestamp_seconds{engine_id="${status.engine_id}"} ${Date.parse(receivedAt) / 1000}\n`,
+      ),
+    );
     assert.match(offline, /sbc_engine_connected\{engine_id="channel-engine"\} 0/);
     assert.match(offline, /sbc_engine_last_received_timestamp_seconds/);
     assert.doesNotMatch(
@@ -298,7 +307,7 @@ test(
     const expected = {
       success: true,
       data: {
-        engines: [earlier, later].map((engine_status) => ({
+        engines: [earlier, later].map<EngineConnectivitySnapshot>((engine_status) => ({
           status: 'online',
           last_seen_at: '2026-12-29T10:00:00.000Z',
           engine_status,
@@ -310,7 +319,7 @@ test(
     read.data.engines[0].engine_status.metrics.calls_total = 999;
     read.data.engines.pop();
     const snapshots = store.snapshots();
-    snapshots[0].engine_status!.metrics!.calls_total = 999;
+    snapshots[0].engine_status.metrics!.calls_total = 999;
     assert.deepEqual(await first.endpoint(), expected);
     const closed = waitForFrame(first.engine, 'close');
     first.engine.close();

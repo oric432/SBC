@@ -7,6 +7,34 @@ export interface EngineStatusRecord {
   received_at: string;
 }
 
+export interface EngineConnectivity {
+  status: 'online' | 'offline';
+  last_seen_at: string;
+}
+
+export interface UnknownEngineConnectivity {
+  status: 'unknown';
+  last_seen_at: null;
+}
+
+export type EngineConnectivityLookup = EngineConnectivity | UnknownEngineConnectivity;
+
+export interface EngineConnectivitySnapshot extends EngineConnectivity {
+  engine_status: EngineStatus;
+}
+
+export interface UnknownEngineSnapshot extends UnknownEngineConnectivity {
+  engine_status: null;
+}
+
+export type EngineSnapshotLookup = EngineConnectivitySnapshot | UnknownEngineSnapshot;
+
+interface EngineStatusEntry {
+  record: EngineStatusRecord;
+  receivedMonotonic: number;
+  socket: WebSocket;
+}
+
 const copyStatus = (status: EngineStatus): EngineStatus => ({
   ...status,
   ...(status.metrics === undefined ? {} : { metrics: { ...status.metrics } }),
@@ -14,7 +42,7 @@ const copyStatus = (status: EngineStatus): EngineStatus => ({
 
 // Process-local state for a single backend instance. Socket references never leave the store.
 export class EngineStatusStore {
-  #records = new Map<string, { record: EngineStatusRecord; receivedMonotonic: number; socket: WebSocket }>();
+  #records = new Map<string, EngineStatusEntry>();
   #identities = new WeakMap<WebSocket, string>();
   #disconnected = new WeakSet<WebSocket>();
 
@@ -28,29 +56,31 @@ export class EngineStatusStore {
     this.#disconnected.delete(socket);
   }
 
-  snapshot(engineId: string): {
-    status: 'unknown' | 'online' | 'offline';
-    last_seen_at: string | null;
-    engine_status: EngineStatus | null;
-  } {
+  snapshot(engineId: string): EngineSnapshotLookup {
     const entry = this.#records.get(engineId);
-    return { ...this.connectivity(engineId), engine_status: entry ? copyStatus(entry.record.status) : null };
+    return entry ? this.snapshotEntry(entry) : { status: 'unknown', last_seen_at: null, engine_status: null };
   }
 
-  snapshots() {
-    return [...this.#records.keys()].sort().map((engineId) => this.snapshot(engineId));
+  snapshots(): EngineConnectivitySnapshot[] {
+    return [...this.#records.entries()]
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+      .map(([, entry]) => this.snapshotEntry(entry));
+  }
+
+  private snapshotEntry(entry: EngineStatusEntry): EngineConnectivitySnapshot {
+    return { ...this.entryConnectivity(entry), engine_status: copyStatus(entry.record.status) };
   }
 
   disconnect(socket: WebSocket): void {
     this.#disconnected.add(socket);
   }
 
-  connectivity(engineId: string): {
-    status: 'unknown' | 'online' | 'offline';
-    last_seen_at: string | null;
-  } {
+  connectivity(engineId: string): EngineConnectivityLookup {
     const entry = this.#records.get(engineId);
-    if (!entry) return { status: 'unknown', last_seen_at: null };
+    return entry ? this.entryConnectivity(entry) : { status: 'unknown', last_seen_at: null };
+  }
+
+  private entryConnectivity(entry: EngineStatusEntry): EngineConnectivity {
     const online =
       !this.#disconnected.has(entry.socket) &&
       entry.socket.readyState === WebSocket.OPEN &&

@@ -17,7 +17,6 @@ export const exposeMetrics: RequestHandler = async (_req, res) => {
   };
   for (const snapshot of snapshots) {
     const status = snapshot.engine_status;
-    if (!status) continue;
     const labels = { engine_id: status.engine_id };
     gauge(
       'sbc_engine_connected',
@@ -25,14 +24,12 @@ export const exposeMetrics: RequestHandler = async (_req, res) => {
       Number(snapshot.status === 'online'),
       labels,
     );
-    if (snapshot.last_seen_at !== null) {
-      gauge(
-        'sbc_engine_last_received_timestamp_seconds',
-        'Backend receive time of the latest valid heartbeat in Unix seconds.',
-        Date.parse(snapshot.last_seen_at) / 1000,
-        labels,
-      );
-    }
+    gauge(
+      'sbc_engine_last_received_timestamp_seconds',
+      'Backend receive time of the latest valid heartbeat in Unix seconds.',
+      Date.parse(snapshot.last_seen_at) / 1000,
+      labels,
+    );
     if (snapshot.status === 'online') {
       gauge('sbc_engine_uptime_seconds', 'Latest reported process uptime in seconds.', status.uptime_seconds, labels);
       gauge('sbc_engine_info', 'Engine version information.', 1, { ...labels, version: status.version });
