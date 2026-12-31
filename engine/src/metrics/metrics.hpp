@@ -1,5 +1,7 @@
 #pragma once
 
+#include "protocols/control_plane_ws.hpp"
+
 #include "call_metrics.hpp"
 #include "engine_status_source.hpp"
 #include "routing_metrics.hpp"

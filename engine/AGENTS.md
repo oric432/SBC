@@ -180,7 +180,13 @@ All BindingStore access, including counting, belongs exclusively to the SIP thre
 
 ## Complete status aggregation
 
-`Metrics::snapshot()` returns owned engine, routing, call, and registration values.
+`EngineStatusSource::snapshot()` returns an owned internal `EngineSnapshot` containing
+engine ID, boot ID, version, uptime, and boolean readiness, with no WebSocket DTO dependency.
+`RoutingMetrics::snapshot()`, `CallMetrics::snapshot()`, and `RegistrationMetrics::snapshot()`
+return owned `RoutingSnapshot`, `CallSnapshot`, and `RegistrationSnapshot` values respectively.
+All component snapshot structs are internal and independent of the WebSocket status DTO. `Metrics::snapshot()` collects these owned
+engine, routing, call, and registration snapshots and constructs one complete
+`Protocols::EngineStatus`, mapping readiness to protocol state and aggregating business metrics.
 Uptime uses the fixed startup time and existing steady clock. Call counts are copied
 under one lock, routing status under its separate lock, and readiness and the published
 registration count are atomic. Reads are brief and locks are never nested. Each component

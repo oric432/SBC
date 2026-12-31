@@ -2,13 +2,21 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <string>
 
-#include "protocols/control_plane_ws.hpp"
 #include "core/utils/error.hpp"
 
 namespace SbcEngine {
+
+struct EngineSnapshot {
+    std::string engine_id_;
+    std::string boot_id_;
+    std::string version_;
+    std::uint64_t uptime_seconds_{};
+    bool ready_{};
+};
 
 Result<std::string> create_boot_id();
 
@@ -25,7 +33,7 @@ public:
     [[nodiscard]] std::chrono::steady_clock::time_point startup_time() const;
 
     void set_ready(bool ready);
-    [[nodiscard]] Protocols::EngineStatus snapshot() const;
+    [[nodiscard]] EngineSnapshot snapshot() const;
 
 private:
     std::string engine_id_;

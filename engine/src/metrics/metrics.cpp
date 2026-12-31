@@ -18,16 +18,25 @@ void Metrics::set_ready(bool ready) {
 }
 
 Protocols::EngineStatus Metrics::snapshot() const {
-    auto status = status_source_.snapshot();
-    status.route_snapshot_version = routing_.snapshot().route_snapshot_version_;
+    const auto engine = status_source_.snapshot();
+    const auto routing = routing_.snapshot();
     const auto calls = calls_.snapshot();
-    status.metrics = Protocols::EngineBusinessMetrics{
-        .calls_active = calls.active_,
-        .calls_peak = calls.peak_,
-        .calls_total = calls.total_,
-        .registered_users = registrations_.snapshot().registered_users_,
+    const auto registrations = registrations_.snapshot();
+    return {
+        .engine_id = engine.engine_id_,
+        .boot_id = engine.boot_id_,
+        .version = engine.version_,
+        .uptime_seconds = engine.uptime_seconds_,
+        .state = engine.ready_ ? Protocols::EngineState::Ready : Protocols::EngineState::Starting,
+        .route_snapshot_version = routing.route_snapshot_version_,
+        .metrics =
+            Protocols::EngineBusinessMetrics{
+                .calls_active = calls.active_,
+                .calls_peak = calls.peak_,
+                .calls_total = calls.total_,
+                .registered_users = registrations.registered_users_,
+            },
     };
-    return status;
 }
 
 Result<std::string> Metrics::serialize_status() const {

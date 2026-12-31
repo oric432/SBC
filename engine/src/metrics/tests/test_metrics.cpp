@@ -15,7 +15,7 @@
 namespace SbcEngine {
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 assertions expand into control flow.
-TEST_CASE("Metrics aggregates process identity and engine state", "[engine_status]") {
+TEST_CASE("EngineStatusSource snapshots process identity and readiness", "[engine_status]") {
     const auto startup = std::chrono::steady_clock::time_point{};
     auto now = startup;
     const auto boot = create_boot_id();
@@ -24,46 +24,36 @@ TEST_CASE("Metrics aggregates process identity and engine state", "[engine_statu
     REQUIRE(next_boot.has_value());
     CHECK_FALSE(boot.value().empty());
     CHECK(boot.value() != next_boot.value());
-    Metrics status("engine-test", boot.value(), startup, [&now] { return now; });
-    CHECK(status.snapshot().boot_id == boot.value());
-    CHECK(status.snapshot().engine_id == "engine-test");
-    CHECK(status.snapshot().version == kEngineVersion);
-    CHECK(status.snapshot().version == "2");
-    CHECK(status.snapshot().uptime_seconds == 0);
-    CHECK(status.snapshot().state == Protocols::EngineState::Starting);
-    CHECK_FALSE(status.snapshot().route_snapshot_version.has_value());
+    EngineStatusSource status("engine-test", boot.value(), startup, [&now] { return now; });
+    CHECK(status.snapshot().boot_id_ == boot.value());
+    CHECK(status.snapshot().engine_id_ == "engine-test");
+    CHECK(status.snapshot().version_ == kEngineVersion);
+    CHECK(status.snapshot().version_ == "2");
+    CHECK(status.snapshot().uptime_seconds_ == 0);
+    CHECK_FALSE(status.snapshot().ready_);
+    CHECK(status.boot_id() == boot.value());
+    CHECK(status.startup_time() == startup);
     constexpr std::chrono::milliseconds kElapsed{1999};
     now += kElapsed;
     status.set_ready(true);
     const auto ready = status.snapshot();
-    CHECK(ready.uptime_seconds == 1);
-    CHECK(ready.state == Protocols::EngineState::Ready);
-    CHECK(ready.engine_id == "engine-test");
-    CHECK(ready.boot_id == boot.value());
-    CHECK(ready.version == "2");
-    CHECK_FALSE(status.snapshot().route_snapshot_version.has_value());
-    status.routing().publish_applied_version(0);
-    CHECK(status.snapshot().route_snapshot_version == 0);
-    const auto serialized = glz::write_json(status.snapshot());
-    REQUIRE(serialized);
-    CHECK(
-        *serialized ==
-        "{\"engine_id\":\"engine-test\",\"boot_id\":\"" + boot.value() +
-            "\",\"version\":\"2\",\"uptime_seconds\":1,\"state\":\"ready\",\"route_snapshot_version\":0,\"metrics\":{"
-            "\"calls_active\":0,\"calls_peak\":0,\"calls_total\":0,\"registered_users\":0}}");
-    CHECK(status.snapshot().route_snapshot_version == 0);
+    CHECK(ready.uptime_seconds_ == 1);
+    CHECK(ready.ready_);
+    CHECK(ready.engine_id_ == "engine-test");
+    CHECK(ready.boot_id_ == boot.value());
+    CHECK(ready.version_ == "2");
     status.set_ready(false);
-    CHECK(status.snapshot().state == Protocols::EngineState::Starting);
-    CHECK(status.snapshot().boot_id == ready.boot_id);
+    CHECK_FALSE(status.snapshot().ready_);
+    CHECK(status.snapshot().boot_id_ == ready.boot_id_);
 
-    const Metrics restarted("engine-test", next_boot.value(), now, [&now] { return now; });
-    CHECK(restarted.snapshot().engine_id == ready.engine_id);
-    CHECK(restarted.snapshot().boot_id != ready.boot_id);
-    CHECK(restarted.snapshot().uptime_seconds == 0);
-    CHECK(restarted.snapshot().state == Protocols::EngineState::Starting);
-    CHECK_FALSE(restarted.snapshot().route_snapshot_version.has_value());
-    CHECK(status.snapshot().route_snapshot_version == 0);
-    CHECK_FALSE(ready.route_snapshot_version.has_value());
+    CHECK(ready.ready_);
+    CHECK(ready.uptime_seconds_ == 1);
+
+    const EngineStatusSource restarted("engine-test", next_boot.value(), now, [&now] { return now; });
+    CHECK(restarted.snapshot().engine_id_ == ready.engine_id_);
+    CHECK(restarted.snapshot().boot_id_ != ready.boot_id_);
+    CHECK(restarted.snapshot().uptime_seconds_ == 0);
+    CHECK_FALSE(restarted.snapshot().ready_);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 assertions expand into control flow.
@@ -107,6 +97,33 @@ TEST_CASE("CallMetrics retains coherent lifetime counts", "[call_metrics]") {
     CHECK(restarted.snapshot().active_ == 0);
     CHECK(restarted.snapshot().peak_ == 0);
     CHECK(restarted.snapshot().total_ == 0);
+}
+
+TEST_CASE("RoutingMetrics returns owned snapshots of the applied version", "[routing_metrics]") {
+    constexpr std::int64_t kRouteVersion = 7;
+    RoutingMetrics routing;
+    const RoutingSnapshot initial = routing.snapshot();
+    CHECK_FALSE(initial.route_snapshot_version_.has_value());
+    routing.publish_applied_version(0);
+    const RoutingSnapshot first = routing.snapshot();
+    CHECK(first.route_snapshot_version_ == 0);
+    routing.publish_applied_version(kRouteVersion);
+    CHECK(routing.snapshot().route_snapshot_version_ == kRouteVersion);
+    CHECK(first.route_snapshot_version_ == 0);
+    CHECK_FALSE(initial.route_snapshot_version_.has_value());
+}
+
+TEST_CASE("RegistrationMetrics returns owned snapshots of the published count", "[registration_metrics]") {
+    RegistrationMetrics registrations;
+    const RegistrationSnapshot initial = registrations.snapshot();
+    CHECK(initial.registered_users_ == 0);
+    registrations.publish_registered_users(3);
+    const RegistrationSnapshot published = registrations.snapshot();
+    CHECK(published.registered_users_ == 3);
+    registrations.publish_registered_users(0);
+    CHECK(registrations.snapshot().registered_users_ == 0);
+    CHECK(published.registered_users_ == 3);
+    CHECK(initial.registered_users_ == 0);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 assertions expand into control flow.
@@ -153,6 +170,13 @@ TEST_CASE("Metrics aggregates independent owned component snapshots", "[engine_s
     CHECK(complete_metrics.calls_peak == 2);
     CHECK(complete_metrics.calls_total == 2);
     CHECK(complete_metrics.registered_users == 3);
+    const auto serialized = metrics.serialize_status();
+    REQUIRE(serialized.has_value());
+    CHECK(
+        *serialized ==
+        "{\"type\":\"engine_status\",\"engine_status\":{\"engine_id\":\"engine\",\"boot_id\":\"boot\","
+        "\"version\":\"2\",\"uptime_seconds\":2,\"state\":\"ready\",\"route_snapshot_version\":7,\"metrics\":{"
+        "\"calls_active\":2,\"calls_peak\":2,\"calls_total\":2,\"registered_users\":3}}}");
 
     metrics.calls().session_removed();
     metrics.calls().session_removed();

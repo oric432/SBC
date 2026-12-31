@@ -7,7 +7,7 @@ void RoutingMetrics::publish_applied_version(std::int64_t version) {
     status_.route_snapshot_version_ = version;
 }
 
-RoutingStatus RoutingMetrics::snapshot() const {
+RoutingSnapshot RoutingMetrics::snapshot() const {
     const std::scoped_lock lock(mutex_);
     return status_;
 }

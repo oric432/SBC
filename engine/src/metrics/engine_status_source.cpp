@@ -6,6 +6,8 @@
 #include <string_view>
 #include <utility>
 
+#include "core/engine_version.hpp"
+
 namespace SbcEngine {
 
 Result<std::string> create_boot_id() {
@@ -48,13 +50,14 @@ void EngineStatusSource::set_ready(bool ready) {
     ready_.store(ready);
 }
 
-Protocols::EngineStatus EngineStatusSource::snapshot() const {
+EngineSnapshot EngineStatusSource::snapshot() const {
     const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now_() - startup_).count();
     return {
-        .engine_id = engine_id_,
-        .boot_id = boot_id_,
-        .uptime_seconds = static_cast<std::uint64_t>(std::max(elapsed, decltype(elapsed){0})),
-        .state = ready_.load() ? Protocols::EngineState::Ready : Protocols::EngineState::Starting,
+        .engine_id_ = engine_id_,
+        .boot_id_ = boot_id_,
+        .version_ = std::string{kEngineVersion},
+        .uptime_seconds_ = static_cast<std::uint64_t>(std::max(elapsed, decltype(elapsed){0})),
+        .ready_ = ready_.load(),
     };
 }
 

@@ -6,7 +6,7 @@
 
 namespace SbcEngine {
 
-struct RoutingStatus {
+struct RoutingSnapshot {
     std::optional<std::int64_t> route_snapshot_version_;
 };
 
@@ -15,11 +15,11 @@ class RoutingMetrics {
 public:
     void publish_applied_version(std::int64_t version);
 
-    [[nodiscard]] RoutingStatus snapshot() const;
+    [[nodiscard]] RoutingSnapshot snapshot() const;
 
 private:
     mutable std::mutex mutex_;
-    RoutingStatus status_;
+    RoutingSnapshot status_;
 };
 
 } // namespace SbcEngine
