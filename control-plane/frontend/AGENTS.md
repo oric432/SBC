@@ -109,11 +109,14 @@ Online uptime (starting or ready) advances every second using monotonic elapsed 
 all four units (`0d 0h 20m 34s`). Each successful collection poll resets each reported baseline,
 even for identical payloads; a changed `boot_id` must never inherit another process's elapsed time.
 Offline engines show “Last uptime” from that engine's payload. Unmount clears timers.
-Last-seen time stays internal. The header always shows online/offline counts, including one known engine and zero engines
+Last-seen time stays internal. The header links to Engine Details and shows online/offline counts for known engines
 (e.g. “1 engine online · 0 engines offline”), and never shows uptime.
-No engines uses a gray dot and neutral text. All online uses green text and dot.
+An empty collection shows “No engines reported” with a gray dot and neutral text. All online uses green text and dot.
 Mixed connectivity uses green online text, red offline text, and an amber dot.
 All offline uses red text and dot. Loading/error states show “Status unavailable” with a gray dot.
+An engine outage requires a successful backend response reporting offline engines. Backend failure
+means connectivity is unavailable; pending retries retain that state until a successful response,
+without briefly presenting cached engines as healthy.
 The header and page share the RTK Query collection cache and five-second polling.
 
 From `control-plane/frontend`, run `npm install`, then `npm test` for mocked API/component tests,

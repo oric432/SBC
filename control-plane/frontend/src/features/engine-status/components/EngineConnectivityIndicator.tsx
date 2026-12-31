@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useEngineStatus } from "../useEngineStatus";
 import { getApiErrorMessage } from "@/lib/api";
 
@@ -28,10 +29,11 @@ export function EngineConnectivityIndicator() {
       : green;
 
   return (
-    <section
+    <Link
+      to="/engine-details"
       aria-label="Engine connectivity"
       title={isError ? getApiErrorMessage(error) : undefined}
-      className="flex shrink-0 flex-col gap-0.5 rounded-lg border border-border/70 bg-muted/30 px-3 py-1.5 text-xs sm:flex-row sm:items-center sm:gap-3 sm:rounded-full"
+      className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 flex shrink-0 flex-col gap-0.5 rounded-lg border border-border/70 bg-muted/30 px-3 py-1.5 text-xs sm:flex-row sm:items-center sm:gap-3 sm:rounded-full"
     >
       <div
         role="status"
@@ -40,6 +42,8 @@ export function EngineConnectivityIndicator() {
         <span aria-hidden="true" className={`h-2 w-2 rounded-full ${dot}`} />
         {unavailable ? (
           <span className="text-muted-foreground">Status unavailable</span>
+        ) : engines.length === 0 ? (
+          <span className="text-muted-foreground">No engines reported</span>
         ) : (
           <span>
             <span className={onlineText}>
@@ -52,6 +56,6 @@ export function EngineConnectivityIndicator() {
           </span>
         )}
       </div>
-    </section>
+    </Link>
   );
 }

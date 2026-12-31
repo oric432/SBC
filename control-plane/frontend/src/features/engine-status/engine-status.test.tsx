@@ -1,3 +1,4 @@
+import { MemoryRouter } from "react-router-dom";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { EngineDetailsPage } from "./EngineDetailsPage";
 import { Provider } from "react-redux";
@@ -76,9 +77,11 @@ afterEach(() => {
 });
 const mount = (details = false) =>
   render(
-    <Provider store={store}>
-      {details ? <EngineDetailsPage /> : <EngineConnectivityIndicator />}
-    </Provider>,
+    <MemoryRouter>
+      <Provider store={store}>
+        {details ? <EngineDetailsPage /> : <EngineConnectivityIndicator />}
+      </Provider>
+    </MemoryRouter>,
   );
 const label = async (text: string) => {
   await vi.waitFor(() =>
@@ -344,10 +347,12 @@ describe("status collection API, details and persistent indicator", () => {
 
   it("shares one polling cache between header counts and page uptime, then stops on unmount", async () => {
     const view = render(
-      <Provider store={store}>
-        <EngineConnectivityIndicator />
-        <EngineDetailsPage />
-      </Provider>,
+      <MemoryRouter>
+        <Provider store={store}>
+          <EngineConnectivityIndicator />
+          <EngineDetailsPage />
+        </Provider>
+      </MemoryRouter>,
     );
     await vi.waitFor(() =>
       expect(
@@ -392,7 +397,9 @@ describe("status collection API, details and persistent indicator", () => {
       mount();
       await vi.waitFor(() =>
         expect(screen.getByRole("status").textContent).toBe(
-          `${count} ${count === 1 ? "engine" : "engines"} online · 0 engines offline`,
+          count === 0
+            ? "No engines reported"
+            : `${count} ${count === 1 ? "engine" : "engines"} online · 0 engines offline`,
         ),
       );
       expect(screen.queryByText(/uptime/i)).toBeNull();
@@ -403,7 +410,9 @@ describe("status collection API, details and persistent indicator", () => {
       await poll();
       await vi.waitFor(() =>
         expect(screen.getByRole("status").textContent).toBe(
-          `0 engines online · ${count} ${count === 1 ? "engine" : "engines"} offline`,
+          count === 0
+            ? "No engines reported"
+            : `0 engines online · ${count} ${count === 1 ? "engine" : "engines"} offline`,
         ),
       );
       failure = "http";
@@ -457,11 +466,17 @@ describe("status collection API, details and persistent indicator", () => {
       mount();
       const onlineLabel = `${onlineCount} ${onlineCount === 1 ? "engine" : "engines"} online`;
       const offlineLabel = `${offlineCount} ${offlineCount === 1 ? "engine" : "engines"} offline`;
-      await vi.waitFor(() =>
-        expect(screen.getByText(onlineLabel)).toBeTruthy(),
-      );
-      expect(screen.getByText(onlineLabel).className).toContain(onlineColor);
-      expect(screen.getByText(offlineLabel).className).toContain(offlineColor);
+      if (onlineCount + offlineCount === 0) {
+        await label("No engines reported");
+      } else {
+        await vi.waitFor(() =>
+          expect(screen.getByText(onlineLabel)).toBeTruthy(),
+        );
+        expect(screen.getByText(onlineLabel).className).toContain(onlineColor);
+        expect(screen.getByText(offlineLabel).className).toContain(
+          offlineColor,
+        );
+      }
       expect(
         screen.getByRole("status").querySelector('[aria-hidden="true"]')
           ?.className,
@@ -473,6 +488,49 @@ describe("status collection API, details and persistent indicator", () => {
         screen.getByRole("status").querySelector('[aria-hidden="true"]')
           ?.className,
       ).toContain("bg-gray-400");
+    },
+  );
+
+  it.each(["http", "network"] as const)(
+    "keeps the header unavailable during a pending %s retry and links to details",
+    async (kind) => {
+      mount();
+      await label("1 engine online · 0 engines offline");
+      expect(
+        screen
+          .getByRole("link", { name: "Engine connectivity" })
+          .getAttribute("href"),
+      ).toBe("/engine-details");
+      failure = kind;
+      await poll();
+      await label("Status unavailable");
+      let finishRequest!: (value: Response) => void;
+      fetchMock.mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            finishRequest = resolve;
+          }),
+      );
+      await poll();
+      expect(
+        engineStatusApi.endpoints.getEngineStatus.select()(store.getState())
+          .status,
+      ).toBe("pending");
+      await label("Status unavailable");
+      expect(screen.queryByText("1 engine online")).toBeNull();
+      expect(
+        screen.getByRole("status").querySelector('[aria-hidden="true"]')
+          ?.className,
+      ).toContain("bg-gray-400");
+      await act(async () => {
+        finishRequest(
+          new Response(JSON.stringify({ success: true, data: response }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      });
+      await label("1 engine online · 0 engines offline");
     },
   );
 
