@@ -53,7 +53,9 @@ beforeEach(() => {
         class extends NativeRequest {
             constructor(input: RequestInfo | URL, init?: RequestInit) {
                 super(
-                    typeof input === "string" ? new URL(input, "http://localhost").href : input,
+                    typeof input === "string"
+                        ? new URL(input, "http://localhost").href
+                        : input,
                     // Mock fetch never consumes signals; jsdom signals are incompatible with Node Request.
                     { ...init, signal: undefined },
                 );
@@ -69,11 +71,21 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 const mount = (details = false) =>
-    render(<Provider store={store}>{details ? <EngineDetailsPage /> : <EngineConnectivityIndicator />}</Provider>);
+    render(
+        <Provider store={store}>
+            {details ? <EngineDetailsPage /> : <EngineConnectivityIndicator />}
+        </Provider>,
+    );
 const label = async (text: string) => {
-    await vi.waitFor(() => expect(screen.getByRole("status").textContent).toBe(text));
+    await vi.waitFor(() =>
+        expect(screen.getByRole("status").textContent).toBe(text),
+    );
+    expect(screen.getByRole("status").className).toContain(
+        text === "Online" ? "text-emerald-700" : "text-red-700",
+    );
 };
-const detail = (name: string) => screen.getByText(name).nextElementSibling?.textContent;
+const detail = (name: string) =>
+    screen.getByText(name).nextElementSibling?.textContent;
 const poll = async () => {
     await act(async () => {
         await vi.advanceTimersByTimeAsync(5000);
@@ -81,10 +93,57 @@ const poll = async () => {
 };
 
 describe("status API and persistent indicator", () => {
+    it.each([false, true])(
+        "keeps failed status stable during retry (details: %s)",
+        async (details) => {
+            mount(details);
+            await label("Online");
+            failure = "http";
+            await poll();
+            await label("Offline");
+
+            let finishRequest!: (response: Response) => void;
+            fetchMock.mockImplementationOnce(
+                () =>
+                    new Promise<Response>((resolve) => {
+                        finishRequest = resolve;
+                    }),
+            );
+            await poll();
+            expect(
+                engineStatusApi.endpoints.getEngineStatus.select()(
+                    store.getState(),
+                ).status,
+            ).toBe("pending");
+            await label("Offline");
+            expect(
+                details
+                    ? screen.getByText("Backend unavailable")
+                    : screen.getByTitle("Backend unavailable"),
+            ).toBeTruthy();
+            expect(screen.getByText(/Last uptime/)).toBeTruthy();
+            if (details) expect(screen.getByText(/Stale/)).toBeTruthy();
+
+            await act(async () => {
+                finishRequest(
+                    new Response(
+                        JSON.stringify({ success: true, data: online }),
+                        {
+                            status: 200,
+                            headers: { "Content-Type": "application/json" },
+                        },
+                    ),
+                );
+            });
+            await label("Online");
+            expect(screen.queryByTitle("Backend unavailable")).toBeNull();
+        },
+    );
+
     it("loads, unwraps the API envelope and displays metric details", async () => {
         mount(true);
-        expect(screen.getByRole("status").textContent).toBe("Status unavailable");
-        await label("Engine online");
+        expect(screen.getByRole("status").textContent).toBe("Offline");
+        await label("Online");
         expect(fetchMock.mock.calls.length).toBe(1);
         const request = (fetchMock.mock.calls as unknown as [Request][])[0][0];
         expect(request.url).toBe("http://localhost/api/engine/status");
@@ -99,7 +158,10 @@ describe("status API and persistent indicator", () => {
         expect(screen.queryByText(/Stale/)).toBeNull();
         expect(screen.queryByText(/last seen/i)).toBeNull();
         expect(screen.queryByText(online.last_seen_at!)).toBeNull();
-        expect(engineStatusApi.endpoints.getEngineStatus.select()(store.getState()).data).toEqual(online);
+        expect(
+            engineStatusApi.endpoints.getEngineStatus.select()(store.getState())
+                .data,
+        ).toEqual(online);
     });
 
     it("distinguishes zero metrics from unavailable values", async () => {
@@ -110,15 +172,28 @@ describe("status API and persistent indicator", () => {
             registered_users: 0,
         };
         mount(true);
-        await label("Engine online");
-        for (const name of ["Active calls", "Peak calls", "Total calls", "Registered users", "Applied route version"]) {
+        await label("Online");
+        for (const name of [
+            "Active calls",
+            "Peak calls",
+            "Total calls",
+            "Registered users",
+            "Applied route version",
+        ]) {
             expect(detail(name)).toBe("0");
         }
         delete response.engine_status!.metrics;
         delete response.engine_status!.route_snapshot_version;
         await poll();
-        await vi.waitFor(() => expect(detail("Active calls")).toBe("Unavailable"));
-        for (const name of ["Peak calls", "Total calls", "Registered users", "Applied route version"]) {
+        await vi.waitFor(() =>
+            expect(detail("Active calls")).toBe("Unavailable"),
+        );
+        for (const name of [
+            "Peak calls",
+            "Total calls",
+            "Registered users",
+            "Applied route version",
+        ]) {
             expect(detail(name)).toBe("Unavailable");
         }
     });
@@ -127,12 +202,14 @@ describe("status API and persistent indicator", () => {
         "labels retained details stale during %s and replaces them after restart",
         async (state) => {
             mount(true);
-            await label("Engine online");
+            await label("Online");
             if (state === "offline") response.status = "offline";
             else failure = "http";
             await poll();
-            await label(state === "offline" ? "Engine offline" : "Status unavailable");
-            expect(screen.getByText("Stale — last reported values")).toBeTruthy();
+            await label("Offline");
+            expect(
+                screen.getByText("Stale — last reported values"),
+            ).toBeTruthy();
             expect(detail("Total calls")).toBe("12");
             expect(detail("Applied route version")).toBe("0");
             response = {
@@ -152,14 +229,22 @@ describe("status API and persistent indicator", () => {
             delete response.engine_status!.route_snapshot_version;
             failure = undefined;
             await poll();
-            await label("Engine online");
+            await label("Online");
             expect(screen.queryByText(/Stale/)).toBeNull();
             expect(detail("Total calls")).toBe("0");
             expect(detail("Applied route version")).toBe("Unavailable");
-            response = { status: "unknown", last_seen_at: null, engine_status: null };
+            response = {
+                status: "unknown",
+                last_seen_at: null,
+                engine_status: null,
+            };
             await poll();
-            await label("Status unavailable");
-            expect(within(screen.getByLabelText("Engine metric details")).getAllByText("Unavailable")).toHaveLength(7);
+            await label("Offline");
+            expect(
+                within(
+                    screen.getByLabelText("Engine metric details"),
+                ).getAllByText("Unavailable"),
+            ).toHaveLength(7);
             expect(screen.queryByText(/Stale/)).toBeNull();
         },
     );
@@ -171,7 +256,9 @@ describe("status API and persistent indicator", () => {
                 <EngineDetailsPage />
             </Provider>,
         );
-        await vi.waitFor(() => expect(screen.getAllByText("Engine online")).toHaveLength(2));
+        await vi.waitFor(() =>
+            expect(screen.getAllByText("Online")).toHaveLength(2),
+        );
         expect(fetchMock.mock.calls.length).toBe(1);
         await act(async () => {
             await vi.advanceTimersByTimeAsync(1000);
@@ -189,7 +276,7 @@ describe("status API and persistent indicator", () => {
 
     it("keeps metric details out of the compact header", async () => {
         mount();
-        await label("Engine online");
+        await label("Online");
         expect(screen.queryByText("Active calls")).toBeNull();
         expect(screen.queryByText("Engine details")).toBeNull();
     });
@@ -202,26 +289,30 @@ describe("status API and persistent indicator", () => {
         };
         delete response.engine_status.route_snapshot_version;
         mount();
-        await label("Engine starting");
+        await label("Online");
         expect(screen.getByText("0d 0h 0m 0s")).toBeTruthy();
         response = online;
         await poll();
-        await label("Engine online");
+        await label("Online");
     });
 
     it("simulates online → offline → recovery through five-second polls", async () => {
         mount();
-        await label("Engine online");
+        await label("Online");
         response = { ...online, status: "offline" };
         await poll();
-        await label("Engine offline");
+        await label("Offline");
         expect(screen.getByText(/Last uptime/)).toBeTruthy();
         response = {
             ...online,
-            engine_status: { ...heartbeat, boot_id: "restarted", uptime_seconds: 1 },
+            engine_status: {
+                ...heartbeat,
+                boot_id: "restarted",
+                uptime_seconds: 1,
+            },
         };
         await poll();
-        await label("Engine online");
+        await label("Online");
         expect(screen.getByText("0d 0h 0m 1s")).toBeTruthy();
     });
 
@@ -229,11 +320,13 @@ describe("status API and persistent indicator", () => {
         "reports %s backend failure despite cached online data, then recovers",
         async (kind) => {
             mount();
-            await label("Engine online");
+            await label("Online");
             failure = kind;
             await poll();
-            await label("Status unavailable");
-            expect(screen.queryByText("Engine offline")).toBeNull();
+            await label("Offline");
+            expect(screen.getByRole("status").className).toContain(
+                "text-red-700",
+            );
             expect(screen.getByText(/Last uptime/)).toBeTruthy();
             expect(
                 screen.getByTitle(
@@ -244,46 +337,63 @@ describe("status API and persistent indicator", () => {
             ).toBeTruthy();
             failure = undefined;
             await poll();
-            await label("Engine online");
+            await label("Online");
         },
     );
 
-    it("shows unavailable for unknown status and a subsequent backend failure", async () => {
-        response = { status: "unknown", last_seen_at: null, engine_status: null };
+    it("shows offline for unknown status and a subsequent backend failure", async () => {
+        response = {
+            status: "unknown",
+            last_seen_at: null,
+            engine_status: null,
+        };
         mount();
         await vi.waitFor(() =>
-            expect(engineStatusApi.endpoints.getEngineStatus.select()(store.getState()).isSuccess).toBe(true),
+            expect(
+                engineStatusApi.endpoints.getEngineStatus.select()(
+                    store.getState(),
+                ).isSuccess,
+            ).toBe(true),
         );
-        await label("Status unavailable");
+        await label("Offline");
         expect(screen.queryByText(/Uptime/)).toBeNull();
         failure = "http";
         await poll();
-        await label("Status unavailable");
+        await label("Offline");
         expect(screen.getByTitle("Backend unavailable")).toBeTruthy();
     });
 
-    it.each(["http", "network"] as const)("shows unavailable when the first request fails with %s", async (kind) => {
-        failure = kind;
-        mount();
-        await vi.waitFor(() =>
-            expect(engineStatusApi.endpoints.getEngineStatus.select()(store.getState()).isError).toBe(true),
-        );
-        await label("Status unavailable");
-        expect(screen.queryByText("Engine offline")).toBeNull();
-        expect(screen.queryByText(/Version 2/)).toBeNull();
-        expect(screen.queryByText(/Uptime/)).toBeNull();
-    });
+    it.each(["http", "network"] as const)(
+        "shows offline when the first request fails with %s",
+        async (kind) => {
+            failure = kind;
+            mount();
+            await vi.waitFor(() =>
+                expect(
+                    engineStatusApi.endpoints.getEngineStatus.select()(
+                        store.getState(),
+                    ).isError,
+                ).toBe(true),
+            );
+            await label("Offline");
+            expect(screen.getByRole("status").className).toContain(
+                "text-red-700",
+            );
+            expect(screen.queryByText(/Version 2/)).toBeNull();
+            expect(screen.queryByText(/Uptime/)).toBeNull();
+        },
+    );
 
     it("formats uptime across days, hours, minutes, and seconds", async () => {
         response.engine_status!.uptime_seconds = 93784;
         mount();
-        await label("Engine online");
+        await label("Online");
         expect(screen.getByText("1d 2h 3m 4s")).toBeTruthy();
     });
 
     it("ticks each second and resynchronizes even when the snapshot is unchanged", async () => {
         mount();
-        await label("Engine online");
+        await label("Online");
         await act(async () => {
             await vi.advanceTimersByTimeAsync(1000);
         });
@@ -295,7 +405,9 @@ describe("status API and persistent indicator", () => {
         await act(async () => {
             await vi.advanceTimersByTimeAsync(1000);
         });
-        await vi.waitFor(() => expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy());
+        await vi.waitFor(() =>
+            expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy(),
+        );
         await act(async () => {
             await vi.advanceTimersByTimeAsync(1000);
         });
@@ -305,7 +417,7 @@ describe("status API and persistent indicator", () => {
     it("rolls over seconds, minutes, hours and days", async () => {
         response.engine_status!.uptime_seconds = 86399;
         mount();
-        await label("Engine online");
+        await label("Online");
         expect(screen.getByText("0d 23h 59m 59s")).toBeTruthy();
         await act(async () => {
             await vi.advanceTimersByTimeAsync(1000);
@@ -317,11 +429,12 @@ describe("status API and persistent indicator", () => {
         "freezes last reported uptime during %s and resumes after recovery",
         async (state) => {
             mount();
-            await label("Engine online");
-            if (state === "offline") response = { ...online, status: "offline" };
+            await label("Online");
+            if (state === "offline")
+                response = { ...online, status: "offline" };
             else failure = "http";
             await poll();
-            await label(state === "offline" ? "Engine offline" : "Status unavailable");
+            await label("Offline");
             expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy();
             await act(async () => {
                 await vi.advanceTimersByTimeAsync(2000);
@@ -339,7 +452,7 @@ describe("status API and persistent indicator", () => {
             await act(async () => {
                 await vi.advanceTimersByTimeAsync(3000);
             });
-            await label("Engine online");
+            await label("Online");
             expect(screen.getByText("0d 0h 0m 10s")).toBeTruthy();
             await act(async () => {
                 await vi.advanceTimersByTimeAsync(1000);
@@ -350,7 +463,7 @@ describe("status API and persistent indicator", () => {
 
     it("stops polling when unmounted", async () => {
         const view = mount();
-        await label("Engine online");
+        await label("Online");
         view.unmount();
         const count = fetchMock.mock.calls.length;
         await poll();
