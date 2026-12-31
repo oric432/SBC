@@ -2911,7 +2911,9 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
 
 @pytest.mark.requires_stub
 @pytest.mark.parametrize(
-    ("sbc_engine", "routes_stub_server"), [({}, None)], indirect=True, scope="function", ids=["fresh-start"]
+    ("sbc_engine", "routes_stub_server"),
+    # None would reuse the session stub and its previous engine's status history.
+    [({}, "fresh-start")], indirect=True, scope="function", ids=["fresh-start"]
 )
 def test_b2bua_status_transitions_from_starting_to_ready(
     sbc_engine, routes_stub_server, ports, render_register, run_sipp_register
@@ -2933,7 +2935,13 @@ def test_b2bua_status_transitions_from_starting_to_ready(
     ):
         call = _start_raw_call(caller, callee, confirm=True)
         try:
-            ready = routes_stub_server.wait_for_statuses(2)[1]
+            status_start = len(routes_stub_server.statuses())
+            ready = routes_stub_server.wait_for_status(
+                lambda status: status["state"] == "ready"
+                and status["metrics"]["calls_active"] == 1
+                and status["metrics"]["registered_users"] == 1,
+                after=status_start,
+            )
             assert ready["state"] == "ready"
             assert ready["route_snapshot_version"] == 1
             assert ready["metrics"] == {
@@ -3009,7 +3017,7 @@ def test_b2bua_periodic_status_preserves_call_events(
 @pytest.mark.requires_stub
 @pytest.mark.parametrize(
     "sbc_engine", [{"registrar": {"min_expires_s": 1, "binding_sweep_interval_s": 0}}],
-    indirect=True, scope="function",
+    indirect=True, scope="function", ids=["expiry-without-binding-sweep"],
 )
 def test_b2bua_status_tracks_registration(
     sbc_engine, routes_stub_server, render_scenario, run_sipp_register, registered_user
