@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ENGINE_STATUS_POLL_INTERVAL_MS, useGetEngineStatusQuery } from "./api";
-import type { EngineConnectivity } from "./types";
+import type { EngineConnectivity, EnginePresentation } from "./types";
 
 interface EngineUptimeBaseline {
   readonly bootId: string;
@@ -98,7 +98,7 @@ export function useEngineStatusPresentation() {
     return () => window.clearInterval(timer);
   }, [live]);
 
-  const engines = [...(data?.engines ?? [])]
+  const engines: EnginePresentation[] = [...(data?.engines ?? [])]
     .sort((a, b) =>
       a.engine_status.engine_id < b.engine_status.engine_id
         ? -1
@@ -106,7 +106,7 @@ export function useEngineStatusPresentation() {
           ? 1
           : 0,
     )
-    .map((engine) => {
+    .map((engine): EnginePresentation => {
       const status = engine.engine_status;
       const online = !isError && engine.status === "online";
       const baseline = baselines.engines.get(status.engine_id);

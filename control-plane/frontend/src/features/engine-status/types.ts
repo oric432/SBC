@@ -25,3 +25,15 @@ export interface EngineConnectivity {
 export interface EngineStatusCollection {
   engines: EngineConnectivity[];
 }
+
+export interface EnginePresentation {
+  status: EngineStatus;
+  stale: boolean;
+  label: "Status unavailable" | "Online" | "Offline";
+  appearance: {
+    dot: string;
+    text: string;
+  };
+  uptime: string;
+  uptimeLabel: "Uptime" | "Last uptime";
+}
