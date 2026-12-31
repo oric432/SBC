@@ -5,522 +5,511 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { store } from "@/store/store";
 import { engineStatusApi } from "./api";
 import { EngineConnectivityIndicator } from "./components/EngineConnectivityIndicator";
-import type { EngineConnectivity, EngineStatus } from "./types";
+import type {
+  EngineConnectivity,
+  EngineStatus,
+  EngineStatusCollection,
+} from "./types";
 
 const heartbeat: EngineStatus = {
-    engine_id: "engine-01",
-    boot_id: "boot-01",
-    version: "2",
-    uptime_seconds: 1234,
-    state: "ready",
-    route_snapshot_version: 0,
-    metrics: {
-        calls_active: 2,
-        calls_peak: 5,
-        calls_total: 12,
-        registered_users: 3,
-    },
+  engine_id: "engine-01",
+  boot_id: "boot-01",
+  version: "2",
+  uptime_seconds: 1234,
+  state: "ready",
+  route_snapshot_version: 0,
+  metrics: {
+    calls_active: 2,
+    calls_peak: 5,
+    calls_total: 12,
+    registered_users: 3,
+  },
 };
 const online: EngineConnectivity = {
-    status: "online",
-    last_seen_at: "2026-12-29T10:00:00.000Z",
-    engine_status: heartbeat,
+  status: "online",
+  last_seen_at: "2026-12-29T10:00:00.000Z",
+  engine_status: heartbeat,
 };
 const NativeRequest = globalThis.Request;
-let response: EngineConnectivity;
+let response: EngineStatusCollection;
 let failure: "http" | "network" | undefined;
 const fetchMock = vi.fn(async () => {
-    if (failure === "network") throw new TypeError("Failed to fetch");
-    return new Response(
-        JSON.stringify(
-            failure === "http"
-                ? { success: false, error: { message: "Backend unavailable" } }
-                : { success: true, data: response },
-        ),
-        {
-            status: failure ? 503 : 200,
-            headers: { "Content-Type": "application/json" },
-        },
-    );
+  if (failure === "network") throw new TypeError("Failed to fetch");
+  return new Response(
+    JSON.stringify(
+      failure === "http"
+        ? { success: false, error: { message: "Backend unavailable" } }
+        : { success: true, data: response },
+    ),
+    {
+      status: failure ? 503 : 200,
+      headers: { "Content-Type": "application/json" },
+    },
+  );
 });
 
 beforeEach(() => {
-    vi.useFakeTimers();
-    response = structuredClone(online);
-    failure = undefined;
-    vi.stubGlobal(
-        "Request",
-        class extends NativeRequest {
-            constructor(input: RequestInfo | URL, init?: RequestInit) {
-                super(
-                    typeof input === "string"
-                        ? new URL(input, "http://localhost").href
-                        : input,
-                    // Mock fetch never consumes signals; jsdom signals are incompatible with Node Request.
-                    { ...init, signal: undefined },
-                );
-            }
-        },
-    );
-    vi.stubGlobal("fetch", fetchMock);
+  vi.useFakeTimers();
+  response = { engines: [structuredClone(online)] };
+  failure = undefined;
+  vi.stubGlobal(
+    "Request",
+    class extends NativeRequest {
+      constructor(input: RequestInfo | URL, init?: RequestInit) {
+        super(
+          typeof input === "string"
+            ? new URL(input, "http://localhost").href
+            : input,
+          // Mock fetch never consumes signals; jsdom signals are incompatible with Node Request.
+          { ...init, signal: undefined },
+        );
+      }
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => {
-    cleanup();
-    store.dispatch(engineStatusApi.util.resetApiState());
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
+  cleanup();
+  store.dispatch(engineStatusApi.util.resetApiState());
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 const mount = (details = false) =>
-    render(
-        <Provider store={store}>
-            {details ? <EngineDetailsPage /> : <EngineConnectivityIndicator />}
-        </Provider>,
-    );
+  render(
+    <Provider store={store}>
+      {details ? <EngineDetailsPage /> : <EngineConnectivityIndicator />}
+    </Provider>,
+  );
 const label = async (text: string) => {
-    await vi.waitFor(() =>
-        expect(screen.getByRole("status").textContent).toBe(text),
-    );
+  await vi.waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe(text),
+  );
+  if (text === "Online" || text === "Offline") {
     expect(screen.getByRole("status").className).toContain(
-        text === "Online" ? "text-emerald-700" : "text-red-700",
+      text === "Online" ? "text-emerald-700" : "text-red-700",
     );
+  }
 };
 const detail = (name: string) =>
-    screen.getByText(name).nextElementSibling?.textContent;
+  screen.getByText(name).nextElementSibling?.textContent;
 const poll = async () => {
-    await act(async () => {
-        await vi.advanceTimersByTimeAsync(5000);
-    });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
 };
 
-describe("status API and persistent indicator", () => {
-    it.each([false, true])(
-        "keeps failed status stable during retry (details: %s)",
-        async (details) => {
-            mount(details);
-            await label("Online");
-            failure = "http";
-            await poll();
-            if (details) {
-                expect(screen.getByRole("alert").textContent).toBe(
-                    "Backend unavailable",
-                );
-                expect(
-                    screen.queryByLabelText("Engine metric details"),
-                ).toBeNull();
-            } else await label("Offline");
+describe("status collection API, details and persistent indicator", () => {
+  it("unwraps the collection envelope and displays every field", async () => {
+    mount(true);
+    expect(screen.getByText("Loading engine status…")).toBeTruthy();
+    await label("Online");
+    expect(fetchMock.mock.calls.length).toBe(1);
+    const request = (fetchMock.mock.calls as unknown as [Request][])[0][0];
+    expect(request.url).toBe("http://localhost/api/engine/status");
+    expect(request.method).toBe("GET");
+    expect(screen.getByRole("heading", { name: "engine-01" })).toBeTruthy();
+    expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy();
+    for (const [name, value] of Object.entries({
+      "Active calls": "2",
+      "Peak calls": "5",
+      "Total calls": "12",
+      "Registered users": "3",
+      Version: "2",
+      "Applied route version": "0",
+    }))
+      expect(detail(name)).toBe(value);
+    expect(screen.queryByText(/Stale/)).toBeNull();
+    expect(screen.queryByText(/last seen/i)).toBeNull();
+    expect(
+      engineStatusApi.endpoints.getEngineStatus.select()(store.getState()).data,
+    ).toEqual(response);
+  });
 
-            let finishRequest!: (response: Response) => void;
-            fetchMock.mockImplementationOnce(
-                () =>
-                    new Promise<Response>((resolve) => {
-                        finishRequest = resolve;
-                    }),
-            );
-            await poll();
-            expect(
-                engineStatusApi.endpoints.getEngineStatus.select()(
-                    store.getState(),
-                ).status,
-            ).toBe("pending");
-            if (!details) await label("Offline");
-            expect(
-                details
-                    ? screen.getByText("Backend unavailable")
-                    : screen.getByTitle("Backend unavailable"),
-            ).toBeTruthy();
-            if (details) {
-                expect(
-                    screen.queryByLabelText("Engine metric details"),
-                ).toBeNull();
-                expect(screen.queryByText(/Stale/)).toBeNull();
-            } else expect(screen.getByText(/Last uptime/)).toBeTruthy();
-
-            await act(async () => {
-                finishRequest(
-                    new Response(
-                        JSON.stringify({ success: true, data: online }),
-                        {
-                            status: 200,
-                            headers: { "Content-Type": "application/json" },
-                        },
-                    ),
-                );
-            });
-            await label("Online");
-            expect(screen.queryByTitle("Backend unavailable")).toBeNull();
-        },
+  it("renders mixed connectivity, independent metrics, zeros and unavailable values in stable order", async () => {
+    const second = structuredClone(online);
+    second.engine_status.engine_id = "engine-02";
+    second.status = "offline";
+    second.engine_status.uptime_seconds = 90;
+    delete second.engine_status.metrics;
+    delete second.engine_status.route_snapshot_version;
+    response.engines[0].engine_status.metrics = {
+      calls_active: 0,
+      calls_peak: 0,
+      calls_total: 0,
+      registered_users: 0,
+    };
+    response.engines.unshift(second);
+    mount(true);
+    await vi.waitFor(() =>
+      expect(
+        screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+      ).toEqual(["engine-01", "engine-02"]),
     );
-
-    it.each([false, true])(
-        "uses standard connection error panel (cached details: %s)",
-        async (cached) => {
-            if (!cached) failure = "network";
-            const view = mount(true);
-            if (cached) {
-                await label("Online");
-                failure = "network";
-                await poll();
-            }
-            await vi.waitFor(() =>
-                expect(screen.getByRole("alert").textContent).toBe(
-                    "Failed to establish HTTP connection to control plane backend",
-                ),
-            );
-            expect(screen.getByRole("alert").className).toContain(
-                "border-dashed",
-            );
-            expect(screen.getByRole("alert").className).toContain(
-                "text-destructive",
-            );
-            expect(screen.queryByLabelText("Engine metric details")).toBeNull();
-            expect(screen.queryByText(/Stale/)).toBeNull();
-            const markup = view.container.innerHTML;
-            await poll();
-            expect(view.container.innerHTML).toBe(markup);
-            failure = undefined;
-            await poll();
-            await label("Online");
-            expect(screen.queryByRole("alert")).toBeNull();
-            expect(detail("Total calls")).toBe("12");
-        },
-    );
-
-    it("loads, unwraps the API envelope and displays metric details", async () => {
-        mount(true);
-        expect(screen.getByRole("status").textContent).toBe("Offline");
-        await label("Online");
-        expect(fetchMock.mock.calls.length).toBe(1);
-        const request = (fetchMock.mock.calls as unknown as [Request][])[0][0];
-        expect(request.url).toBe("http://localhost/api/engine/status");
-        expect(request.method).toBe("GET");
-        expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy();
-        expect(detail("Active calls")).toBe("2");
-        expect(detail("Peak calls")).toBe("5");
-        expect(detail("Total calls")).toBe("12");
-        expect(detail("Registered users")).toBe("3");
-        expect(detail("Version")).toBe("2");
-        expect(detail("Applied route version")).toBe("0");
-        expect(screen.queryByText(/Stale/)).toBeNull();
-        expect(screen.queryByText(/last seen/i)).toBeNull();
-        expect(screen.queryByText(online.last_seen_at!)).toBeNull();
-        expect(
-            engineStatusApi.endpoints.getEngineStatus.select()(store.getState())
-                .data,
-        ).toEqual(online);
+    const firstSection = screen.getByRole("region", {
+      name: "Engine engine-01",
     });
+    const secondSection = screen.getByRole("region", {
+      name: "Engine engine-02",
+    });
+    expect(within(firstSection).getByRole("status").textContent).toBe("Online");
+    expect(within(secondSection).getByRole("status").textContent).toBe(
+      "Offline",
+    );
+    expect(within(firstSection).queryByText(/Stale/)).toBeNull();
+    expect(
+      within(secondSection).getByText("Stale — last reported values"),
+    ).toBeTruthy();
+    for (const name of [
+      "Active calls",
+      "Peak calls",
+      "Total calls",
+      "Registered users",
+      "Applied route version",
+    ]) {
+      expect(
+        within(firstSection).getByText(name).nextElementSibling?.textContent,
+      ).toBe("0");
+      expect(
+        within(secondSection).getByText(name).nextElementSibling?.textContent,
+      ).toBe("Unavailable");
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(within(firstSection).getByText("0d 0h 20m 35s")).toBeTruthy();
+    expect(within(secondSection).getByText("0d 0h 1m 30s")).toBeTruthy();
+    response.engines.reverse();
+    await poll();
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+    ).toEqual(["engine-01", "engine-02"]);
+    expect(screen.getByRole("region", { name: "Engine engine-01" })).toBe(
+      firstSection,
+    );
+    expect(screen.getByRole("region", { name: "Engine engine-02" })).toBe(
+      secondSection,
+    );
+  });
 
-    it("distinguishes zero metrics from unavailable values", async () => {
-        response.engine_status!.metrics = {
-            calls_active: 0,
-            calls_peak: 0,
-            calls_total: 0,
-            registered_users: 0,
-        };
-        mount(true);
-        await label("Online");
-        for (const name of [
-            "Active calls",
-            "Peak calls",
-            "Total calls",
-            "Registered users",
-            "Applied route version",
-        ]) {
-            expect(detail(name)).toBe("0");
-        }
-        delete response.engine_status!.metrics;
-        delete response.engine_status!.route_snapshot_version;
-        await poll();
-        await vi.waitFor(() =>
-            expect(detail("Active calls")).toBe("Unavailable"),
+  it("replaces missing fields and resets only the restarted engine's reported baseline", async () => {
+    const second = structuredClone(online);
+    second.engine_status = {
+      ...second.engine_status,
+      engine_id: "engine-02",
+      boot_id: "boot-02",
+      uptime_seconds: 100,
+      metrics: {
+        calls_active: 7,
+        calls_peak: 8,
+        calls_total: 50,
+        registered_users: 6,
+      },
+    };
+    response.engines.push(second);
+    mount(true);
+    await vi.waitFor(() =>
+      expect(screen.getAllByText("Online")).toHaveLength(2),
+    );
+    const firstSection = screen.getByRole("region", {
+      name: "Engine engine-01",
+    });
+    const secondSection = screen.getByRole("region", {
+      name: "Engine engine-02",
+    });
+    expect(
+      within(secondSection).getByText("Total calls").nextElementSibling
+        ?.textContent,
+    ).toBe("50");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(within(secondSection).getByText("0d 0h 1m 41s")).toBeTruthy();
+    response.engines[0].engine_status = {
+      ...heartbeat,
+      boot_id: "new-boot",
+      uptime_seconds: 0,
+      state: "starting",
+      metrics: {
+        calls_active: 0,
+        calls_peak: 0,
+        calls_total: 0,
+        registered_users: 0,
+      },
+    };
+    delete response.engines[0].engine_status.route_snapshot_version;
+    second.engine_status.uptime_seconds = 105;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    await vi.waitFor(() =>
+      expect(within(firstSection).getByText("0d 0h 0m 0s")).toBeTruthy(),
+    );
+    expect(within(secondSection).getByText("0d 0h 1m 45s")).toBeTruthy();
+    expect(
+      within(firstSection).getByText("Total calls").nextElementSibling
+        ?.textContent,
+    ).toBe("0");
+    expect(
+      within(firstSection).getByText("Applied route version").nextElementSibling
+        ?.textContent,
+    ).toBe("Unavailable");
+    expect(
+      within(secondSection).getByText("Total calls").nextElementSibling
+        ?.textContent,
+    ).toBe("50");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(within(firstSection).getByText("0d 0h 0m 1s")).toBeTruthy();
+    expect(within(secondSection).getByText("0d 0h 1m 46s")).toBeTruthy();
+  });
+
+  it("shows an empty state initially and clears details after backend restart", async () => {
+    response = { engines: [] };
+    mount(true);
+    await vi.waitFor(() =>
+      expect(screen.getByText("No engines have reported yet.")).toBeTruthy(),
+    );
+    expect(screen.queryByLabelText("Engine metric details")).toBeNull();
+    response = { engines: [structuredClone(online)] };
+    await poll();
+    await label("Online");
+    response = { engines: [] };
+    await poll();
+    expect(screen.getByText("No engines have reported yet.")).toBeTruthy();
+    expect(screen.queryByText("engine-01")).toBeNull();
+  });
+
+  it.each(["http", "network"] as const)(
+    "shows only the error panel during %s failure and pending retry",
+    async (kind) => {
+      mount(true);
+      await label("Online");
+      failure = kind;
+      await poll();
+      await vi.waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+      expect(screen.queryByLabelText("Engine metric details")).toBeNull();
+      expect(screen.queryByRole("heading", { name: "engine-01" })).toBeNull();
+      expect(screen.getByRole("alert").textContent).toBe(
+        kind === "http"
+          ? "Backend unavailable"
+          : "Failed to establish HTTP connection to control plane backend",
+      );
+      expect(screen.getByRole("alert").className).toContain("border-dashed");
+      expect(screen.queryByText(/Stale/)).toBeNull();
+      expect(screen.queryByText("Total calls")).toBeNull();
+      expect(screen.queryByText("Last uptime")).toBeNull();
+      let finishRequest!: (value: Response) => void;
+      fetchMock.mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            finishRequest = resolve;
+          }),
+      );
+      await poll();
+      expect(
+        engineStatusApi.endpoints.getEngineStatus.select()(store.getState())
+          .status,
+      ).toBe("pending");
+      await vi.waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+      expect(screen.queryByLabelText("Engine metric details")).toBeNull();
+      expect(screen.queryByRole("heading", { name: "engine-01" })).toBeNull();
+      expect(screen.queryByText("Total calls")).toBeNull();
+      expect(screen.queryByText("Last uptime")).toBeNull();
+      await act(async () => {
+        finishRequest(
+          new Response(JSON.stringify({ success: true, data: response }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
         );
-        for (const name of [
-            "Peak calls",
-            "Total calls",
-            "Registered users",
-            "Applied route version",
-        ]) {
-            expect(detail(name)).toBe("Unavailable");
-        }
-    });
+      });
+      await label("Online");
+      expect(detail("Total calls")).toBe("12");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByText(/Stale/)).toBeNull();
+    },
+  );
 
-    it.each(["offline", "error"] as const)(
-        "labels retained details stale during %s and replaces them after restart",
-        async (state) => {
-            mount(true);
-            await label("Online");
-            if (state === "offline") response.status = "offline";
-            else failure = "http";
-            await poll();
-            if (state === "error") {
-                expect(screen.getByRole("alert").textContent).toBe(
-                    "Backend unavailable",
-                );
-                expect(
-                    screen.queryByLabelText("Engine metric details"),
-                ).toBeNull();
-            } else {
-                await label("Offline");
-                expect(
-                    screen.getByText("Stale — last reported values"),
-                ).toBeTruthy();
-                expect(detail("Total calls")).toBe("12");
-                expect(detail("Applied route version")).toBe("0");
-            }
-            response = {
-                ...online,
-                engine_status: {
-                    ...heartbeat,
-                    boot_id: "new-boot",
-                    uptime_seconds: 0,
-                    metrics: {
-                        calls_active: 0,
-                        calls_peak: 0,
-                        calls_total: 0,
-                        registered_users: 0,
-                    },
-                },
-            };
-            delete response.engine_status!.route_snapshot_version;
-            failure = undefined;
-            await poll();
-            await label("Online");
-            expect(screen.queryByText(/Stale/)).toBeNull();
-            expect(detail("Total calls")).toBe("0");
-            expect(detail("Applied route version")).toBe("Unavailable");
-            response = {
-                status: "unknown",
-                last_seen_at: null,
-                engine_status: null,
-            };
-            await poll();
-            await label("Offline");
-            expect(
-                within(
-                    screen.getByLabelText("Engine metric details"),
-                ).getAllByText("Unavailable"),
-            ).toHaveLength(7);
-            expect(screen.queryByText(/Stale/)).toBeNull();
-        },
+  it.each(["http", "network"] as const)(
+    "shows unavailable without inventing offline engines on initial %s failure",
+    async (kind) => {
+      failure = kind;
+      mount(true);
+      await vi.waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+      expect(screen.queryByLabelText("Engine metric details")).toBeNull();
+      expect(screen.queryByText("No engines have reported yet.")).toBeNull();
+    },
+  );
+
+  it("shares one polling cache between header counts and page uptime, then stops on unmount", async () => {
+    const view = render(
+      <Provider store={store}>
+        <EngineConnectivityIndicator />
+        <EngineDetailsPage />
+      </Provider>,
     );
-
-    it("shares polling and synchronized uptime between header and page", async () => {
-        const view = render(
-            <Provider store={store}>
-                <EngineConnectivityIndicator />
-                <EngineDetailsPage />
-            </Provider>,
-        );
-        await vi.waitFor(() =>
-            expect(screen.getAllByText("Online")).toHaveLength(2),
-        );
-        expect(fetchMock.mock.calls.length).toBe(1);
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(1000);
-        });
-        expect(screen.getAllByText("0d 0h 20m 35s")).toHaveLength(2);
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(4000);
-        });
-        await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBe(2));
-        expect(screen.getAllByText("0d 0h 20m 34s")).toHaveLength(2);
-        view.unmount();
-        await poll();
-        expect(fetchMock.mock.calls.length).toBe(2);
-    });
-
-    it("keeps metric details out of the compact header", async () => {
-        mount();
-        await label("Online");
-        expect(screen.queryByText("Active calls")).toBeNull();
-        expect(screen.queryByText("Engine details")).toBeNull();
-    });
-
-    it("shows starting with zero uptime before becoming ready", async () => {
-        response.engine_status = {
-            ...heartbeat,
-            state: "starting",
-            uptime_seconds: 0,
-        };
-        delete response.engine_status.route_snapshot_version;
-        mount();
-        await label("Online");
-        expect(screen.getByText("0d 0h 0m 0s")).toBeTruthy();
-        response = online;
-        await poll();
-        await label("Online");
-    });
-
-    it("simulates online → offline → recovery through five-second polls", async () => {
-        mount();
-        await label("Online");
-        response = { ...online, status: "offline" };
-        await poll();
-        await label("Offline");
-        expect(screen.getByText(/Last uptime/)).toBeTruthy();
-        response = {
-            ...online,
-            engine_status: {
-                ...heartbeat,
-                boot_id: "restarted",
-                uptime_seconds: 1,
-            },
-        };
-        await poll();
-        await label("Online");
-        expect(screen.getByText("0d 0h 0m 1s")).toBeTruthy();
-    });
-
-    it.each(["http", "network"] as const)(
-        "reports %s backend failure despite cached online data, then recovers",
-        async (kind) => {
-            mount();
-            await label("Online");
-            failure = kind;
-            await poll();
-            await label("Offline");
-            expect(screen.getByRole("status").className).toContain(
-                "text-red-700",
-            );
-            expect(screen.getByText(/Last uptime/)).toBeTruthy();
-            expect(
-                screen.getByTitle(
-                    kind === "http"
-                        ? "Backend unavailable"
-                        : "Failed to establish HTTP connection to control plane backend",
-                ),
-            ).toBeTruthy();
-            failure = undefined;
-            await poll();
-            await label("Online");
-        },
+    await vi.waitFor(() =>
+      expect(
+        within(screen.getByLabelText("Engine connectivity")).getByRole("status")
+          .textContent,
+      ).toBe("1 engine online · 0 engines offline"),
     );
-
-    it("shows offline for unknown status and a subsequent backend failure", async () => {
-        response = {
-            status: "unknown",
-            last_seen_at: null,
-            engine_status: null,
-        };
-        mount();
-        await vi.waitFor(() =>
-            expect(
-                engineStatusApi.endpoints.getEngineStatus.select()(
-                    store.getState(),
-                ).isSuccess,
-            ).toBe(true),
-        );
-        await label("Offline");
-        expect(screen.queryByText(/Uptime/)).toBeNull();
-        failure = "http";
-        await poll();
-        await label("Offline");
-        expect(screen.getByTitle("Backend unavailable")).toBeTruthy();
+    expect(fetchMock.mock.calls.length).toBe(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
     });
+    expect(screen.getAllByText("0d 0h 20m 35s")).toHaveLength(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBe(2));
+    expect(screen.getAllByText("0d 0h 20m 34s")).toHaveLength(1);
+    view.unmount();
+    await poll();
+    expect(fetchMock.mock.calls.length).toBe(2);
+  });
 
-    it.each(["http", "network"] as const)(
-        "shows offline when the first request fails with %s",
-        async (kind) => {
-            failure = kind;
-            mount();
-            await vi.waitFor(() =>
-                expect(
-                    engineStatusApi.endpoints.getEngineStatus.select()(
-                        store.getState(),
-                    ).isError,
-                ).toBe(true),
-            );
-            await label("Offline");
-            expect(screen.getByRole("status").className).toContain(
-                "text-red-700",
-            );
-            expect(screen.queryByText(/Version 2/)).toBeNull();
-            expect(screen.queryByText(/Uptime/)).toBeNull();
-        },
+  it("summarizes multiple engines in the compact header without selecting an arbitrary uptime", async () => {
+    response.engines.push({
+      ...structuredClone(online),
+      status: "offline",
+      engine_status: { ...heartbeat, engine_id: "engine-02" },
+    });
+    mount();
+    await label("1 engine online · 1 engine offline");
+    expect(screen.queryByText(/Uptime/)).toBeNull();
+    expect(screen.queryByText("Active calls")).toBeNull();
+  });
+
+  it.each([0, 1, 3])(
+    "shows counts without uptime for %s known engines",
+    async (count) => {
+      response.engines = Array.from({ length: count }, (_, index) => ({
+        ...structuredClone(online),
+        engine_status: { ...heartbeat, engine_id: `engine-${index}` },
+      }));
+      mount();
+      await vi.waitFor(() =>
+        expect(screen.getByRole("status").textContent).toBe(
+          `${count} ${count === 1 ? "engine" : "engines"} online · 0 engines offline`,
+        ),
+      );
+      expect(screen.queryByText(/uptime/i)).toBeNull();
+      expect(screen.queryByText(/\d+d \d+h/)).toBeNull();
+      response.engines.forEach((engine) => {
+        engine.status = "offline";
+      });
+      await poll();
+      await vi.waitFor(() =>
+        expect(screen.getByRole("status").textContent).toBe(
+          `0 engines online · ${count} ${count === 1 ? "engine" : "engines"} offline`,
+        ),
+      );
+      failure = "http";
+      await poll();
+      await label("Status unavailable");
+      expect(screen.getByTitle("Backend unavailable")).toBeTruthy();
+      expect(screen.queryByText(/uptime/i)).toBeNull();
+    },
+  );
+
+  it.each([
+    {
+      onlineCount: 0,
+      offlineCount: 0,
+      dot: "bg-gray-400",
+      onlineColor: "text-muted-foreground",
+      offlineColor: "text-muted-foreground",
+    },
+    {
+      onlineCount: 2,
+      offlineCount: 0,
+      dot: "bg-emerald-500",
+      onlineColor: "text-emerald-700",
+      offlineColor: "text-emerald-700",
+    },
+    {
+      onlineCount: 1,
+      offlineCount: 1,
+      dot: "bg-amber-500",
+      onlineColor: "text-emerald-700",
+      offlineColor: "text-red-700",
+    },
+    {
+      onlineCount: 0,
+      offlineCount: 2,
+      dot: "bg-red-500",
+      onlineColor: "text-red-700",
+      offlineColor: "text-red-700",
+    },
+  ])(
+    "colors header for $onlineCount online and $offlineCount offline engines",
+    async ({ onlineCount, offlineCount, dot, onlineColor, offlineColor }) => {
+      response.engines = Array.from(
+        { length: onlineCount + offlineCount },
+        (_, index) => ({
+          ...structuredClone(online),
+          status: index < onlineCount ? "online" : "offline",
+          engine_status: { ...heartbeat, engine_id: `engine-${index}` },
+        }),
+      );
+      mount();
+      const onlineLabel = `${onlineCount} ${onlineCount === 1 ? "engine" : "engines"} online`;
+      const offlineLabel = `${offlineCount} ${offlineCount === 1 ? "engine" : "engines"} offline`;
+      await vi.waitFor(() =>
+        expect(screen.getByText(onlineLabel)).toBeTruthy(),
+      );
+      expect(screen.getByText(onlineLabel).className).toContain(onlineColor);
+      expect(screen.getByText(offlineLabel).className).toContain(offlineColor);
+      expect(
+        screen.getByRole("status").querySelector('[aria-hidden="true"]')
+          ?.className,
+      ).toContain(dot);
+      failure = "http";
+      await poll();
+      await label("Status unavailable");
+      expect(
+        screen.getByRole("status").querySelector('[aria-hidden="true"]')
+          ?.className,
+      ).toContain("bg-gray-400");
+    },
+  );
+
+  it("ticks and resynchronizes identical snapshots and formats day rollover", async () => {
+    response.engines[0].engine_status.uptime_seconds = 86399;
+    mount(true);
+    await label("Online");
+    expect(screen.getByText("0d 23h 59m 59s")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(screen.getByText("1d 0h 0m 0s")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    await vi.waitFor(() =>
+      expect(screen.getByText("0d 23h 59m 59s")).toBeTruthy(),
     );
+  });
 
-    it("formats uptime across days, hours, minutes, and seconds", async () => {
-        response.engine_status!.uptime_seconds = 93784;
-        mount();
-        await label("Online");
-        expect(screen.getByText("1d 2h 3m 4s")).toBeTruthy();
+  it("freezes offline uptime independently and resumes after recovery", async () => {
+    mount(true);
+    await label("Online");
+    response.engines[0].status = "offline";
+    await poll();
+    await label("Offline");
+    expect(detail("Last uptime")).toBe("0d 0h 20m 34s");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
     });
-
-    it("ticks each second and resynchronizes even when the snapshot is unchanged", async () => {
-        mount();
-        await label("Online");
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(1000);
-        });
-        expect(screen.getByText("0d 0h 20m 35s")).toBeTruthy();
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(3000);
-        });
-        expect(screen.getByText("0d 0h 20m 38s")).toBeTruthy();
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(1000);
-        });
-        await vi.waitFor(() =>
-            expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy(),
-        );
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(1000);
-        });
-        expect(screen.getByText("0d 0h 20m 35s")).toBeTruthy();
+    expect(detail("Last uptime")).toBe("0d 0h 20m 34s");
+    response.engines[0].status = "online";
+    response.engines[0].engine_status.uptime_seconds = 10;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
     });
-
-    it("rolls over seconds, minutes, hours and days", async () => {
-        response.engine_status!.uptime_seconds = 86399;
-        mount();
-        await label("Online");
-        expect(screen.getByText("0d 23h 59m 59s")).toBeTruthy();
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(1000);
-        });
-        expect(screen.getByText("1d 0h 0m 0s")).toBeTruthy();
-    });
-
-    it.each(["offline", "error"] as const)(
-        "freezes last reported uptime during %s and resumes after recovery",
-        async (state) => {
-            mount();
-            await label("Online");
-            if (state === "offline")
-                response = { ...online, status: "offline" };
-            else failure = "http";
-            await poll();
-            await label("Offline");
-            expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy();
-            await act(async () => {
-                await vi.advanceTimersByTimeAsync(2000);
-            });
-            expect(screen.getByText("0d 0h 20m 34s")).toBeTruthy();
-            response = {
-                ...online,
-                engine_status: {
-                    ...heartbeat,
-                    boot_id: "new-boot",
-                    uptime_seconds: 10,
-                },
-            };
-            failure = undefined;
-            await act(async () => {
-                await vi.advanceTimersByTimeAsync(3000);
-            });
-            await label("Online");
-            expect(screen.getByText("0d 0h 0m 10s")).toBeTruthy();
-            await act(async () => {
-                await vi.advanceTimersByTimeAsync(1000);
-            });
-            expect(screen.getByText("0d 0h 0m 11s")).toBeTruthy();
-        },
-    );
-
-    it("stops polling when unmounted", async () => {
-        const view = mount();
-        await label("Online");
-        view.unmount();
-        const count = fetchMock.mock.calls.length;
-        await poll();
-        expect(fetchMock.mock.calls.length).toBe(count);
-    });
+    await label("Online");
+    expect(detail("Uptime")).toBe("0d 0h 0m 10s");
+  });
 });

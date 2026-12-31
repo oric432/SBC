@@ -1,4 +1,4 @@
-// Mirrors backend EngineStatus and EngineStatusStore.snapshot(); no code generation.
+// Mirrors backend EngineStatus and EngineStatusStore.snapshots(); no code generation.
 export interface EngineBusinessMetrics {
   calls_active: number;
   calls_peak: number;
@@ -17,7 +17,11 @@ export interface EngineStatus {
 }
 
 export interface EngineConnectivity {
-  status: "unknown" | "online" | "offline";
-  last_seen_at: string | null;
-  engine_status: EngineStatus | null;
+  status: "online" | "offline";
+  last_seen_at: string;
+  engine_status: EngineStatus;
+}
+
+export interface EngineStatusCollection {
+  engines: EngineConnectivity[];
 }

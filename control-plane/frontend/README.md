@@ -125,29 +125,35 @@ of metrics. The engine supplies all four metrics, including zeros. Missing metri
 ACK handling and Prometheus export remain unchanged.
 
 The application shell polls `GET /api/engine/status` every 5 seconds, independently of Prometheus.
-- **Engine online**: backend reports a fresh heartbeat on the current connection, with state `ready`.
-- **Engine starting**: connection is online, with state `starting`.
-- **Engine offline**: backend successfully reports a disconnected or expired engine connection.
-- **Status unavailable**: initial loading, no heartbeat yet (`unknown`), or a failed backend request.
+The response is `{ success: true, data: { engines: [...] } }`. Each record contains
+`status`, `last_seen_at`, and its owned `engine_status` payload. An empty collection means
+no engines have reported since backend startup; the page displays “No engines have reported yet.”
+Offline engines remain in the collection until backend restart.
 
-Backend failures must never imply engine offline, even when RTK Query retains cached data.
-The compact header indicator shows only engine status and formatted uptime (days, hours, minutes,
-and seconds). Cached uptime during offline/error states is labeled “Last uptime”; it is omitted
-until a heartbeat is available. **Engine Details** in the sidebar opens `/engine-details` in the main content area.
-The page shows four metric cards (active, peak, and total calls, registered users) and an engine
-information panel with connectivity, uptime, version, and applied route version. The header
-keeps only connectivity and uptime. Both views share the RTK Query cache and five-second polling;
-opening the page does not create a separate polling stream. Zero displays as `0`; missing fields
-show `Unavailable`. Offline or failed requests retain values and label the details
-“Stale — last reported values”. A successful online poll clears the stale label and replaces
-all details, including lower counts after an engine restart and newly missing fields.
-An unknown response after backend restart clears previous details. Last-seen time stays internal.
-Backend error details use the hover title.
-Uptime always displays all four units (`0d 0h 20m 34s`). While online (starting or ready), a
-component-owned timer advances the display every second using monotonic elapsed time. Each
-successful five-second poll resets the baseline to the received uptime, including identical
-payloads and engine restarts. Offline/unavailable states stop the timer and show the last
-reported uptime. Unmount clears the timer. Backend restart clears status history.
+**Engine Details** in the sidebar opens `/engine-details`. The page renders one section per
+engine, ordered by ascending engine ID (JavaScript string ordering), with engine ID, connectivity,
+uptime, version, applied route version, active/peak/total calls, and registered users.
+Use `engine_id` as the React key; never array index or `boot_id`. A process restart changes
+`boot_id` while retaining deployment identity and the section's React identity.
+Zero displays as `0`; missing metrics and route versions display `Unavailable`.
+
+Each engine's connectivity and stale values are independent. Offline sections retain their own
+last reported values, label them “Stale — last reported values”, and freeze reported uptime.
+A backend request failure means “Status unavailable”, never proof of an engine outage.
+During backend request failures and pending retries after a failure, show only the standard
+backend error panel below the page heading; hide all engine sections and stale values. A successful poll replaces all values, including lower counts after restart
+or newly omitted metrics. A successful empty collection clears prior sections.
+
+Online uptime (starting or ready) advances every second using monotonic elapsed time and displays
+all four units (`0d 0h 20m 34s`). Each successful collection poll resets each reported baseline,
+even for identical payloads; a changed `boot_id` must never inherit another process's elapsed time.
+Offline engines show “Last uptime” from that engine's payload. Unmount clears timers.
+Last-seen time stays internal. The header always shows online/offline counts, including one known engine and zero engines
+(e.g. “1 engine online · 0 engines offline”), and never shows uptime.
+No engines uses a gray dot and neutral text. All online uses green text and dot.
+Mixed connectivity uses green online text, red offline text, and an amber dot.
+All offline uses red text and dot. Loading/error states show “Status unavailable” with a gray dot.
+The header and page share the RTK Query collection cache and five-second polling.
 
 From `control-plane/frontend`, run `npm install`, then `npm test` for mocked API/component tests,
 `npm run test:watch` for watch mode, and `npm run build` / `npm run lint` for production checks.
