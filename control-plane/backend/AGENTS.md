@@ -261,3 +261,47 @@ without Prometheus. For live SIPp history checks, set `SBC_TEST_PROMETHEUS_URL` 
 in README's "Optional local Prometheus history" section. Preserve standalone test behavior.
 That section documents startup, queries, retention, resets, and Docker network access.
 Never delete the Postgres volume when resetting Prometheus history; data deletion needs approval.
+
+
+## Concurrent engine lifecycle verification
+
+From `control-plane/backend`, run:
+
+```sh
+npm run build
+npm run test:unit
+npm run simulator:test
+SBC_TEST_DATABASE_URL=postgresql://user:password@127.0.0.1:5432/test_database npm run simulator:test
+```
+
+The database-free run exercises real WebSocket, REST, and Prometheus paths with event handlers
+stubbed. The database-enabled run must also pass the “concurrent engine lifecycle with PostgreSQL
+persistence” case without skipping it for final acceptance. Use a test PostgreSQL database and a
+role allowed to connect and create temporary tables. This scenario uses the real call and
+registration controllers with one session's temporary `calls` and `sip_registrations` tables;
+it does not migrate or write permanent application tables. Route/user reads use shared fixtures,
+so this verifies broadcast delivery rather than route/user database mutation.
+
+Acceptance requires all of the following in one lifecycle:
+
+1. Connect two distinct engine IDs, publish different metrics, and verify both sorted REST records
+   and independent Prometheus label sets. Status messages receive no ACK.
+2. Deliver identical nonempty route/user snapshots and the same broadcast sequence to both sockets,
+   including after replacement. Every connection also receives its initial shared snapshot.
+3. Send call and registration events from both sockets. Each event gets exactly one successful ACK
+   on its originating socket only. In the database-enabled run, verify both engines' rows in SQL.
+4. Disconnect one engine: retain its offline REST record, export its connectivity as zero, omit its
+   business metrics, and keep the other engine online and processing events.
+5. Reconnect the same ID with a new boot ID and lower uptime. Replace it again while its prior
+   connection is still open, then send a late status and close that superseded connection.
+   Neither action may change the replacement payload, freshness timestamp, or connectivity.
+6. Confirm broadcasts, event ACKs, persistence, and both metric series still work after recovery.
+
+The helper owns peer socket cleanup and awaits HTTP server shutdown. Tests use bounded frame
+waits and ping/pong barriers rather than arbitrary sleeps. Temporary SQL tables last only for
+their database session. Keep this coverage when changing status ownership or channel dispatch.
+
+Routing and user snapshots remain shared across engines. This work does **not** introduce per-site
+routing, tenant isolation, or database record attribution to engines. Calls still use their existing
+SIP call IDs; registration records still use AOR/contact identity. Distinct test IDs avoid collisions;
+per-engine status ownership does not partition event processing or database keys.
