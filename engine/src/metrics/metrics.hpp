@@ -7,6 +7,7 @@
 
 namespace SbcEngine {
 
+// Owns component storage and must outlive borrowers; snapshots sample components independently.
 class Metrics {
 public:
     Metrics(

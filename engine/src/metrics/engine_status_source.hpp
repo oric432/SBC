@@ -12,7 +12,7 @@ namespace SbcEngine {
 
 Result<std::string> create_boot_id();
 
-// Provides thread-safe status snapshots without exposing mutable engine state.
+// Process identity and startup time stay fixed so reconnects preserve boot identity and uptime.
 class EngineStatusSource {
 public:
     EngineStatusSource(

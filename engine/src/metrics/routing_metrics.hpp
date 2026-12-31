@@ -10,6 +10,7 @@ struct RoutingStatus {
     std::optional<std::int64_t> route_snapshot_version_;
 };
 
+// Keeps the published applied version separate so status readers never access routing tables.
 class RoutingMetrics {
 public:
     void publish_applied_version(std::int64_t version);

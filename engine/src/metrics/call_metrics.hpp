@@ -11,6 +11,7 @@ struct CallSnapshot {
     std::uint64_t total_{};
 };
 
+// One lock keeps snapshots coherent while peak and total survive session removal.
 class CallMetrics {
 public:
     void session_created();
