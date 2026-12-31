@@ -25,6 +25,11 @@ export function useEngineStatus() {
   // Retries clear query errors before they finish, but cached data may still be online.
   const isError = isFetching ? lastResult.isError : queryIsError;
   const error = isFetching ? lastResult.error : queryError;
+  return { data, isError, error, isLoading: !data && !isError };
+}
+
+export function useEngineStatusPresentation() {
+  const { data, isError, error, isLoading } = useEngineStatus();
   const live =
     !isError && !!data?.engines.some((engine) => engine.status === "online");
   const [baselines, setBaselines] = useState({
@@ -127,5 +132,5 @@ export function useEngineStatus() {
         uptimeLabel: online ? "Uptime" : "Last uptime",
       };
     });
-  return { engines, isError, error, isLoading: !data && !isError };
+  return { engines, isError, error, isLoading };
 }

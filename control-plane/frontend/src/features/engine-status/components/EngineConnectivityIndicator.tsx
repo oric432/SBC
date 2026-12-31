@@ -3,8 +3,9 @@ import { useEngineStatus } from "../useEngineStatus";
 import { getApiErrorMessage } from "@/lib/api";
 
 export function EngineConnectivityIndicator() {
-  const { engines, isError, error, isLoading } = useEngineStatus();
-  const online = engines.filter((engine) => engine.label === "Online").length;
+  const { data, isError, error, isLoading } = useEngineStatus();
+  const engines = data?.engines ?? [];
+  const online = engines.filter((engine) => engine.status === "online").length;
   const offline = engines.length - online;
   const unavailable = isError || isLoading;
   const neutral = unavailable || engines.length === 0;

@@ -392,6 +392,41 @@ describe("status collection API, details and persistent indicator", () => {
     },
   );
 
+  it("runs an uptime timer only while Details is mounted and keeps header polling", async () => {
+    const setInterval = vi.spyOn(window, "setInterval");
+    const clearInterval = vi.spyOn(window, "clearInterval");
+    const uptimeTimers = () =>
+      setInterval.mock.calls.flatMap((call, index) =>
+        call[1] === 1000 ? [setInterval.mock.results[index].value] : [],
+      );
+    try {
+      const header = mount();
+      await label("1 engine online · 0 engines offline");
+      expect(uptimeTimers()).toHaveLength(0);
+
+      const details = mount(true);
+      await vi.waitFor(() => expect(uptimeTimers()).toHaveLength(1));
+      const timer = uptimeTimers()[0];
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(detail("Uptime")).toBe("0d 0h 20m 35s");
+
+      details.unmount();
+      expect(clearInterval).toHaveBeenCalledWith(timer);
+      const requests = fetchMock.mock.calls.length;
+      response.engines[0].status = "offline";
+      await poll();
+      await label("0 engines online · 1 engine offline");
+      expect(fetchMock.mock.calls.length).toBe(requests + 1);
+      expect(uptimeTimers()).toHaveLength(1);
+      header.unmount();
+    } finally {
+      setInterval.mockRestore();
+      clearInterval.mockRestore();
+    }
+  });
+
   it("shares one polling cache between header counts and page uptime, then stops on unmount", async () => {
     const view = render(
       <MemoryRouter>

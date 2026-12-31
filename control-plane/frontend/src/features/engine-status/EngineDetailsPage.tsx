@@ -13,10 +13,10 @@ import {
   Users,
 } from "lucide-react";
 import { getApiErrorMessage } from "@/lib/api";
-import { useEngineStatus } from "./useEngineStatus";
+import { useEngineStatusPresentation } from "./useEngineStatus";
 
 export function EngineDetailsPage() {
-  const { engines, isError, error, isLoading } = useEngineStatus();
+  const { engines, isError, error, isLoading } = useEngineStatusPresentation();
   const [engineIdFilter, setEngineIdFilter] = useState("");
   const query = engineIdFilter.trim().toLowerCase();
   const filteredEngines = engines.filter((engine) =>
@@ -89,7 +89,7 @@ export function EngineDetailsPage() {
 function EngineSection({
   engine,
 }: {
-  engine: ReturnType<typeof useEngineStatus>["engines"][number];
+  engine: ReturnType<typeof useEngineStatusPresentation>["engines"][number];
 }) {
   const { status, stale, label, appearance, uptime, uptimeLabel } = engine;
   const metrics = [
