@@ -113,8 +113,8 @@ class RoutesStubServer:
     sends whatever snapshot was last set via `set_routes` as that connection's
     first message, matching the `WsEnvelope{type: "snapshot", routes_snapshot}`
     contract ControlPlaneClient parses (see src/protocols/ControlPlaneWs.hpp).
-    Nothing in this suite mutates routes after the engine connects. The stub
-    acknowledges engine events and records status without ACKing it.
+    The stub can push later route snapshots, acknowledges engine events,
+    and records status without ACKing it.
     """
 
     def __init__(self) -> None:
@@ -122,11 +122,17 @@ class RoutesStubServer:
         self._users: list[SipUserFixture] = []
         self._events: list[dict[str, object]] = []
         self._statuses: list[dict[str, object]] = []
+        self._connection: socket.socket | None = None
+        self._write_lock = threading.Lock()
         self._lock = threading.Lock()
         self._events_received = threading.Condition(self._lock)
         stub = self
 
         class Handler(socketserver.BaseRequestHandler):
+            def _send_frame(self, frame: bytes) -> None:
+                with stub._write_lock:
+                    self.request.sendall(frame)
+
             def _recv_exact(self, size: int) -> bytes | None:
                 data = bytearray()
                 while len(data) < size:
@@ -234,17 +240,19 @@ class RoutesStubServer:
                         ],
                     },
                 }
-                self.request.sendall(_ws_text_frame(json.dumps(envelope).encode()))
+                self._send_frame(_ws_text_frame(json.dumps(envelope).encode()))
+                with stub._write_lock:
+                    stub._connection = self.request
 
                 self.request.settimeout(None)
                 try:
                     while frame := self._read_ws_frame():
                         opcode, payload = frame
                         if opcode == 0x8:
-                            self.request.sendall(_ws_frame(payload, opcode=0x8))
+                            self._send_frame(_ws_frame(payload, opcode=0x8))
                             break
                         if opcode == 0x9:
-                            self.request.sendall(_ws_frame(payload, opcode=0xA))
+                            self._send_frame(_ws_frame(payload, opcode=0xA))
                             continue
                         if opcode != 0x1:
                             continue
@@ -276,9 +284,13 @@ class RoutesStubServer:
                         ack = json.dumps(
                             {"type": "ack", "success": True}, separators=(",", ":")
                         ).encode()
-                        self.request.sendall(_ws_text_frame(ack))
+                        self._send_frame(_ws_text_frame(ack))
                 except OSError:
                     pass
+                finally:
+                    with stub._write_lock:
+                        if stub._connection is self.request:
+                            stub._connection = None
 
             def _read_http_request(self) -> bytes | None:
                 data = b""
@@ -313,6 +325,12 @@ class RoutesStubServer:
     def set_users(self, users: list[SipUserFixture]) -> None:
         with self._lock:
             self._users = list(users)
+
+    def send_route_snapshot(self, snapshot: dict[str, object]) -> None:
+        frame = _ws_text_frame(json.dumps({"type": "snapshot", "routes_snapshot": snapshot}).encode())
+        with self._write_lock:
+            assert self._connection is not None, "engine is not connected"
+            self._connection.sendall(frame)
 
     def wait_for_call_terminated(self, call_id: str, timeout_s: float = 5.0) -> dict:
         def matching_event() -> dict | None:

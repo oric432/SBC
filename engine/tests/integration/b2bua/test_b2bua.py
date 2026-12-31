@@ -2910,6 +2910,60 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
 
 
 @pytest.mark.requires_stub
+@pytest.mark.parametrize(
+    ("sbc_engine", "routes_stub_server"), [({}, None)], indirect=True, scope="function", ids=["fresh-start"]
+)
+def test_b2bua_status_transitions_from_starting_to_ready(
+    sbc_engine, routes_stub_server, ports, render_register, run_sipp_register
+):
+    initial = routes_stub_server.wait_for_statuses(1)[0]
+    assert initial["state"] == "starting"
+    assert "route_snapshot_version" not in initial
+    assert initial["engine_id"] == "integration-engine"
+    assert initial["boot_id"]
+    assert initial["version"] == "2"
+    assert initial["metrics"] == {
+        "calls_active": 0, "calls_peak": 0, "calls_total": 0, "registered_users": 0,
+    }
+
+    run_sipp_register(render_register("startup_status_register"))
+    with (
+        closing(_RawSipPeer(ports.sbc_port)) as caller,
+        closing(_RawSipPeer(ports.sbc_port, ports.callee_port)) as callee,
+    ):
+        call = _start_raw_call(caller, callee, confirm=True)
+        try:
+            ready = routes_stub_server.wait_for_statuses(2)[1]
+            assert ready["state"] == "ready"
+            assert ready["route_snapshot_version"] == 1
+            assert ready["metrics"] == {
+                "calls_active": 1, "calls_peak": 1, "calls_total": 1, "registered_users": 1,
+            }
+            assert ready["engine_id"] == initial["engine_id"]
+            assert ready["boot_id"] == initial["boot_id"]
+            assert ready["version"] == initial["version"]
+            assert ready["uptime_seconds"] >= initial["uptime_seconds"] + 5
+            assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+            log_start = len(sbc_engine.log_lines)
+            routes_stub_server.send_route_snapshot({
+                "schema_version": 3, "table_id": "pytest-rejected", "version": 2, "routes": [],
+            })
+            assert _wait_for_log(
+                sbc_engine, "rejected route snapshot: unsupported route snapshot schema version 3", log_start
+            ), sbc_engine.log_tail()
+            status_start = len(routes_stub_server.statuses())
+            preserved = routes_stub_server.wait_for_statuses(status_start + 1)[status_start]
+            assert preserved["state"] == "ready"
+            assert preserved["route_snapshot_version"] == ready["route_snapshot_version"]
+            assert preserved["metrics"] == ready["metrics"]
+            assert preserved["boot_id"] == initial["boot_id"]
+            assert preserved["uptime_seconds"] >= ready["uptime_seconds"] + 5
+        finally:
+            _end_call_from_caller(caller, callee, call.incoming, call.outgoing_call_id)
+
+
+@pytest.mark.requires_stub
 def test_b2bua_periodic_status_preserves_call_events(
     sbc_engine, routes_stub_server, render_scenario, run_sipp_pair
 ):
