@@ -117,8 +117,8 @@ has no effect on known engines; replacement happens only on valid status.
 `snapshot(engineId)` and `connectivity(engineId)` compute that engine's connectivity; unknown
 IDs return `unknown`. Socket references and monotonic timestamps stay internal, with ownership
 checked via `isOwnedBy`. Offline records retain the latest payload and timestamp until backend
-restart; there is no persistence or sharing between backend processes. The existing no-argument
-readers select the engine with the most recently accepted heartbeat. REST and Prometheus use the collection reader.
+restart; there is no persistence or sharing between backend processes. Both readers require an explicit
+`engineId`. REST and Prometheus use the collection reader.
 `snapshots()` returns owned snapshots of all known engines, sorted by ascending engine ID
 using JavaScript string ordering, including offline records.
 

@@ -101,8 +101,8 @@ test(
       engine.send(JSON.stringify({ type: 'engine_status', engine_status: { ...extended, metrics: invalid } }));
       await flush();
       assert.deepEqual(store.get(status.engine_id), original);
-      assert.deepEqual(store.snapshot().engine_status, extended);
-      assert.equal(store.snapshot().last_seen_at, original!.received_at);
+      assert.deepEqual(store.snapshot(status.engine_id).engine_status, extended);
+      assert.equal(store.snapshot(status.engine_id).last_seen_at, original!.received_at);
       assert.deepEqual(messages, []);
     }
   },
@@ -124,7 +124,7 @@ test('complete snapshots replace metrics independently without ACK', { timeout: 
     engine.send(JSON.stringify({ type: 'engine_status', engine_status: current }));
     await flush();
     assert.deepEqual(store.get(status.engine_id)?.status, current);
-    assert.deepEqual(store.snapshot().engine_status, current);
+    assert.deepEqual(store.snapshot(status.engine_id).engine_status, current);
     assert.deepEqual((await endpoint()).data.engines[0].engine_status, current);
     assert.deepEqual(messages, []);
   }
