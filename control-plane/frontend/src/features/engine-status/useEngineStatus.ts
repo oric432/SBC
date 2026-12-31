@@ -1,5 +1,47 @@
 import { useEffect, useState } from "react";
 import { ENGINE_STATUS_POLL_INTERVAL_MS, useGetEngineStatusQuery } from "./api";
+import type { EngineConnectivity } from "./types";
+
+interface EngineUptimeBaseline {
+  readonly bootId: string;
+  readonly lastSeenAt: string;
+  readonly online: boolean;
+  readonly seconds: number;
+  readonly startedAt: number;
+}
+
+export function updateEngineBaselines(
+  previousBaselines: ReadonlyMap<string, EngineUptimeBaseline>,
+  engines: readonly EngineConnectivity[],
+  now: number,
+): Map<string, EngineUptimeBaseline> {
+  const baselines = new Map<string, EngineUptimeBaseline>();
+  for (const engine of engines) {
+    const status = engine.engine_status;
+    const previous = previousBaselines.get(status.engine_id);
+    const online = engine.status === "online";
+    if (
+      previous?.bootId === status.boot_id &&
+      previous.lastSeenAt === engine.last_seen_at &&
+      previous.online === online
+    ) {
+      baselines.set(status.engine_id, previous);
+      continue;
+    }
+    const elapsed = previous?.online ? (now - previous.startedAt) / 1000 : 0;
+    baselines.set(status.engine_id, {
+      bootId: status.boot_id,
+      lastSeenAt: engine.last_seen_at,
+      online,
+      seconds:
+        online && previous?.bootId === status.boot_id
+          ? Math.max(status.uptime_seconds, previous.seconds + elapsed)
+          : status.uptime_seconds,
+      startedAt: now,
+    });
+  }
+  return baselines;
+}
 
 export function useEngineStatus() {
   const {
@@ -34,54 +76,20 @@ export function useEngineStatusPresentation() {
     !isError && !!data?.engines.some((engine) => engine.status === "online");
   const [baselines, setBaselines] = useState({
     snapshot: undefined as typeof data,
-    engines: new Map<
-      string,
-      {
-        bootId: string;
-        lastSeenAt: string;
-        online: boolean;
-        seconds: number;
-        startedAt: number;
-      }
-    >(),
+    engines: new Map<string, EngineUptimeBaseline>(),
   });
   const [, setTick] = useState(0);
   const now = performance.now();
 
   if (baselines.snapshot !== data) {
-    const engines = new Map(baselines.engines);
-    for (const engineId of engines.keys()) {
-      if (
-        !data?.engines.some(
-          (engine) => engine.engine_status.engine_id === engineId,
-        )
-      ) {
-        engines.delete(engineId);
-      }
-    }
-    for (const engine of data?.engines ?? []) {
-      const status = engine.engine_status;
-      const previous = engines.get(status.engine_id);
-      const online = engine.status === "online";
-      if (
-        previous?.bootId === status.boot_id &&
-        previous.lastSeenAt === engine.last_seen_at &&
-        previous.online === online
-      )
-        continue;
-      const elapsed = previous?.online ? (now - previous.startedAt) / 1000 : 0;
-      engines.set(status.engine_id, {
-        bootId: status.boot_id,
-        lastSeenAt: engine.last_seen_at,
-        online,
-        seconds:
-          online && previous?.bootId === status.boot_id
-            ? Math.max(status.uptime_seconds, previous.seconds + elapsed)
-            : status.uptime_seconds,
-        startedAt: now,
-      });
-    }
-    setBaselines({ snapshot: data, engines });
+    setBaselines({
+      snapshot: data,
+      engines: updateEngineBaselines(
+        baselines.engines,
+        data?.engines ?? [],
+        now,
+      ),
+    });
   }
 
   useEffect(() => {

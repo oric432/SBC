@@ -12,6 +12,7 @@ import { Provider } from "react-redux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { store } from "@/store/store";
 import { engineStatusApi } from "./api";
+import { updateEngineBaselines } from "./useEngineStatus";
 import { EngineConnectivityIndicator } from "./components/EngineConnectivityIndicator";
 import type {
   EngineConnectivity,
@@ -685,5 +686,122 @@ describe("status collection API, details and persistent indicator", () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
     expect(detail("Uptime")).toBe("0d 0h 20m 45s");
+  });
+});
+
+describe("per-engine uptime baselines", () => {
+  it("initializes from reported uptime and preserves unchanged heartbeats", () => {
+    const engines = [structuredClone(online)];
+    const initial = updateEngineBaselines(new Map(), engines, 1000);
+    expect(initial.get(heartbeat.engine_id)).toEqual({
+      bootId: heartbeat.boot_id,
+      lastSeenAt: online.last_seen_at,
+      online: true,
+      seconds: 1234,
+      startedAt: 1000,
+    });
+    const repeated = updateEngineBaselines(
+      initial,
+      structuredClone(engines),
+      6000,
+    );
+    expect(repeated).not.toBe(initial);
+    expect(repeated.get(heartbeat.engine_id)).toBe(
+      initial.get(heartbeat.engine_id),
+    );
+    expect(initial.get(heartbeat.engine_id)?.startedAt).toBe(1000);
+  });
+
+  it.each([
+    { reported: 1236, expected: 1239.5 },
+    { reported: 1260, expected: 1260 },
+  ])(
+    "synchronizes fresh uptime $reported to $expected",
+    ({ reported, expected }) => {
+      const engine = structuredClone(online);
+      const initial = updateEngineBaselines(new Map(), [engine], 1000);
+      engine.last_seen_at = "2026-12-29T10:00:05.000Z";
+      engine.engine_status.uptime_seconds = reported;
+      const updated = updateEngineBaselines(initial, [engine], 6500);
+      expect(updated.get(heartbeat.engine_id)).toEqual({
+        bootId: heartbeat.boot_id,
+        lastSeenAt: engine.last_seen_at,
+        online: true,
+        seconds: expected,
+        startedAt: 6500,
+      });
+      expect(initial.get(heartbeat.engine_id)?.seconds).toBe(1234);
+    },
+  );
+
+  it("resets to zero on restart even when heartbeat time is unchanged", () => {
+    const engine = structuredClone(online);
+    const initial = updateEngineBaselines(new Map(), [engine], 1000);
+    engine.engine_status.boot_id = "new-boot";
+    engine.engine_status.uptime_seconds = 0;
+    const restarted = updateEngineBaselines(initial, [engine], 6000);
+    expect(restarted.get(heartbeat.engine_id)).toEqual({
+      bootId: "new-boot",
+      lastSeenAt: online.last_seen_at,
+      online: true,
+      seconds: 0,
+      startedAt: 6000,
+    });
+    expect(initial.get(heartbeat.engine_id)?.bootId).toBe(heartbeat.boot_id);
+  });
+
+  it("keeps engines independent across fresh heartbeats, restarts and reordering", () => {
+    const first = structuredClone(online);
+    const second = structuredClone(online);
+    second.engine_status.engine_id = "engine-02";
+    second.engine_status.uptime_seconds = 100;
+    const initial = updateEngineBaselines(new Map(), [first, second], 1000);
+    first.last_seen_at = "2026-12-29T10:00:05.000Z";
+    first.engine_status.uptime_seconds = 1240;
+    const fresh = updateEngineBaselines(initial, [second, first], 6000);
+    expect(fresh.get(first.engine_status.engine_id)?.seconds).toBe(1240);
+    expect(fresh.get(second.engine_status.engine_id)).toBe(
+      initial.get(second.engine_status.engine_id),
+    );
+    first.engine_status.boot_id = "new-boot";
+    first.engine_status.uptime_seconds = 0;
+    const restarted = updateEngineBaselines(fresh, [first, second], 11000);
+    expect(restarted.get(first.engine_status.engine_id)?.seconds).toBe(0);
+    expect(restarted.get(second.engine_status.engine_id)).toBe(
+      initial.get(second.engine_status.engine_id),
+    );
+    expect(initial.get(second.engine_status.engine_id)).toMatchObject({
+      seconds: 100,
+      startedAt: 1000,
+    });
+  });
+
+  it("freezes offline baselines and excludes offline elapsed time on recovery", () => {
+    const engine = structuredClone(online);
+    const initial = updateEngineBaselines(new Map(), [engine], 1000);
+    engine.status = "offline";
+    const offline = updateEngineBaselines(initial, [engine], 6000);
+    expect(offline.get(heartbeat.engine_id)).toMatchObject({
+      online: false,
+      seconds: 1234,
+      startedAt: 6000,
+    });
+    const repeated = updateEngineBaselines(offline, [engine], 11000);
+    expect(repeated.get(heartbeat.engine_id)).toBe(
+      offline.get(heartbeat.engine_id),
+    );
+    engine.status = "online";
+    const recovered = updateEngineBaselines(repeated, [engine], 16000);
+    expect(recovered.get(heartbeat.engine_id)).toMatchObject({
+      online: true,
+      seconds: 1234,
+      startedAt: 16000,
+    });
+  });
+
+  it("drops absent engines without changing previous baselines", () => {
+    const initial = updateEngineBaselines(new Map(), [online], 1000);
+    expect(updateEngineBaselines(initial, [], 6000).size).toBe(0);
+    expect(initial.size).toBe(1);
   });
 });
