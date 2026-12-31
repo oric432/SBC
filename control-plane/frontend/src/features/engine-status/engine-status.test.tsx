@@ -100,7 +100,14 @@ describe("status API and persistent indicator", () => {
             await label("Online");
             failure = "http";
             await poll();
-            await label("Offline");
+            if (details) {
+                expect(screen.getByRole("alert").textContent).toBe(
+                    "Backend unavailable",
+                );
+                expect(
+                    screen.queryByLabelText("Engine metric details"),
+                ).toBeNull();
+            } else await label("Offline");
 
             let finishRequest!: (response: Response) => void;
             fetchMock.mockImplementationOnce(
@@ -115,14 +122,18 @@ describe("status API and persistent indicator", () => {
                     store.getState(),
                 ).status,
             ).toBe("pending");
-            await label("Offline");
+            if (!details) await label("Offline");
             expect(
                 details
                     ? screen.getByText("Backend unavailable")
                     : screen.getByTitle("Backend unavailable"),
             ).toBeTruthy();
-            expect(screen.getByText(/Last uptime/)).toBeTruthy();
-            if (details) expect(screen.getByText(/Stale/)).toBeTruthy();
+            if (details) {
+                expect(
+                    screen.queryByLabelText("Engine metric details"),
+                ).toBeNull();
+                expect(screen.queryByText(/Stale/)).toBeNull();
+            } else expect(screen.getByText(/Last uptime/)).toBeTruthy();
 
             await act(async () => {
                 finishRequest(
@@ -137,6 +148,40 @@ describe("status API and persistent indicator", () => {
             });
             await label("Online");
             expect(screen.queryByTitle("Backend unavailable")).toBeNull();
+        },
+    );
+
+    it.each([false, true])(
+        "uses standard connection error panel (cached details: %s)",
+        async (cached) => {
+            if (!cached) failure = "network";
+            const view = mount(true);
+            if (cached) {
+                await label("Online");
+                failure = "network";
+                await poll();
+            }
+            await vi.waitFor(() =>
+                expect(screen.getByRole("alert").textContent).toBe(
+                    "Failed to establish HTTP connection to control plane backend",
+                ),
+            );
+            expect(screen.getByRole("alert").className).toContain(
+                "border-dashed",
+            );
+            expect(screen.getByRole("alert").className).toContain(
+                "text-destructive",
+            );
+            expect(screen.queryByLabelText("Engine metric details")).toBeNull();
+            expect(screen.queryByText(/Stale/)).toBeNull();
+            const markup = view.container.innerHTML;
+            await poll();
+            expect(view.container.innerHTML).toBe(markup);
+            failure = undefined;
+            await poll();
+            await label("Online");
+            expect(screen.queryByRole("alert")).toBeNull();
+            expect(detail("Total calls")).toBe("12");
         },
     );
 
@@ -206,12 +251,21 @@ describe("status API and persistent indicator", () => {
             if (state === "offline") response.status = "offline";
             else failure = "http";
             await poll();
-            await label("Offline");
-            expect(
-                screen.getByText("Stale — last reported values"),
-            ).toBeTruthy();
-            expect(detail("Total calls")).toBe("12");
-            expect(detail("Applied route version")).toBe("0");
+            if (state === "error") {
+                expect(screen.getByRole("alert").textContent).toBe(
+                    "Backend unavailable",
+                );
+                expect(
+                    screen.queryByLabelText("Engine metric details"),
+                ).toBeNull();
+            } else {
+                await label("Offline");
+                expect(
+                    screen.getByText("Stale — last reported values"),
+                ).toBeTruthy();
+                expect(detail("Total calls")).toBe("12");
+                expect(detail("Applied route version")).toBe("0");
+            }
             response = {
                 ...online,
                 engine_status: {
