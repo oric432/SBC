@@ -1,5 +1,12 @@
 import { MemoryRouter } from "react-router-dom";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { EngineDetailsPage } from "./EngineDetailsPage";
 import { Provider } from "react-redux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -192,6 +199,46 @@ describe("status collection API, details and persistent indicator", () => {
     expect(screen.getByRole("region", { name: "Engine engine-02" })).toBe(
       secondSection,
     );
+  });
+
+  it("filters engine IDs, keeps the filter across polls and clears it", async () => {
+    response.engines.push({
+      ...structuredClone(online),
+      status: "offline",
+      engine_status: { ...structuredClone(heartbeat), engine_id: "engine-02" },
+    });
+    mount(true);
+    await vi.waitFor(() =>
+      expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(2),
+    );
+    const input = screen.getByRole("searchbox", {
+      name: "Filter by engine ID",
+    });
+    fireEvent.change(input, { target: { value: " ENGINE-02 " } });
+    expect(
+      screen.queryByRole("region", { name: "Engine engine-01" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "Engine engine-02" }),
+    ).toBeTruthy();
+    response.engines[1].engine_status.metrics!.calls_total = 99;
+    await poll();
+    expect(detail("Total calls")).toBe("99");
+    expect(
+      screen.queryByRole("region", { name: "Engine engine-01" }),
+    ).toBeNull();
+    fireEvent.change(input, { target: { value: "missing" } });
+    expect(screen.getByText("No engines match this engine ID.")).toBeTruthy();
+    expect(screen.queryByText("No engines have reported yet.")).toBeNull();
+    expect(screen.queryByLabelText("Engine metric details")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    expect(
+      screen
+        .getAllByRole("heading", { level: 2 })
+        .map((heading) => heading.textContent),
+    ).toEqual(["engine-01", "engine-02"]);
+    fireEvent.change(input, { target: { value: "engine-" } });
+    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(2);
   });
 
   it("replaces missing fields and resets only the restarted engine's reported baseline", async () => {

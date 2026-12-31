@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import {
   AlertTriangle,
   Activity,
@@ -14,6 +17,11 @@ import { useEngineStatus } from "./useEngineStatus";
 
 export function EngineDetailsPage() {
   const { engines, isError, error, isLoading } = useEngineStatus();
+  const [engineIdFilter, setEngineIdFilter] = useState("");
+  const query = engineIdFilter.trim().toLowerCase();
+  const filteredEngines = engines.filter((engine) =>
+    engine.status.engine_id.toLowerCase().includes(query),
+  );
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-3">
@@ -43,8 +51,35 @@ export function EngineDetailsPage() {
           No engines have reported yet.
         </p>
       )}
+      {!isLoading && !isError && engines.length > 0 && (
+        <div className="space-y-2">
+          <label htmlFor="engine-id-filter" className="text-sm font-medium">
+            Filter by engine ID
+          </label>
+          <div className="flex items-center gap-2">
+            <Input
+              id="engine-id-filter"
+              type="search"
+              placeholder="Search engine ID…"
+              value={engineIdFilter}
+              onChange={(event) => setEngineIdFilter(event.target.value)}
+              className="max-w-sm"
+            />
+            {engineIdFilter && (
+              <Button variant="outline" onClick={() => setEngineIdFilter("")}>
+                Clear filter
+              </Button>
+            )}
+          </div>
+          {filteredEngines.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              No engines match this engine ID.
+            </p>
+          )}
+        </div>
+      )}
       {!isError &&
-        engines.map((engine) => (
+        filteredEngines.map((engine) => (
           <EngineSection key={engine.status.engine_id} engine={engine} />
         ))}
     </div>
