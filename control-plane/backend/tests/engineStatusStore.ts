@@ -12,8 +12,12 @@ const payload: EngineStatus = {
   state: 'ready',
   route_snapshot_version: 42,
 };
-// Only socket identity is used by the store; no network connections are needed.
-const socket = (): WebSocket => Object.create(WebSocket.prototype);
+// No network connections are needed to model an open socket.
+const socket = (): WebSocket => {
+  const owner: WebSocket = Object.create(WebSocket.prototype);
+  Object.defineProperty(owner, 'readyState', { value: WebSocket.OPEN, configurable: true });
+  return owner;
+};
 
 test('status is initially absent and has no socket owner', () => {
   const store = new EngineStatusStore();
@@ -175,4 +179,159 @@ test('business metrics are preserved with independent input, record, and REST sn
   snapshot.engine_status!.metrics!.registered_users = 0;
   assert.deepEqual(store.get(payload.engine_id)?.status, expected);
   assert.deepEqual(store.snapshot().engine_status, expected);
+});
+
+test('engines have independent heartbeat ages, expiry, disconnect and retained offline records', () => {
+  let elapsed = 0;
+  let wall = new Date('2026-12-29T10:00:00Z');
+  const store = new EngineStatusStore(
+    () => wall,
+    () => elapsed,
+  );
+  const first = socket();
+  const second = socket();
+  const other = { ...payload, engine_id: 'engine-02' };
+  store.connect(first);
+  store.set(payload, first);
+  const original = store.get(payload.engine_id);
+  elapsed = 5000;
+  wall = new Date('2026-12-29T10:00:05Z');
+  store.connect(second);
+  assert.equal(store.connectivity(payload.engine_id).status, 'online');
+  assert.equal(store.connectivity(other.engine_id).status, 'unknown');
+  store.set(other, second);
+  const otherRecord = store.get(other.engine_id);
+  assert.deepEqual(store.snapshot(other.engine_id), {
+    status: 'online',
+    last_seen_at: wall.toISOString(),
+    engine_status: other,
+  });
+  elapsed = 9999;
+  wall = new Date('2020-01-01T00:00:00Z');
+  assert.equal(store.connectivity(payload.engine_id).status, 'online');
+  assert.equal(store.connectivity(other.engine_id).status, 'online');
+  elapsed = 10000;
+  assert.equal(store.connectivity(payload.engine_id).status, 'offline');
+  assert.equal(store.connectivity(other.engine_id).status, 'online');
+  assert.deepEqual(store.get(payload.engine_id), original);
+  store.set(payload, first);
+  store.disconnect(second);
+  assert.equal(store.connectivity(payload.engine_id).status, 'online');
+  assert.equal(store.connectivity(other.engine_id).status, 'offline');
+  assert.deepEqual(store.get(other.engine_id), otherRecord);
+  assert.deepEqual(store.snapshot(other.engine_id).engine_status, other);
+  store.set(other, second);
+  assert.equal(store.connectivity(other.engine_id).status, 'offline');
+  assert.deepEqual(store.get(other.engine_id), otherRecord);
+  store.disconnect(first);
+  assert.equal(store.connectivity(payload.engine_id).status, 'offline');
+  assert.deepEqual(new EngineStatusStore().snapshot(other.engine_id), {
+    status: 'unknown',
+    last_seen_at: null,
+    engine_status: null,
+  });
+});
+
+test('same-ID replacement ignores stale messages and closure without affecting another engine', () => {
+  let elapsed = 0;
+  let clockCalls = 0;
+  const store = new EngineStatusStore(
+    () => {
+      clockCalls++;
+      return new Date('2026-12-29T10:00:00Z');
+    },
+    () => elapsed,
+  );
+  const old = socket();
+  const replacement = socket();
+  const otherSocket = socket();
+  const other = { ...payload, engine_id: 'engine-02' };
+  store.connect(old);
+  store.set(payload, old);
+  store.connect(otherSocket);
+  store.set(other, otherSocket);
+  const otherSnapshot = store.snapshot(other.engine_id);
+  store.connect(replacement);
+  assert.equal(store.connectivity(payload.engine_id).status, 'online');
+  const restarted = { ...payload, boot_id: 'boot-02', uptime_seconds: 0 };
+  elapsed = 5000;
+  store.set(restarted, replacement);
+  const current = store.snapshot(payload.engine_id);
+  assert.equal(store.isOwnedBy(payload.engine_id, replacement), true);
+  assert.equal(store.isOwnedBy(payload.engine_id, old), false);
+  store.set({ ...payload, uptime_seconds: 9999 }, old);
+  store.set(other, old);
+  store.set({ ...payload, engine_id: 'engine-03' }, old);
+  assert.equal(store.get('engine-03'), undefined);
+  assert.deepEqual(store.snapshot(payload.engine_id), current);
+  assert.deepEqual(store.snapshot(other.engine_id), otherSnapshot);
+  store.disconnect(old);
+  assert.deepEqual(store.snapshot(payload.engine_id), current);
+  elapsed = 10000;
+  assert.equal(store.connectivity(payload.engine_id).status, 'online');
+  assert.equal(store.connectivity(other.engine_id).status, 'offline');
+  store.disconnect(replacement);
+  store.set(payload, old);
+  assert.equal(store.connectivity(payload.engine_id).status, 'offline');
+  assert.deepEqual(store.get(payload.engine_id)?.status, restarted);
+  assert.equal(clockCalls, 3);
+});
+
+test('first valid status binds identity and rejected statuses cannot change ownership or freshness', () => {
+  let clockCalls = 0;
+  let monotonicCalls = 0;
+  const store = new EngineStatusStore(
+    () => {
+      clockCalls++;
+      return new Date('2026-12-29T10:00:00Z');
+    },
+    () => {
+      monotonicCalls++;
+      return 0;
+    },
+  );
+  const owner = socket();
+  const otherSocket = socket();
+  const other = { ...payload, engine_id: 'engine-02' };
+  store.connect(owner);
+  assert.throws(() => store.set({ ...other, state: 'invalid' }, owner));
+  assert.equal(store.get(other.engine_id), undefined);
+  store.set(payload, owner);
+  store.set(other, otherSocket);
+  const original = store.snapshot(payload.engine_id);
+  const otherOriginal = store.snapshot(other.engine_id);
+  const beforeRejected = monotonicCalls;
+  for (const invalid of [null, {}, { ...payload, metrics: null }, { ...payload, uptime_seconds: -1 }]) {
+    assert.throws(() => store.set(invalid, owner));
+  }
+  store.set(other, owner);
+  store.set({ ...payload, engine_id: 'engine-03' }, owner);
+  assert.equal(store.get('engine-03'), undefined);
+  assert.equal(monotonicCalls, beforeRejected);
+  assert.deepEqual(store.snapshot(payload.engine_id), original);
+  assert.deepEqual(store.snapshot(other.engine_id), otherOriginal);
+  assert.equal(store.isOwnedBy(other.engine_id, otherSocket), true);
+  assert.equal(clockCalls, 2);
+});
+
+test('per-engine snapshots own nested metrics and report transport closure without removing records', () => {
+  const store = new EngineStatusStore();
+  const first = socket();
+  const second = socket();
+  const metrics = { calls_active: 1, calls_peak: 2, calls_total: 3, registered_users: 4 };
+  const input = { ...payload, metrics };
+  store.set(input, first);
+  store.set({ ...input, engine_id: 'engine-02' }, second);
+  const expected = { ...payload, metrics: { ...metrics } };
+  input.metrics.calls_total = 100;
+  const read = store.snapshot(payload.engine_id);
+  read.engine_status!.metrics!.calls_peak = 100;
+  read.engine_status!.engine_id = 'changed';
+  read.last_seen_at = 'changed';
+  assert.deepEqual(store.snapshot(payload.engine_id).engine_status, expected);
+  assert.equal(store.snapshot('engine-02').engine_status!.metrics!.calls_peak, 2);
+  Object.defineProperty(first, 'readyState', { value: WebSocket.CLOSED });
+  assert.equal(store.snapshot(payload.engine_id).status, 'offline');
+  assert.equal(store.snapshot('engine-02').status, 'online');
+  assert.deepEqual(store.get(payload.engine_id)?.status, expected);
 });

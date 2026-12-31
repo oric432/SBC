@@ -257,25 +257,39 @@ processing. Run
 `npm run test:unit` to exercise validation without Postgres.
 
 `src/ws/engineStatusStore.ts` exports the process-local `engineStatusStore` and an isolated
-`EngineStatusStore` class for tests. `set` validates the payload and replaces the record for
-that engine ID in arrival order, including its owning socket. `get` returns a copy of the
-status and `received_at` (ISO-8601 UTC); socket references stay internal, with ownership
-checked via `isOwnedBy`. Receive timestamps come from the backend clock, not the engine.
-Records disappear on backend restart and assume a single backend instance.
+`EngineStatusStore` class for tests. Configure a unique, nonempty `engine_id` for each deployment
+and keep it stable across restarts. Each known engine retains its own owned status, backend UTC
+receive timestamp, monotonic receive time, and owning socket. The first valid status binds a
+socket to one engine ID; invalid status never binds a socket or refreshes heartbeat age.
+Identity changes on a bound socket are ignored.
+
+A new socket's first valid status with a duplicate ID replaces only that engine's owner and
+status, including lower uptime after restart. The superseded socket cannot reclaim ownership,
+change identity, or refresh the record. Its closure cannot mark the replacement offline.
+Other engine records and connectivity remain independent. Opening an unidentified connection
+has no effect on known engines; replacement happens only on valid status.
+
+`get(engineId)` returns an owned status and `received_at` (ISO-8601 UTC).
+`snapshot(engineId)` and `connectivity(engineId)` compute that engine's connectivity; unknown
+IDs return `unknown`. Socket references and monotonic timestamps stay internal, with ownership
+checked via `isOwnedBy`. Offline records retain the latest payload and timestamp until backend
+restart; there is no persistence or sharing between backend processes. The existing no-argument
+readers select the engine with the most recently accepted heartbeat, preserving the single-status
+REST and Prometheus response shapes. They do not enumerate all engines.
 
 `GET /api/engine/status` returns `{ "success": true, "data": { "status": "online", "last_seen_at": "2026-12-29T10:00:00.000Z", "engine_status": { "engine_id": "engine-01", "boot_id": "boot-01", "version": "2", "uptime_seconds": 1234, "state": "ready" } } }`.
 Before the first valid heartbeat it returns `unknown` with `last_seen_at: null`.
-The engine sends status on connection and every 5 seconds. `online` requires the current
-socket to be open and its latest valid heartbeat to be less than 10 seconds old; at exactly
-10 seconds, on closure, or while awaiting a replacement socket's first heartbeat it is `offline`.
+The engine sends status on connection and every 5 seconds. For each engine, `online` requires
+its owning socket to be open and its latest valid heartbeat to be less than 10 seconds old.
+At exactly 10 seconds or on owner disconnect it is `offline`, retaining its last status.
 The 10-second timeout spans two 5-second heartbeat intervals: it gives a delayed heartbeat
 an extra interval to arrive while reporting silent connections sooner than a 20-second timeout.
 A 5-second timeout would expire when the next heartbeat is due, leaving no margin for network
 or scheduling delays. At the 10-second boundary, a late heartbeat can still cause a brief offline
 report; the next valid heartbeat restores online status. Socket closure is reported immediately.
 Elapsed time uses a monotonic clock; `last_seen_at` is the backend UTC receive timestamp.
-Only the current socket may update connectivity or close it; superseded socket status messages
-and close callbacks are ignored. Backend restart resets connectivity to `unknown`.
+Only an engine's owning socket may refresh its status; superseded socket messages and closure
+cannot affect its replacement. Backend restart clears all records, resetting connectivity to `unknown`.
 Online means control-plane connectivity. The heartbeat state distinguishes `starting` from SIP-ready
 `ready`; Prometheus export remains separate.
 
@@ -284,7 +298,7 @@ snapshot, and snapshot broadcasts reach all open sockets. Call and registration 
 all connections share ordered processing; each event receives its ACK on its originating socket
 when open. Disconnecting one engine does not interrupt another engine's events or snapshots.
 Status ownership must never globally gate event reception, queued processing, or ACK delivery.
-The current-socket restriction applies only to status tracking.
+Per-engine socket ownership applies only to status tracking.
 
 **Status messages must not enter the call-event ACK chain.** Valid and invalid status
 messages receive no ACK; invalid status leaves the stored payload and receive timestamp unchanged.
@@ -341,9 +355,8 @@ Configure Prometheus to scrape the backend HTTP port at `/metrics`.
 | `sbc_engine_route_snapshot_version` | gauge | Applied route version, omitted until available. |
 
 Business metrics carry `engine_id`; info also carries `version`. Connectivity and receive time
-are backend-wide for the single current engine channel. Business values are omitted at the
-existing monotonic 10-second heartbeat timeout, on socket closure, or while a replacement socket
-awaits its first heartbeat. Missing optional values are omitted; valid zeros are exposed.
+describe the engine selected by the most recently accepted heartbeat. Business values are
+omitted when that engine reaches the monotonic 10-second heartbeat timeout or its owner closes. Missing optional values are omitted; valid zeros are exposed.
 Starting engines can be connected. Uptime is not extrapolated between heartbeats.
 
 An isolated registry per scrape exposes absolute totals: repeated snapshots and concurrent or
