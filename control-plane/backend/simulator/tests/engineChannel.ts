@@ -140,5 +140,5 @@ test('fake-engine snapshots produce absolute Prometheus exposition', { timeout: 
   }
   advance(10000);
   assert.doesNotMatch(await scrape(), /sbc_engine_calls_total/);
-  assert.match(await scrape(), /sbc_engine_connected 0/);
+  assert.match(await scrape(), /sbc_engine_connected\{engine_id="channel-engine"\} 0/);
 });

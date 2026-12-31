@@ -3069,10 +3069,12 @@ def _wait_for_prometheus(base_url, predicate, timeout_s=20):
     while time.monotonic() < deadline:
         code, raw = _backend_call(base_url, "GET", "/metrics")
         assert code == 200, raw.decode()
-        values = {
-            match[1]: float(match[2])
-            for match in re.finditer(r"^(sbc_engine_\w+)(?:\{[^\n]*\})? ([0-9.eE+-]+)$", raw.decode(), re.MULTILINE)
-        }
+        samples = list(re.finditer(
+            r"^(sbc_engine_\w+)(?:\{([^\n]*)\})? ([0-9.eE+-]+)$", raw.decode(), re.MULTILINE,
+        ))
+        for sample in samples:
+            assert re.search(r'(?:^|,)engine_id="[^"]+"(?:,|$)', sample[2] or ""), sample[0]
+        values = {sample[1]: float(sample[3]) for sample in samples}
         if values.get("sbc_engine_connected") == 1 and predicate(values):
             if not prometheus_url:
                 return values
@@ -3081,6 +3083,8 @@ def _wait_for_prometheus(base_url, predicate, timeout_s=20):
             assert code == 200, raw.decode()
             result = json.loads(raw)
             assert result["status"] == "success", result
+            for sample in result["data"]["result"]:
+                assert sample["metric"].get("engine_id"), sample
             stored = {sample["metric"]["__name__"]: float(sample["value"][1]) for sample in result["data"]["result"]}
             if stored.get("sbc_engine_connected") == 1 and predicate(stored):
                 return stored

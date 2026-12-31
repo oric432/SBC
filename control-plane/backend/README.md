@@ -274,7 +274,7 @@ has no effect on known engines; replacement happens only on valid status.
 IDs return `unknown`. Socket references and monotonic timestamps stay internal, with ownership
 checked via `isOwnedBy`. Offline records retain the latest payload and timestamp until backend
 restart; there is no persistence or sharing between backend processes. The existing no-argument
-readers select the engine with the most recently accepted heartbeat for Prometheus.
+readers select the engine with the most recently accepted heartbeat. REST and Prometheus use the collection reader.
 `snapshots()` returns owned snapshots of all known engines, sorted by ascending engine ID
 using JavaScript string ordering, including offline records.
 
@@ -347,12 +347,12 @@ in the frontend, never proof that the engine is offline.
 ## Prometheus snapshot export
 
 `GET /metrics` returns Prometheus text using `@prometheus-io/client`, outside the JSON API
-envelope. Scrapes read only an owned process-local status snapshot, with no database queries.
+envelope. Scrapes read owned process-local snapshots of every known engine, with no database queries.
 Configure Prometheus to scrape the backend HTTP port at `/metrics`.
 
 | Metric | Type | Meaning |
 | --- | --- | --- |
-| `sbc_engine_connected` | gauge | 1 for a fresh current connection; otherwise 0, including unknown. |
+| `sbc_engine_connected` | gauge | 1 for a fresh owning connection; 0 for a known offline engine. |
 | `sbc_engine_last_received_timestamp_seconds` | gauge | Backend UTC heartbeat receive time in Unix seconds; absent before first heartbeat, retained offline. |
 | `sbc_engine_calls_active` | gauge | Absolute live logical sessions, including setup. |
 | `sbc_engine_calls_peak` | gauge | Process lifetime peak live sessions. |
@@ -362,9 +362,24 @@ Configure Prometheus to scrape the backend HTTP port at `/metrics`.
 | `sbc_engine_info` | gauge | 1 with a `version` label. |
 | `sbc_engine_route_snapshot_version` | gauge | Applied route version, omitted until available. |
 
-Business metrics carry `engine_id`; info also carries `version`. Connectivity and receive time
-describe the engine selected by the most recently accepted heartbeat. Business values are
-omitted when that engine reaches the monotonic 10-second heartbeat timeout or its owner closes. Missing optional values are omitted; valid zeros are exposed.
+All engine metrics require an `engine_id` label, including connectivity and last-received
+timestamp; info also carries `version`. Each engine exports its own absolute values without
+aggregation. Before any valid heartbeat there are no engine series.
+Connectivity is zero for known offline engines and their last-received timestamps remain available.
+Business samples are omitted when that engine reaches the monotonic 10-second heartbeat timeout
+or its owner closes. Prometheus marks those business series stale after a successful scrape;
+they are not exported as zero. Missing optional values are omitted; valid online zeros are exposed.
+
+Example samples for two known engines:
+
+```text
+sbc_engine_connected{engine_id="engine-01"} 1
+sbc_engine_connected{engine_id="engine-02"} 0
+sbc_engine_last_received_timestamp_seconds{engine_id="engine-01"} 1798711200
+sbc_engine_last_received_timestamp_seconds{engine_id="engine-02"} 1798711190
+sbc_engine_calls_total{engine_id="engine-01"} 10
+```
+
 Starting engines can be connected. Uptime is not extrapolated between heartbeats.
 
 An isolated registry per scrape exposes absolute totals: repeated snapshots and concurrent or
@@ -373,8 +388,8 @@ Prometheus reset handling applies (`rate`/`increase`). Old version labels disapp
 scrape. Backend restart clears status history. Engine transport remains exclusively WebSocket.
 
 Prometheus `up` measures backend scrape availability, which differs from engine connectivity:
-a successful scrape may report `sbc_engine_connected 0`. A failed scrape cannot establish engine
-offline status. Prometheus stores history; the backend retains only the latest snapshot.
+a successful scrape may report `sbc_engine_connected{engine_id="engine-01"} 0`. A failed scrape cannot establish engine
+offline status. Prometheus stores history; the backend retains only the latest snapshot per engine.
 
 Run `npm run test:unit` and `npm run simulator:test` for exposition and fake-engine coverage.
 Reuse the SIPp call and REGISTER scenarios for full-stack verification; scrape after a heartbeat
@@ -428,11 +443,11 @@ Useful PromQL queries (select a time range in the graph UI):
 | Query | Meaning |
 | --- | --- |
 | `up{job="sbc-backend"}` | Backend scrape succeeded (1) or failed (0). |
-| `sbc_engine_connected{job="sbc-backend"}` | Engine heartbeat freshness, independent of scrape health. |
-| `sbc_engine_calls_active{job="sbc-backend"}` | Live logical calls at sampling time. |
-| `sbc_engine_calls_peak{job="sbc-backend"}` | Process lifetime peak calls. |
-| `increase(sbc_engine_calls_total{job="sbc-backend"}[5m])` | Calls created over five minutes, accounting for observed counter resets. |
-| `sbc_engine_registered_users{job="sbc-backend"}` | Live registered AORs at sampling time. |
+| `sbc_engine_connected{job="sbc-backend",engine_id="engine-01"}` | Engine heartbeat freshness, independent of scrape health. |
+| `sbc_engine_calls_active{job="sbc-backend",engine_id="engine-01"}` | Live logical calls at sampling time. |
+| `sbc_engine_calls_peak{job="sbc-backend",engine_id="engine-01"}` | Process lifetime peak calls. |
+| `increase(sbc_engine_calls_total{job="sbc-backend",engine_id="engine-01"}[5m])` | Calls created over five minutes, accounting for observed counter resets. |
+| `sbc_engine_registered_users{job="sbc-backend",engine_id="engine-01"}` | Live registered AORs at sampling time. |
 
 Prometheus retains 15 days in its `prometheus_data` named volume. Container restart or
 `docker compose --profile observability stop prometheus` preserves stored samples. Engine

@@ -105,7 +105,7 @@ test(
   async (t) => {
     const { channel, advance } = loadChannel();
     const first = await connectFakeEngine(t, channel);
-    assert.match(await first.scrape(), /sbc_engine_connected 0/);
+    assert.doesNotMatch(await first.scrape(), /sbc_engine_/);
     assert.doesNotMatch(await first.scrape(), /sbc_engine_last_received_timestamp_seconds/);
     const send = async (value: typeof status) => {
       first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: value }));
@@ -120,8 +120,8 @@ test(
     };
     await send(current);
     const text = await first.scrape();
-    assert.match(text, /sbc_engine_connected 1/);
-    assert.match(text, /sbc_engine_last_received_timestamp_seconds 1798538400/);
+    assert.match(text, /sbc_engine_connected\{engine_id="channel-engine"\} 1/);
+    assert.match(text, /sbc_engine_last_received_timestamp_seconds\{engine_id="channel-engine"\} 1798538400/);
     assert.match(text, /sbc_engine_info\{engine_id="channel-engine",version="2"\} 1/);
     for (const [name, value] of Object.entries({
       calls_active: 0,
@@ -140,7 +140,7 @@ test(
     assert.equal(await first.scrape(), text);
     advance(1);
     const offline = await first.scrape();
-    assert.match(offline, /sbc_engine_connected 0/);
+    assert.match(offline, /sbc_engine_connected\{engine_id="channel-engine"\} 0/);
     assert.match(offline, /sbc_engine_last_received_timestamp_seconds/);
     assert.doesNotMatch(
       offline,
@@ -159,7 +159,7 @@ test(
     const closed = waitForFrame(first.engine, 'close');
     first.engine.close();
     await closed;
-    assert.match(await first.scrape(), /sbc_engine_connected 0/);
+    assert.match(await first.scrape(), /sbc_engine_connected\{engine_id="channel-engine"\} 0/);
     const next = await connectFakeEngine(t, channel);
     assert.doesNotMatch(await next.scrape(), /sbc_engine_uptime_seconds/);
     next.engine.send(JSON.stringify({ type: 'engine_status', engine_status: current }));
@@ -323,5 +323,90 @@ test(
     const secondClosed = waitForFrame(second, 'close');
     second.close();
     await secondClosed;
+  },
+);
+
+test(
+  'Prometheus keeps every engine series independent across timeout and disconnect',
+  { timeout: 10000 },
+  async (t) => {
+    const { channel, advance, setTime } = loadChannel();
+    const first = await connectFakeEngine(t, channel);
+    const second = new WebSocket(first.engine.url);
+    const initial = waitForFrame(second, 'message');
+    await waitForFrame(second, 'open');
+    await initial;
+    try {
+      const a = {
+        ...status,
+        engine_id: 'engine-01',
+        route_snapshot_version: 11,
+        metrics: { calls_active: 1, calls_peak: 3, calls_total: 7, registered_users: 2 },
+      };
+      const b = {
+        ...status,
+        engine_id: 'engine-02',
+        route_snapshot_version: 22,
+        metrics: { calls_active: 4, calls_peak: 6, calls_total: 13, registered_users: 5 },
+      };
+      first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: a }));
+      await first.flush();
+      advance(5000);
+      setTime('2026-12-29T10:00:05Z');
+      const pong = waitForFrame(second, 'pong');
+      second.send(JSON.stringify({ type: 'engine_status', engine_status: b }));
+      second.ping();
+      await pong;
+      const text = await first.scrape();
+      for (const [value, timestamp] of [
+        [a, 1798538400],
+        [b, 1798538405],
+      ] as const) {
+        const labels = `{engine_id="${value.engine_id}"}`;
+        for (const [name, count] of Object.entries({
+          connected: 1,
+          last_received_timestamp_seconds: timestamp,
+          uptime_seconds: value.uptime_seconds,
+          route_snapshot_version: value.route_snapshot_version,
+          ...value.metrics,
+        })) {
+          assert.ok(text.includes(`sbc_engine_${name}${labels} ${count}\n`), text);
+          assert.equal(text.split('\n').filter((line) => line.startsWith(`sbc_engine_${name}`)).length, 2);
+          assert.equal(text.split('\n').filter((line) => line.startsWith(`# TYPE sbc_engine_${name} `)).length, 1);
+        }
+        assert.ok(text.includes(`sbc_engine_info{engine_id="${value.engine_id}",version="2"} 1\n`));
+      }
+      assert.deepEqual(await Promise.all([first.scrape(), first.scrape()]), [text, text]);
+      advance(5000);
+      const expired = await first.scrape();
+      assert.match(expired, /sbc_engine_connected\{engine_id="engine-01"\} 0/);
+      assert.match(expired, /sbc_engine_connected\{engine_id="engine-02"\} 1/);
+      assert.match(expired, /sbc_engine_last_received_timestamp_seconds\{engine_id="engine-01"\} 1798538400/);
+      assert.doesNotMatch(
+        expired,
+        /sbc_engine_(?:calls_\w+|registered_users|uptime_seconds|info|route_snapshot_version)\{engine_id="engine-01"/,
+      );
+      assert.match(expired, /sbc_engine_calls_total\{engine_id="engine-02"\} 13/);
+      first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: a }));
+      await first.flush();
+      const closed = waitForFrame(second, 'close');
+      second.close();
+      await closed;
+      const disconnected = await first.scrape();
+      assert.match(disconnected, /sbc_engine_connected\{engine_id="engine-01"\} 1/);
+      assert.match(disconnected, /sbc_engine_connected\{engine_id="engine-02"\} 0/);
+      assert.match(disconnected, /sbc_engine_calls_total\{engine_id="engine-01"\} 7/);
+      assert.doesNotMatch(
+        disconnected,
+        /sbc_engine_(?:calls_\w+|registered_users|uptime_seconds|info|route_snapshot_version)\{engine_id="engine-02"/,
+      );
+      assert.match(disconnected, /sbc_engine_last_received_timestamp_seconds\{engine_id="engine-02"\} 1798538405/);
+    } finally {
+      if (second.readyState !== WebSocket.CLOSED) {
+        const closed = waitForFrame(second, 'close');
+        second.close();
+        await closed;
+      }
+    }
   },
 );
