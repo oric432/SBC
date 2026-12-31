@@ -4,7 +4,7 @@ import { engineStatusStore } from '../ws/engineStatusStore';
 
 const engineRouter = Router();
 engineRouter.get('/status', (_req, res) => {
-  sendSuccess(res, engineStatusStore.snapshot());
+  sendSuccess(res, { engines: engineStatusStore.snapshots() });
 });
 
 export default engineRouter;

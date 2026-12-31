@@ -38,6 +38,10 @@ export class EngineStatusStore {
     return { ...this.connectivity(engineId), engine_status: entry ? copyStatus(entry.record.status) : null };
   }
 
+  snapshots() {
+    return [...this.#records.keys()].sort().map((engineId) => this.snapshot(engineId));
+  }
+
   disconnect(socket: WebSocket): void {
     this.#disconnected.add(socket);
   }

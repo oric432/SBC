@@ -32,19 +32,22 @@ test('connectivity endpoint follows heartbeats, silence, close and reconnect', {
   const first = await connectFakeEngine(t, channel);
   assert.deepEqual(await first.endpoint(), {
     success: true,
-    data: { status: 'unknown', last_seen_at: null, engine_status: null },
+    data: { engines: [] },
   });
   first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: status }));
   await first.flush();
   const online = {
     success: true,
-    data: { status: 'online', last_seen_at: '2026-12-29T10:00:00.000Z', engine_status: status },
+    data: { engines: [{ status: 'online', last_seen_at: '2026-12-29T10:00:00.000Z', engine_status: status }] },
   };
   assert.deepEqual(await first.endpoint(), online);
   advance(10_000);
   first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: { ...status, state: 'bad' } }));
   await first.flush();
-  assert.deepEqual(await first.endpoint(), { ...online, data: { ...online.data, status: 'offline' } });
+  assert.deepEqual(await first.endpoint(), {
+    ...online,
+    data: { engines: [{ ...online.data.engines[0], status: 'offline' }] },
+  });
   const second = await connectFakeEngine(t, channel);
   second.engine.send(JSON.stringify({ type: 'engine_status', engine_status: status }));
   await second.flush();
@@ -59,7 +62,10 @@ test('connectivity endpoint follows heartbeats, silence, close and reconnect', {
   const closed = waitForFrame(second.engine, 'close');
   second.engine.close();
   await closed;
-  assert.deepEqual(await second.endpoint(), { ...online, data: { ...online.data, status: 'offline' } });
+  assert.deepEqual(await second.endpoint(), {
+    ...online,
+    data: { engines: [{ ...online.data.engines[0], status: 'offline' }] },
+  });
 });
 
 test(
@@ -113,7 +119,7 @@ test('complete snapshots replace metrics independently without ACK', { timeout: 
     await flush();
     assert.deepEqual(store.get(status.engine_id)?.status, current);
     assert.deepEqual(store.snapshot().engine_status, current);
-    assert.deepEqual((await endpoint()).data.engine_status, current);
+    assert.deepEqual((await endpoint()).data.engines[0].engine_status, current);
     assert.deepEqual(messages, []);
   }
 });

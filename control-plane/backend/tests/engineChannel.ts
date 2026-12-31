@@ -264,3 +264,64 @@ test('concurrent engines retain snapshots, queued events and originating ACKs', 
     { type: 'snapshot', routes_snapshot: { routes: [] }, users_snapshot: { users: [] }, seq: 4 },
   ]);
 });
+
+test(
+  'real status endpoint returns an owned, sorted collection including offline engines',
+  { timeout: 10000 },
+  async (t) => {
+    const { channel, store, advance } = loadChannel();
+    const first = await connectFakeEngine(t, channel);
+    assert.deepEqual(await first.endpoint(), { success: true, data: { engines: [] } });
+    first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: { ...status, state: 'invalid' } }));
+    await first.flush();
+    assert.deepEqual(await first.endpoint(), { success: true, data: { engines: [] } });
+    const second = new WebSocket(first.engine.url);
+    t.after(async () => {
+      if (second.readyState !== WebSocket.CLOSED) {
+        const closed = waitForFrame(second, 'close');
+        second.close();
+        await closed;
+      }
+    });
+    const initial = waitForFrame(second, 'message');
+    await waitForFrame(second, 'open');
+    await initial;
+    const metrics = { calls_active: 1, calls_peak: 2, calls_total: 3, registered_users: 4 };
+    const later = { ...status, engine_id: 'engine-02', metrics };
+    const earlier = { ...status, engine_id: 'engine-01', metrics };
+    first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: later }));
+    await first.flush();
+    const pong = waitForFrame(second, 'pong');
+    second.send(JSON.stringify({ type: 'engine_status', engine_status: earlier }));
+    second.ping();
+    await pong;
+    const expected = {
+      success: true,
+      data: {
+        engines: [earlier, later].map((engine_status) => ({
+          status: 'online',
+          last_seen_at: '2026-12-29T10:00:00.000Z',
+          engine_status,
+        })),
+      },
+    };
+    assert.deepEqual(await first.endpoint(), expected);
+    const read = await first.endpoint();
+    read.data.engines[0].engine_status.metrics.calls_total = 999;
+    read.data.engines.pop();
+    const snapshots = store.snapshots();
+    snapshots[0].engine_status!.metrics!.calls_total = 999;
+    assert.deepEqual(await first.endpoint(), expected);
+    const closed = waitForFrame(first.engine, 'close');
+    first.engine.close();
+    await closed;
+    expected.data.engines[1].status = 'offline';
+    assert.deepEqual(await first.endpoint(), expected);
+    advance(10000);
+    expected.data.engines[0].status = 'offline';
+    assert.deepEqual(await first.endpoint(), expected);
+    const secondClosed = waitForFrame(second, 'close');
+    second.close();
+    await secondClosed;
+  },
+);

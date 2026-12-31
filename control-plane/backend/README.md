@@ -274,11 +274,20 @@ has no effect on known engines; replacement happens only on valid status.
 IDs return `unknown`. Socket references and monotonic timestamps stay internal, with ownership
 checked via `isOwnedBy`. Offline records retain the latest payload and timestamp until backend
 restart; there is no persistence or sharing between backend processes. The existing no-argument
-readers select the engine with the most recently accepted heartbeat, preserving the single-status
-REST and Prometheus response shapes. They do not enumerate all engines.
+readers select the engine with the most recently accepted heartbeat for Prometheus.
+`snapshots()` returns owned snapshots of all known engines, sorted by ascending engine ID
+using JavaScript string ordering, including offline records.
 
-`GET /api/engine/status` returns `{ "success": true, "data": { "status": "online", "last_seen_at": "2026-12-29T10:00:00.000Z", "engine_status": { "engine_id": "engine-01", "boot_id": "boot-01", "version": "2", "uptime_seconds": 1234, "state": "ready" } } }`.
-Before the first valid heartbeat it returns `unknown` with `last_seen_at: null`.
+`GET /api/engine/status` returns:
+```json
+{"success":true,"data":{"engines":[{"status":"online","last_seen_at":"2026-12-31T10:00:00.000Z","engine_status":{"engine_id":"engine-01","boot_id":"boot-01","version":"2","uptime_seconds":1234,"state":"ready"}}]}}
+```
+The collection is sorted by ascending engine ID using JavaScript string ordering. Before any
+valid heartbeat, it returns `{ "success": true, "data": { "engines": [] } }`.
+Offline records retain their latest payload and receive timestamp until backend restart;
+there is no expiry eviction or persistence. Each response owns its records and nested metrics.
+This replaces the single-engine REST response: coordinate deployment with the frontend commit
+that consumes `data.engines`. The engine-to-backend WebSocket payload is unchanged.
 The engine sends status on connection and every 5 seconds. For each engine, `online` requires
 its owning socket to be open and its latest valid heartbeat to be less than 10 seconds old.
 At exactly 10 seconds or on owner disconnect it is `offline`, retaining its last status.
@@ -289,7 +298,7 @@ or scheduling delays. At the 10-second boundary, a late heartbeat can still caus
 report; the next valid heartbeat restores online status. Socket closure is reported immediately.
 Elapsed time uses a monotonic clock; `last_seen_at` is the backend UTC receive timestamp.
 Only an engine's owning socket may refresh its status; superseded socket messages and closure
-cannot affect its replacement. Backend restart clears all records, resetting connectivity to `unknown`.
+cannot affect its replacement. Backend restart clears all records, returning the REST collection to an empty array.
 Online means control-plane connectivity. The heartbeat state distinguishes `starting` from SIP-ready
 `ready`; Prometheus export remains separate.
 
@@ -329,9 +338,8 @@ Preserve these ACK-isolation tests when changing channel dispatch. Run
 `npm run simulator:test` for fake-engine simulation coverage and the existing route
 simulator regressions.
 
-The status REST response also includes `engine_status`: the latest validated heartbeat payload,
-or `null` before the first heartbeat. Offline responses retain the last payload as historical
-information. This exposes readiness, version, uptime and optional route snapshot version without
+Each REST collection record includes `engine_status`: its latest validated heartbeat payload.
+Offline records retain the last payload as historical information. This exposes readiness, version, uptime and optional route snapshot version without
 Prometheus; the WebSocket contract is unchanged. Backend request failure is status unavailable
 in the frontend, never proof that the engine is offline.
 

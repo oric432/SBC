@@ -335,3 +335,30 @@ test('per-engine snapshots own nested metrics and report transport closure witho
   assert.equal(store.snapshot('engine-02').status, 'online');
   assert.deepEqual(store.get(payload.engine_id)?.status, expected);
 });
+
+test('collection snapshots are sorted, retain offline engines and own all returned state', () => {
+  const store = new EngineStatusStore();
+  assert.deepEqual(store.snapshots(), []);
+  const first = socket();
+  const second = socket();
+  const metrics = { calls_active: 1, calls_peak: 2, calls_total: 3, registered_users: 4 };
+  store.set({ ...payload, engine_id: 'engine-02', metrics }, second);
+  store.set({ ...payload, metrics }, first);
+  store.disconnect(second);
+  const expected = store.snapshots();
+  assert.deepEqual(
+    expected.map((record) => record.engine_status!.engine_id),
+    ['engine-01', 'engine-02'],
+  );
+  assert.deepEqual(
+    expected.map((record) => record.status),
+    ['online', 'offline'],
+  );
+  const read = store.snapshots();
+  read[0].engine_status!.metrics!.calls_total = 999;
+  read[0].engine_status!.engine_id = 'changed';
+  read[1].last_seen_at = 'changed';
+  read.reverse();
+  read.pop();
+  assert.deepEqual(store.snapshots(), expected);
+});
