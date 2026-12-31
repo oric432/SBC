@@ -223,6 +223,16 @@ Status shares the serialized WebSocket write path with events, but bypasses the 
 and stop cancel the timer; reconnect discards pending status and takes a fresh snapshot.
 Status uses the existing Glaze transport and JSON helpers without expecting a response.
 
+Status is a replaceable snapshot: if one is missed, the next supplies fresh data.
+Retrying or replaying an old snapshot adds little value and can delay newer information.
+The backend uses heartbeat freshness and marks an engine offline after **10 seconds**
+without a valid status.
+
+Call lifecycle events require application ACKs because losing an event can leave incorrect
+database state. WebSocket/TCP already provides ordered, reliable transport while the
+connection is healthy. An application ACK for status would confirm backend processing
+of each snapshot, which this feature does not require.
+
 ```json
 {"type":"engine_status","engine_status":{"engine_id":"engine-01","boot_id":"unique-per-process-start","version":"2","uptime_seconds":1234,"state":"ready","route_snapshot_version":42,"metrics":{"calls_active":0,"calls_peak":2,"calls_total":10,"registered_users":3}}}
 ```
