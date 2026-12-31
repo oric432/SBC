@@ -1,5 +1,4 @@
 import { WebSocket } from 'ws';
-import { engineStatusSchema } from '../types/controlPlaneWs';
 import type { EngineStatus } from '../types/controlPlaneWs';
 
 export interface EngineStatusRecord {
@@ -88,8 +87,8 @@ export class EngineStatusStore {
     return { status: online ? 'online' : 'offline', last_seen_at: entry.record.received_at };
   }
 
-  set(payload: unknown, socket: WebSocket): void {
-    const status = engineStatusSchema.parse(payload);
+  // The channel validates the complete envelope before passing status to the store.
+  set(status: EngineStatus, socket: WebSocket): void {
     if (this.#disconnected.has(socket)) return;
     const identity = this.#identities.get(socket);
     if (identity !== undefined && (identity !== status.engine_id || !this.isOwnedBy(identity, socket))) return;

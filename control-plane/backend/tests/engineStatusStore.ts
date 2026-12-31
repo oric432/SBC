@@ -72,7 +72,7 @@ test('engine identities retain independent records and owners', () => {
   assert.equal(store.isOwnedBy(other.engine_id, first), false);
 });
 
-test('invalid arrivals preserve the previous record and owner without sampling the clock', () => {
+test('disconnected arrivals preserve the previous record and owner without sampling the clock', () => {
   let clockCalls = 0;
   const store = new EngineStatusStore(() => {
     clockCalls++;
@@ -81,7 +81,9 @@ test('invalid arrivals preserve the previous record and owner without sampling t
   const owner = socket();
   store.set(payload, owner);
   const original = store.get(payload.engine_id);
-  assert.throws(() => store.set({ ...payload, state: 'invalid' }, socket()));
+  const disconnected = socket();
+  store.disconnect(disconnected);
+  store.set({ ...payload, uptime_seconds: 0 }, disconnected);
   assert.deepEqual(store.get(payload.engine_id), original);
   assert.equal(store.isOwnedBy(payload.engine_id, owner), true);
   assert.equal(clockCalls, 1);
@@ -121,7 +123,6 @@ test('connectivity uses monotonic age, current socket ownership, and process-loc
   elapsed = 9_999;
   wall = new Date('2020-01-01T00:00:00Z');
   assert.equal(store.connectivity(payload.engine_id).status, 'online');
-  assert.throws(() => store.set({ ...payload, state: 'invalid' }, first));
   assert.deepEqual(store.connectivity(payload.engine_id), online);
   elapsed = 10_000;
   assert.equal(store.connectivity(payload.engine_id).status, 'offline');
@@ -140,7 +141,7 @@ test('connectivity uses monotonic age, current socket ownership, and process-loc
   assert.deepEqual(new EngineStatusStore().connectivity(payload.engine_id), { status: 'unknown', last_seen_at: null });
 });
 
-test('REST snapshot retains copied heartbeat details across offline and invalid arrivals', () => {
+test('REST snapshot retains copied heartbeat details across disconnect and reconnect', () => {
   const store = new EngineStatusStore();
   const owner = socket();
   Object.defineProperty(owner, 'readyState', { value: WebSocket.OPEN });
@@ -158,7 +159,6 @@ test('REST snapshot retains copied heartbeat details across offline and invalid 
   Object.defineProperty(next, 'readyState', { value: WebSocket.OPEN });
   store.connect(next);
   assert.equal(store.snapshot(payload.engine_id).status, 'offline');
-  assert.throws(() => store.set({ ...payload, state: 'invalid' }, next));
   assert.deepEqual(store.snapshot(payload.engine_id).engine_status, payload);
   store.set({ ...payload, state: 'starting', uptime_seconds: 0 }, next);
   assert.equal(store.snapshot(payload.engine_id).status, 'online');
@@ -283,7 +283,7 @@ test('same-ID replacement ignores stale messages and closure without affecting a
   assert.equal(clockCalls, 3);
 });
 
-test('first valid status binds identity and rejected statuses cannot change ownership or freshness', () => {
+test('bound sockets cannot change identity, ownership or freshness', () => {
   let clockCalls = 0;
   let monotonicCalls = 0;
   const store = new EngineStatusStore(
@@ -300,16 +300,12 @@ test('first valid status binds identity and rejected statuses cannot change owne
   const otherSocket = socket();
   const other = { ...payload, engine_id: 'engine-02' };
   store.connect(owner);
-  assert.throws(() => store.set({ ...other, state: 'invalid' }, owner));
   assert.equal(store.get(other.engine_id), undefined);
   store.set(payload, owner);
   store.set(other, otherSocket);
   const original = store.snapshot(payload.engine_id);
   const otherOriginal = store.snapshot(other.engine_id);
   const beforeRejected = monotonicCalls;
-  for (const invalid of [null, {}, { ...payload, metrics: null }, { ...payload, uptime_seconds: -1 }]) {
-    assert.throws(() => store.set(invalid, owner));
-  }
   store.set(other, owner);
   store.set({ ...payload, engine_id: 'engine-03' }, owner);
   assert.equal(store.get('engine-03'), undefined);

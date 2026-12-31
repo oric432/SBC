@@ -101,6 +101,76 @@ test('status preserves call and registration ACKs over WebSocket', { timeout: 10
 });
 
 test(
+  'invalid ingestion cannot bind identity, replace ownership or refresh heartbeat age',
+  { timeout: 10000 },
+  async (t) => {
+    const { channel, store, advance, setTime, applied, errors } = loadChannel();
+    const storeSet = t.mock.method(store, 'set');
+    const first = await connectFakeEngine(t, channel);
+    first.messages.length = 0;
+    const malformed = (value: typeof status) => [
+      '{"type":"engine_status",',
+      ...[
+        null,
+        [],
+        42,
+        {},
+        { type: 'engine_status' },
+        ...[
+          null,
+          {},
+          { ...value, state: 'invalid' },
+          { ...value, metrics: null },
+          { ...value, uptime_seconds: -1 },
+          { ...value, extra: true },
+        ].map((engine_status) => ({ type: 'engine_status', engine_status })),
+        { type: 'engine_status', engine_status: value, extra: true },
+      ].map((value) => JSON.stringify(value)),
+    ];
+    for (const frame of malformed(status)) first.engine.send(frame);
+    await first.flush();
+    assert.equal(storeSet.mock.callCount(), 0);
+    assert.deepEqual(store.snapshots(), []);
+    assert.deepEqual(first.messages, []);
+
+    const valid = { ...status, engine_id: 'validated-engine' };
+    first.engine.send(JSON.stringify({ type: 'engine_status', engine_status: valid }));
+    await first.flush();
+    const owner = storeSet.mock.calls[0].arguments[1];
+    assert.equal(store.isOwnedBy(valid.engine_id, owner), true);
+    assert.equal(store.get(status.engine_id), undefined);
+    const original = store.get(valid.engine_id);
+    const peer = await first.connectPeer();
+    peer.messages.length = 0;
+    advance(9999);
+    setTime('2026-12-29T10:01:00Z');
+    for (const frame of malformed(valid)) {
+      first.engine.send(frame);
+      peer.engine.send(frame);
+    }
+    await Promise.all([first.flush(), peer.flush()]);
+    assert.equal(errors.length, malformed(status).length * 3);
+    assert.equal(storeSet.mock.callCount(), 1);
+    assert.equal(store.isOwnedBy(valid.engine_id, owner), true);
+    assert.deepEqual(store.get(valid.engine_id), original);
+    assert.equal(store.connectivity(valid.engine_id).status, 'online');
+    advance(1);
+    assert.equal(store.connectivity(valid.engine_id).status, 'offline');
+    assert.deepEqual(first.messages, []);
+    assert.deepEqual(peer.messages, []);
+    assert.deepEqual(applied, []);
+
+    const other = { ...status, engine_id: 'other-engine' };
+    peer.engine.send(JSON.stringify({ type: 'engine_status', engine_status: other }));
+    await peer.flush();
+    assert.deepEqual(store.get(other.engine_id), { status: other, received_at: '2026-12-29T10:01:00.000Z' });
+    assert.equal(store.isOwnedBy(valid.engine_id, owner), true);
+    assert.deepEqual(store.get(valid.engine_id), original);
+    assert.deepEqual(peer.messages, []);
+  },
+);
+
+test(
   'Prometheus absolute snapshots, types, zeros, resets, timeout, closure and recovery',
   { timeout: 10000 },
   async (t) => {
