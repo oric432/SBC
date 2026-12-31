@@ -136,7 +136,7 @@ The engine publishes status on connection and every 5 seconds; the backend valid
 - Configure a nonempty top-level `engine_id` once per deployment and retain it across restarts.
 - `SbcApp` owns `Metrics`, which owns `EngineStatusSource`, `RoutingMetrics`, `CallMetrics`, and `RegistrationMetrics`. `Metrics` must outlive its consumers, including `ControlPlaneClient`. Complete aggregator initialization before starting consumers, and app initialization before exposing the app to status readers.
 - Keep boot identity and steady-clock startup time fixed for the application lifetime, including reconnects.
-- Use `metrics/engine_version.hpp` as the engine version source.
+- Use `core/engine_version.hpp` as the engine version source.
 - Return owned status values; readiness is atomic and routing status is copied under its own metrics lock.
 - Publish route version to `RoutingMetrics` only after successful snapshot application; rejection preserves the previous version. Collection never reads routing tables.
 - Injected clocks must share the startup time's steady-clock epoch, be nondecreasing, and support concurrent calls. Uptime is nonnegative whole seconds.
@@ -210,7 +210,8 @@ Serialization failures are logged and the next periodic send is still scheduled.
 The CMake dependency map is `control_plane -> metrics -> protocols -> sbc_core`,
 with `control_plane -> protocols` for reliable event serialization. `protocols` owns
 the shared envelope helpers and depends on Glaze; it has no dependency on the metrics
-library or control-plane transport. The protocol's version header is a compile-time constant.
+library or control-plane transport. The compile-time engine version constant lives in
+`src/core/engine_version.hpp`, shared through `sbc_core`.
 `SbcApp` initializes the aggregator before starting the client and keeps it alive until
 the client and its asynchronous work have stopped. Timer, replacement, reconnect, and ACK
 queue responsibilities remain in the client and transport.

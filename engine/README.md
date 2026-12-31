@@ -91,7 +91,8 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 
 ## Process identity and status snapshots
 
-The `metrics` library in `src/metrics` provides the engine version and the `Metrics` aggregator.
+The shared core header `src/core/engine_version.hpp` defines the authoritative compile-time engine
+version. The `metrics` library in `src/metrics` provides the `Metrics` aggregator.
 `SbcApp` owns `Metrics`, which owns `EngineStatusSource`, `RoutingMetrics`, `CallMetrics`, and `RegistrationMetrics`; `Metrics::snapshot()` is the collection
 entry point and returns the existing `Protocols::EngineStatus` payload. The engine and unit tests
 link the same static library target.
@@ -293,7 +294,8 @@ Serialization failures are logged and the next periodic send is still scheduled.
 The CMake dependency map is `control_plane -> metrics -> protocols -> sbc_core`,
 with `control_plane -> protocols` for reliable event serialization. `protocols` owns
 the shared envelope helpers and depends on Glaze; it has no dependency on the metrics
-library or control-plane transport. The protocol's version header is a compile-time constant.
+library or control-plane transport. The compile-time engine version constant lives in
+`src/core/engine_version.hpp`, shared through `sbc_core`.
 `SbcApp` initializes the aggregator before starting the client and keeps it alive until
 the client and its asynchronous work have stopped. Timer, replacement, reconnect, and ACK
 queue responsibilities remain in the client and transport.

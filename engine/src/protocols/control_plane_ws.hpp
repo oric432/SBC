@@ -6,7 +6,7 @@
 #include <string>
 #include <variant>
 #include <glaze/glaze.hpp>
-#include "metrics/engine_version.hpp"
+#include "core/engine_version.hpp"
 #include "call_event.hpp"
 #include "sip_registrar.hpp"
 #include "sip_routes.hpp"
@@ -34,7 +34,7 @@ constexpr std::string_view kCallUpdated = "call_updated";
 constexpr std::string_view kCallTerminated = "call_terminated";
 } // namespace WsMessageType
 
-enum class EngineState { Starting, Ready };
+enum class EngineState : std::uint8_t { Starting, Ready };
 
 struct EngineBusinessMetrics {
     std::uint64_t calls_active{};

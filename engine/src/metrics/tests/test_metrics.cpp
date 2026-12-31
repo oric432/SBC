@@ -9,7 +9,7 @@
 
 #include <glaze/glaze.hpp>
 
-#include "metrics/engine_version.hpp"
+#include "core/engine_version.hpp"
 #include "metrics/metrics.hpp"
 
 namespace SbcEngine {
