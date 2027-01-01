@@ -41,6 +41,13 @@ struct EngineBusinessMetrics {
     std::uint64_t calls_peak{};
     std::uint64_t calls_total{};
     std::uint64_t registered_users{};
+
+    struct glaze_json_schema {
+        glz::schema calls_active{.description = "Number of active logical call sessions"};
+        glz::schema calls_peak{.description = "Highest number of active logical call sessions in this process"};
+        glz::schema calls_total{.description = "Total logical call sessions created by this process"};
+        glz::schema registered_users{.description = "Number of AORs with at least one unexpired contact"};
+    };
 };
 
 struct EngineStatus {
@@ -51,6 +58,16 @@ struct EngineStatus {
     EngineState state{EngineState::Starting};
     std::optional<std::int64_t> route_snapshot_version = std::nullopt;
     std::optional<EngineBusinessMetrics> metrics = std::nullopt;
+
+    struct glaze_json_schema {
+        glz::schema engine_id{.description = "Stable identifier for the engine deployment"};
+        glz::schema boot_id{.description = "Identifier for this engine process start"};
+        glz::schema version{.description = "Engine status contract version"};
+        glz::schema uptime_seconds{.description = "Whole seconds elapsed since this process started"};
+        glz::schema state{.description = "Engine readiness state: starting or ready"};
+        glz::schema route_snapshot_version{.description = "Version of the last successfully applied route snapshot"};
+        glz::schema metrics{.description = "Optional business metrics snapshot"};
+    };
 };
 
 struct WsAck {
