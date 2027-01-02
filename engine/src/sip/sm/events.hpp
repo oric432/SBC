@@ -97,9 +97,11 @@ struct CallError {
     TerminationReason reason_ = TerminationReason::kEngineRequested;
 };
 
-struct CallEnded {
-    TerminationReason reason_ = TerminationReason::kEngineRequested;
+struct CallTimedOut {
+    TerminationReason reason_ = TerminationReason::kHoldTimeout;
 };
+
+struct CallEnded {};
 
 // Stateless/Simple Message SM Events
 struct MessageReceived {};
