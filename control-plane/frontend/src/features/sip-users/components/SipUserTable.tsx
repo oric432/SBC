@@ -49,6 +49,7 @@ export const SipUserTable = memo(function SipUserTable({
                         <TableHead>Username</TableHead>
                         <TableHead>Realm</TableHead>
                         <TableHead>Status</TableHead>
+                        <TableHead>Max calls</TableHead>
                         <TableHead className="w-10" />
                     </TableRow>
                 </TableHeader>
@@ -69,6 +70,9 @@ export const SipUserTable = memo(function SipUserTable({
                                 >
                                     {user.enabled ? "Enabled" : "Disabled"}
                                 </Badge>
+                            </TableCell>
+                            <TableCell className="tabular-nums">
+                                {user.max_calls || "Unlimited"}
                             </TableCell>
                             <TableCell>
                                 <DropdownMenu>

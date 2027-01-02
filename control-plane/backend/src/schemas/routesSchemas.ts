@@ -122,6 +122,7 @@ const ruleIdSchema = z
 const ruleFields = {
   id: ruleIdSchema,
   priority: int32Schema,
+  max_calls: int32Schema.min(0).optional(),
   match: routeMatchSchema,
   rewrite: routeRewriteSchema,
 };

@@ -1,5 +1,4 @@
-#ifndef SBC_ENGINE_TESTS_RECORDING_CALL_EVENT_SINK_HPP
-#define SBC_ENGINE_TESTS_RECORDING_CALL_EVENT_SINK_HPP
+#pragma once
 
 #include <algorithm>
 #include <utility>
@@ -27,5 +26,3 @@ public:
 };
 
 } // namespace SbcEngine
-
-#endif

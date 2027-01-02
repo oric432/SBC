@@ -1,9 +1,14 @@
 // NOLINTBEGIN(bugprone-unchecked-optional-access)
 
+#include <format>
+#include <limits>
+#include <utility>
 #include <catch2/catch_test_macros.hpp>
 
 #include "control_plane/ws_utils.hpp"
 #include "core/utils/error.hpp"
+#include "sip/registrar/users_store.hpp"
+#include "sip/route_table/routes_store.hpp"
 
 namespace SbcEngine {
 
@@ -119,6 +124,61 @@ TEST_CASE("parse_incoming_message parses snapshots and acknowledgement outcomes"
     REQUIRE(failure.has_value());
     REQUIRE(std::holds_alternative<Protocols::WsAck>(*failure));
     CHECK_FALSE(std::get<Protocols::WsAck>(*failure).success);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 assertions expand to control flow.
+TEST_CASE("Snapshot max_calls is optional and invalid pushes preserve active policy") {
+    constexpr std::string_view kSnapshot = R"({{
+        "type": "snapshot",
+        "routes_snapshot": {{
+            "schema_version": 2, "table_id": "main", "version": 1,
+            "routes": [{{
+                "id": "route", "match": {{"dest_pattern": "123", "source_cidr": []}},
+                "action": "route", "targets": [{{"kind": "sip", "address": "192.0.2.1", "port": 5060}}],
+                "priority": 1, "rewrite": {{}} {}
+            }}]
+        }},
+        "users_snapshot": {{"users": [{{"username": "alice", "realm": "sbc.local", "ha1": "", "enabled": true {}}}]}}
+    }})";
+
+    RoutesStore routes;
+    UsersStore users;
+    const auto apply = [&](std::string_view route_field, std::string_view user_field) {
+        auto message = parse_incoming_message(std::format(kSnapshot, route_field, user_field));
+        if (!message) {
+            return false;
+        }
+        auto& snapshot = std::get<Protocols::WsEnvelope>(*message);
+        REQUIRE(routes.set_snapshot(std::move(*snapshot.routes_snapshot)));
+        users.set_snapshot(std::move(*snapshot.users_snapshot));
+        return true;
+    };
+    const RouteQuery query{.destination_ = "123", .source_address_ = "192.0.2.2", .source_user_ = std::nullopt};
+    REQUIRE(apply("", ""));
+    CHECK(routes.decide(query).rule_.value().max_calls == 0);
+    CHECK(users.find("alice", "sbc.local").value().max_calls == 0);
+
+    constexpr std::string_view kUnlimited = R"(, "max_calls": 0)";
+    REQUIRE(apply(kUnlimited, kUnlimited));
+    CHECK(routes.decide(query).rule_.value().max_calls == 0);
+    CHECK(users.find("alice", "sbc.local").value().max_calls == 0);
+
+    constexpr auto kLargestLimit = std::numeric_limits<std::size_t>::max();
+    const auto largest_field = std::format(R"(, "max_calls": {})", kLargestLimit);
+    REQUIRE(apply(largest_field, largest_field));
+    CHECK(routes.decide(query).rule_.value().max_calls == kLargestLimit);
+    CHECK(users.find("alice", "sbc.local").value().max_calls == kLargestLimit);
+
+    constexpr std::string_view kLimit = R"(, "max_calls": 1)";
+    REQUIRE(apply(kLimit, kLimit));
+
+    const auto* const invalid = GENERATE("-1", "18446744073709551616", "null", "true", "1.5", R"("1")");
+    CAPTURE(invalid);
+    const auto invalid_field = std::format(R"(, "max_calls": {})", invalid);
+    CHECK_FALSE(apply(invalid_field, ""));
+    CHECK_FALSE(apply("", invalid_field));
+    CHECK(routes.decide(query).rule_.value().max_calls == 1);
+    CHECK(users.find("alice", "sbc.local").value().max_calls == 1);
 }
 
 TEST_CASE("parse_envelope parses a seq value beyond int32 range") {

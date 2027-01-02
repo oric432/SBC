@@ -12,7 +12,6 @@
 #include "sip/call/call_session.hpp"
 #include "sip/registrar/binding_store.hpp"
 #include "sip/router/extract_utils.hpp"
-#include "sip/route_table/routes_store.hpp"
 #include "sip/stack/inv_session.hpp"
 #include "sip/stack/sdp.hpp"
 #include "core/utils/log.hpp"
@@ -117,39 +116,22 @@ void finish_exchange(CallSession& session, ExchangeOutcome outcome) {
 
 void SetupActions::begin_setup() {
     session_.report_call_started();
-    // Acknowledge the INVITE before routing to suppress retransmissions on unreliable transports.
+    // Acknowledge the INVITE before attempting a target to suppress retransmissions on unreliable transports.
     if (!Inv::answer_request(session_.inv_caller(), session_.current_rdata(), PJSIP_SC_TRYING)) {
         Log::sip()->warn("[{}] initial 100 Trying failed", session_.call_id());
     }
-    const std::string source_address = extract_source_address(session_.current_rdata());
-    const auto source_aor =
-        stores_.bindings_ != nullptr
-            ? stores_.bindings_->find_aor_by_source_address(source_address, std::chrono::steady_clock::now())
-            : std::nullopt;
-    std::optional<std::string> source_user;
-    if (source_aor) {
-        source_user = extract_user_from_aor(source_aor.value());
-    }
-    auto decision = stores_.routes_ != nullptr ? stores_.routes_->decide(
-                                                     RouteQuery{
-                                                         .destination_ = extract_uri_user(session_.request_uri()),
-                                                         .source_address_ = source_address,
-                                                         .source_user_ = source_user,
-                                                     })
-                                               : RouteDecision{};
-    // Keep the same rule across target retries even if the routing snapshot is replaced.
-    selected_route_ = decision.kind_ == RouteDecision::Kind::kRoute ? std::move(decision.rule_) : std::nullopt;
 }
 
 RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
     const std::string& request_uri = session_.request_uri();
 
-    if (!selected_route_) {
+    const auto& selected_route = session_.selected_route();
+    if (!selected_route) {
         Log::sip()->warn("[{}] route policy rejected {}", session_.call_id(), request_uri);
         return {.kind_ = RouteResolution::Kind::kRejected, .attempt_ = {}};
     }
 
-    const auto& route = *selected_route_;
+    const auto& route = *selected_route;
 
     if (route.targets.empty()) {
         Log::sip()->warn("[{}] route for {} has no target", session_.call_id(), request_uri);

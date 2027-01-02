@@ -5,6 +5,7 @@ export interface SipUser {
     username: string;
     realm: string;
     enabled: boolean;
+    max_calls?: number;
 }
 
 export interface CreateSipUserPayload {
@@ -12,10 +13,12 @@ export interface CreateSipUserPayload {
     realm: string;
     password: string;
     enabled: boolean;
+    max_calls?: number;
 }
 
 export interface UpdateSipUserPayload {
     id: number;
     password?: string;
     enabled: boolean;
+    max_calls?: number;
 }

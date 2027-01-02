@@ -30,6 +30,8 @@ export interface SipRouteRewrite {
 export interface SipRouteRule {
   id: string;
   priority: number;
+  // Zero or omission means unlimited.
+  max_calls?: number;
   match: SipRouteMatch;
   action: 'route' | 'reject';
   targets: SipRouteTarget[];

@@ -124,6 +124,7 @@ export const RouteTable = memo(function RouteTable({
               <TableHead>Destination pattern</TableHead>
               <TableHead>Action</TableHead>
               <TableHead>Targets</TableHead>
+              <TableHead>Max calls</TableHead>
               <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
@@ -178,6 +179,9 @@ export const RouteTable = memo(function RouteTable({
                       ))}
                     </ol>
                   )}
+                </TableCell>
+                <TableCell className="tabular-nums">
+                  {route.max_calls || "Unlimited"}
                 </TableCell>
                 <TableCell>
                   <DropdownMenu>

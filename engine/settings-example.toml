@@ -25,7 +25,7 @@ rtp_inactivity_timeout_s = 60
 
 # End a call after this many consecutive seconds on hold.
 max_hold_duration_s = 0  # 0 disables the hold limit
-# Maximum number of concurrent calls across the engine. Non-positive values disable the limit.
+# Maximum number of concurrent calls across the engine. Zero disables the limit; negative values are rejected.
 max_concurrent_calls = 0
 
 [sip.health_probe]
