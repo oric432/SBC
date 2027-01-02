@@ -11,6 +11,7 @@
 #include <boost/container_hash/hash.hpp>
 
 #include "sip/route_table/dial_pattern.hpp"
+#include "sip/route_health/target_health_tracker.hpp"
 
 namespace SbcEngine {
 
@@ -271,6 +272,27 @@ struct SourceRank {
 }
 
 } // namespace
+
+std::optional<std::size_t> select_next_route_target(
+    std::span<const Protocols::SipRouteTarget> targets,
+    std::span<const std::size_t> attempted_indices,
+    const std::function<std::optional<TargetHealthState>(const SipTarget&)>& health_lookup) {
+    std::optional<std::size_t> first_remaining;
+    for (std::size_t index = 0; index < targets.size(); ++index) {
+        if (std::ranges::contains(attempted_indices, index)) {
+            continue;
+        }
+        if (!first_remaining) {
+            first_remaining = index;
+        }
+        const auto& target = targets.at(index);
+        if (target.kind != Protocols::SipRouteTargetKind::kSip || !health_lookup ||
+            health_lookup({.address_ = target.address, .port_ = target.port}) != TargetHealthState::kDown) {
+            return index;
+        }
+    }
+    return first_remaining;
+}
 
 std::size_t SipTargetHash::operator()(const SipTarget& target) const noexcept {
     std::size_t seed = 0;

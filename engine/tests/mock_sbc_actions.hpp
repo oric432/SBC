@@ -32,9 +32,13 @@ public:
     bool early_media_relayed_ = false;
     int last_relayed_status_code_ = 0;
 
-    void begin_setup() override { calls_.emplace_back("begin_setup"); }
-    RouteResolution resolve_route(std::size_t candidate_index = 0) override {
-        calls_.emplace_back("resolve_route:" + std::to_string(candidate_index));
+    void begin_setup() override {
+        calls_.emplace_back("begin_setup");
+        next_resolution_ = 0;
+    }
+    RouteResolution resolve_next_route() override {
+        const auto candidate_index = next_resolution_++;
+        calls_.emplace_back("resolve_next_route:" + std::to_string(candidate_index));
         if (!route_resolutions_.empty()) {
             return candidate_index < route_resolutions_.size() ? route_resolutions_.at(candidate_index)
                                                                : RouteResolution{};
@@ -94,6 +98,9 @@ public:
         calls_.clear();
         started_attempts_.clear();
     }
+
+private:
+    std::size_t next_resolution_ = 0;
 };
 
 class MockDialogActions : public IDialogActions {

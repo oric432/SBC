@@ -1,4 +1,6 @@
 #pragma once
+#include <functional>
+#include <optional>
 
 #include "sip/call/pj_context.hpp"
 #include "sip/engine_stores.hpp"
@@ -19,9 +21,10 @@ public:
         CallManager* manager,
         const EngineStores& stores,
         RegistrarConfig* registrar_config,
-        boost::asio::any_io_executor executor)
+        boost::asio::any_io_executor executor,
+        std::function<std::optional<TargetHealthState>(const SipTarget&)> health_lookup = {})
         : call_manager_(manager)
-        , request_actions_(ctx, manager, stores, std::move(executor))
+        , request_actions_(ctx, manager, stores, std::move(executor), std::move(health_lookup))
         , options_actions_(ctx)
         , options_sm_(options_actions_, "")
         , registrar_actions_(ctx, stores.users_, stores.bindings_, registrar_config)
@@ -31,6 +34,10 @@ public:
     // exists (see its own doc comment), so the sink is wired up separately,
     // once ControlPlaneClient is.
     void set_registration_sink(IRegistrationSink* sink) { registrar_actions_.set_registration_sink(sink); }
+
+    void set_health_lookup(std::function<std::optional<TargetHealthState>(const SipTarget&)> lookup) {
+        request_actions_.set_health_lookup(std::move(lookup));
+    }
 
     void set_register_lockouts(const RegistrarSettings& settings) { registrar_actions_.set_lockouts(settings); }
 

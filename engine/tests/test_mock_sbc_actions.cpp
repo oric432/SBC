@@ -9,13 +9,13 @@ using namespace SbcEngine;
 TEST_CASE("Mock setup actions record calls and reset", "[sbc_mock]") {
     MockSetupActions actions;
 
-    REQUIRE(actions.resolve_route().kind_ == RouteResolution::Kind::kFound);
+    REQUIRE(actions.resolve_next_route().kind_ == RouteResolution::Kind::kFound);
     actions.start_exchange(RouteAttempt{.destination_ = "callee", .required_codec_ = std::nullopt});
-    REQUIRE(actions.was_called("resolve_route"));
+    REQUIRE(actions.was_called("resolve_next_route"));
     REQUIRE(actions.was_called("start_exchange:callee"));
 
     actions.reset();
-    REQUIRE_FALSE(actions.was_called("resolve_route"));
+    REQUIRE_FALSE(actions.was_called("resolve_next_route"));
 }
 
 TEST_CASE("Mock dialog and options actions record calls", "[sbc_mock]") {

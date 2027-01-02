@@ -44,7 +44,7 @@ std::string extract_from_uri(pjsip_rx_data* rx_data);
 std::string extract_from_display_name(pjsip_rx_data* rx_data);
 
 // Pulls the "user" part out of a SIP URI like "sip:callee@sbc.local", so the
-// outbound Request-URI SetupActions::resolve_route() builds for a route's
+// outbound Request-URI SetupActions::resolve_next_route() builds for a route's
 // destination keeps the same user (destinations only carry an IP:port, not an
 // identity of their own).
 std::string extract_uri_user(const std::string& uri);
@@ -55,7 +55,7 @@ std::string extract_uri_user(const std::string& uri);
 std::string extract_uri_host(const std::string& uri);
 
 // Composes the BindingStore key RegistrarActions writes on REGISTER and
-// SetupActions::resolve_route() reads on an inbound INVITE. The two sides
+// SetupActions::resolve_next_route() reads on an inbound INVITE. The two sides
 // derive user/host independently (To-header user + matched realm vs.
 // extract_uri_user()/extract_uri_host() on the request-URI) -- both must
 // agree on this format or routing to a registered user silently breaks.

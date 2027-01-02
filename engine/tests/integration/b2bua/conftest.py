@@ -275,15 +275,20 @@ def start_sipp(
     *,
     trace: bool = False,
     ignore_unexpected: bool = False,
-    calls: int = 1,
+    calls: int | None = 1,
     rate: int | None = None,
     action_log: Path | None = None,
     retransmit: bool = True,
+    answer_options: bool = True,
 ):
     args = [str(sipp_binary), "-sf", str(scenario)]
     if target is not None:
         args.append(target)
-    args += ["-i", local_ip, "-p", str(local_port), "-mp", str(media_port), "-m", str(calls), "-nostdin", "-aa"]
+    args += ["-i", local_ip, "-p", str(local_port), "-mp", str(media_port), "-nostdin"]
+    if calls is not None:
+        args += ["-m", str(calls)]
+    if answer_options:
+        args.append("-aa")
     if rate is not None:
         args += ["-r", str(rate), "-l", str(calls), "-bind_local"]
     if not retransmit:
@@ -353,6 +358,8 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
         callee_calls: int = 1,
         caller_rate: int | None = None,
         caller_log: Path | None = None,
+        answer_options: bool = True,
+        before_call: Callable[[], None] | None = None,
     ) -> str | None:
         sbc_engine.log_start = len(sbc_engine.log_lines)
         callee_message_file = callee_scenario.with_suffix(".messages.log") if trace_callee_messages else None
@@ -365,7 +372,10 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
             ports.callee_media_port,
             callee_message_file,
             trace=trace,
-            calls=callee_calls,
+            answer_options=answer_options,
+            ignore_unexpected=not answer_options,
+            # Ignored probe scenarios must not consume the INVITE call limit.
+            calls=callee_calls if answer_options else None,
         )
         # Give the callee time to bind before the caller dials it; matches
         # the previous run_test.py orchestration.
@@ -373,6 +383,13 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
         if callee.poll() is not None:
             output, _ = callee.communicate()
             pytest.fail(f"callee sipp exited early ({callee.returncode}):\n{output}")
+
+        if before_call is not None:
+            try:
+                before_call()
+            except BaseException:
+                stop_sipp(callee)
+                raise
 
         caller = start_sipp(
             sipp_binary,
@@ -392,6 +409,8 @@ def run_sipp_pair(sipp_binary: Path, sbc_engine, ports: Ports) -> Callable[..., 
             )
             if sbc_engine.process is not None and sbc_engine.process.poll() is not None:
                 pytest.fail(f"SbcEngine exited during the call ({sbc_engine.process.returncode}):\n{sbc_engine.log_tail()}")
+            if not answer_options:
+                stop_sipp(callee)
             callee_output = _communicate_sipp(
                 callee,
                 callee_scenario,

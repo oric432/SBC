@@ -12,6 +12,7 @@
 
 #include "sip/route_table/dial_pattern.hpp"
 #include "sip/route_table/routes_store.hpp"
+#include "sip/route_health/target_health_tracker.hpp"
 
 namespace SbcEngine {
 
@@ -71,6 +72,151 @@ SipTargetsSnapshot require_targets_snapshot(const RoutesStore& routes, std::uint
 }
 
 } // namespace
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
+TEST_CASE("Route selection preserves order and falls back among remaining targets", "[routes_store][candidates]") {
+    struct SelectionCase {
+        std::array<std::optional<TargetHealthState>, 3> health_;
+        std::vector<std::size_t> expected_;
+    };
+    constexpr auto kUp = TargetHealthState::kUp;
+    constexpr auto kDown = TargetHealthState::kDown;
+    constexpr auto kUnknown = TargetHealthState::kUnknown;
+    const std::array cases{
+        SelectionCase{.health_ = {kUp, kUp, kUp}, .expected_ = {0, 1, 2}},
+        SelectionCase{.health_ = {kDown, kUp, kUp}, .expected_ = {1, 2, 0}},
+        SelectionCase{.health_ = {kUp, kDown, kUp}, .expected_ = {0, 2, 1}},
+        SelectionCase{.health_ = {kDown, kDown, kUp}, .expected_ = {2, 0, 1}},
+        SelectionCase{.health_ = {kDown, kDown, kDown}, .expected_ = {0, 1, 2}},
+        SelectionCase{.health_ = {kDown, kUnknown, kDown}, .expected_ = {1, 0, 2}},
+        SelectionCase{.health_ = {kDown, std::nullopt, kDown}, .expected_ = {1, 0, 2}},
+        SelectionCase{.health_ = {std::nullopt, std::nullopt, std::nullopt}, .expected_ = {0, 1, 2}},
+    };
+    const std::vector<Protocols::SipRouteTarget> targets{
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "A", .port = kTestPort, .codec = std::nullopt},
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "B", .port = kTestPort, .codec = std::nullopt},
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "A", .port = kTestPort + 1, .codec = std::nullopt},
+    };
+    for (const auto& test_case : cases) {
+        std::vector<std::size_t> attempted;
+        const auto lookup = [&](const SipTarget& target) {
+            if (target.port_ != kTestPort) {
+                return test_case.health_.at(2);
+            }
+            return test_case.health_.at(target.address_ == "A" ? 0 : 1);
+        };
+        for (const auto expected : test_case.expected_) {
+            const auto selected = select_next_route_target(targets, attempted, lookup);
+            REQUIRE(selected == expected);
+            attempted.push_back(expected);
+        }
+        CHECK_FALSE(select_next_route_target(targets, attempted, lookup));
+    }
+}
+
+TEST_CASE("Route candidates handle empty and single down routes", "[routes_store][candidates]") {
+    auto targets = make_snapshot("default", 1, "192.0.2.1").routes.front().targets;
+    std::size_t lookups = 0;
+    const auto lookup = [&](const SipTarget&) -> std::optional<TargetHealthState> {
+        ++lookups;
+        return TargetHealthState::kDown;
+    };
+    CHECK(!select_next_route_target({}, {}, lookup));
+    CHECK(lookups == 0);
+    CHECK(select_next_route_target(targets, {}, lookup) == 0);
+    CHECK(lookups == 1);
+}
+
+TEST_CASE("Registered route candidates bypass probe health lookup", "[routes_store][candidates]") {
+    auto targets = make_snapshot("default", 1, "alice").routes.front().targets;
+    targets.front().kind = Protocols::SipRouteTargetKind::kRegistered;
+    std::vector<SipTarget> looked_up;
+    const auto lookup = [&](const SipTarget& target) -> std::optional<TargetHealthState> {
+        looked_up.push_back(target);
+        return TargetHealthState::kDown;
+    };
+    CHECK(select_next_route_target(targets, {}, lookup) == 0);
+    CHECK(looked_up.empty());
+
+    targets.insert(
+        targets.begin(),
+        {
+            .kind = Protocols::SipRouteTargetKind::kSip,
+            .address = "192.0.2.1",
+            .port = kTestPort,
+            .codec = std::nullopt,
+        });
+    targets.push_back(targets.front());
+    CHECK(select_next_route_target(targets, {}, lookup) == 1);
+    CHECK(
+        looked_up == std::vector<SipTarget>{
+                         {.address_ = "192.0.2.1", .port_ = kTestPort},
+                     });
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
+TEST_CASE("Route selection rechecks health without retrying attempted indices", "[routes_store][candidates]") {
+    const std::vector<Protocols::SipRouteTarget> targets{
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "A", .port = kTestPort, .codec = std::nullopt},
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "B", .port = kTestPort, .codec = std::nullopt},
+        {.kind = Protocols::SipRouteTargetKind::kSip, .address = "C", .port = kTestPort, .codec = std::nullopt},
+    };
+    auto state = TargetHealthState::kDown;
+    std::vector<std::size_t> attempted;
+    const auto lookup = [&](const SipTarget& target) -> std::optional<TargetHealthState> {
+        CHECK(target.address_ != "C");
+        return state;
+    };
+    CHECK(select_next_route_target(targets, {}, {}) == 0);
+    const auto initial_lookup = [](const SipTarget& target) {
+        return target.address_ == "C" ? TargetHealthState::kUp : TargetHealthState::kDown;
+    };
+    REQUIRE(select_next_route_target(targets, attempted, initial_lookup) == 2);
+    attempted.push_back(2);
+    SECTION("Recovery returns an earlier configured target") {
+        state = TargetHealthState::kUp;
+    }
+    SECTION("All remaining targets down falls back in configured order") {}
+    REQUIRE(select_next_route_target(targets, attempted, lookup) == 0);
+    attempted.push_back(0);
+    REQUIRE(select_next_route_target(targets, attempted, lookup) == 1);
+    attempted.push_back(1);
+    CHECK_FALSE(select_next_route_target(targets, attempted, lookup));
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- Catch2 expands assertions into control flow.
+TEST_CASE("Route replacement leaves captured rules and candidates unchanged", "[routes_store][candidates]") {
+    RoutesStore routes;
+    auto snapshot = make_snapshot("default", 1, "192.0.2.1");
+    auto backup = snapshot.routes.front().targets.front();
+    backup.address = "192.0.2.2";
+    snapshot.routes.front().targets.push_back(backup);
+    REQUIRE(routes.set_snapshot(snapshot));
+    const RouteQuery query{.destination_ = "100", .source_address_ = "192.0.2.10", .source_user_ = std::nullopt};
+    const auto decision = routes.decide(query);
+    if (!decision.rule_) {
+        FAIL("Expected the original route");
+        return;
+    }
+    const auto captured = decision.rule_.value();
+    const auto lookup = [](const SipTarget& target) {
+        return target.address_ == "192.0.2.1" ? TargetHealthState::kDown : TargetHealthState::kUp;
+    };
+    const auto selected = select_next_route_target(captured.targets, {}, lookup);
+    REQUIRE(selected == 1);
+    REQUIRE(routes.set_snapshot(make_snapshot("default", 2, "192.0.2.3")));
+    const auto next = routes.decide(query);
+    if (!next.rule_) {
+        FAIL("Expected the replacement route");
+        return;
+    }
+    CHECK(next.rule_.value().targets.front().address == "192.0.2.3");
+    CHECK(select_next_route_target(next.rule_.value().targets, {}, lookup) == 0);
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access) -- Catch2 hides the assertion above.
+    CHECK(captured.targets.at(selected.value()).address == "192.0.2.2");
+    CHECK(captured.targets.front().address == "192.0.2.1");
+    CHECK(select_next_route_target(captured.targets, {}, lookup) == selected);
+}
 
 TEST_CASE("DialPattern matches exact and Asterisk-style patterns", "[dial_pattern]") {
     struct MatchCase {

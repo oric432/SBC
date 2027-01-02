@@ -287,7 +287,7 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
     pjsip_dlg_dec_lock(dlg);
 
     // Retain replacement context before MessageRouter starts the normal setup state machine.
-    CallSession* session = call_manager_->create_session(call_id, ctx_, stores_, executor_, rx_data);
+    CallSession* session = call_manager_->create_session(call_id, ctx_, stores_, executor_, rx_data, health_lookup_);
     session->set_replacement_target(std::move(replacement_target));
     session->set_inv_caller(inv);
 

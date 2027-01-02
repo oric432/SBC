@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="ISO-8859-1" ?>
 <!DOCTYPE scenario SYSTEM "sipp.dtd">
 <scenario name="{{ scenario_name }}">
+{% if ignore_options | default(false) %}
+  <recv request="OPTIONS" optional="true" next="ignored_probe"></recv>
+{% endif %}
   <recv request="INVITE" crlf="true"></recv>
 
   <send>
@@ -73,4 +76,7 @@
       Content-Length: 0
     ]]>
   </send>
+{% if ignore_options | default(false) %}
+  <label id="ignored_probe"/>
+{% endif %}
 </scenario>
