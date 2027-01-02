@@ -21,6 +21,9 @@ add_library(sip STATIC
     router/extract_utils.cpp
     ingress/source_rate_limiter.cpp
     route_table/routes_store.cpp
+    route_health/target_health_tracker.cpp
+    route_health/target_health_monitor.cpp
+    route_health/options_probe.cpp
     registrar/binding_store.cpp
     registrar/users_store.cpp
     registrar/registrar_actions.cpp
@@ -51,6 +54,7 @@ if(BUILD_TESTS)
         registrar/tests/test_binding_store.cpp
         registrar/tests/test_registrar_actions.cpp
         route_table/tests/test_routes_store.cpp
+        route_health/tests/test_target_health.cpp
         router/tests/test_extract_utils.cpp
         ingress/tests/test_source_rate_limiter.cpp
         sm/tests/test_setup_sm.cpp

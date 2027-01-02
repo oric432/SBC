@@ -1,10 +1,12 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <shared_mutex>
 #include <string>
+#include <unordered_map>
 
 #include "core/utils/error.hpp"
 #include "protocols/sip_routes.hpp"
@@ -24,6 +26,22 @@ struct RouteQuery {
     std::optional<std::string> source_user_;
 };
 
+struct SipTarget {
+    std::string address_;
+    int port_{};
+
+    bool operator==(const SipTarget&) const = default;
+};
+
+struct SipTargetHash {
+    std::size_t operator()(const SipTarget& target) const noexcept;
+};
+
+struct SipTargetsSnapshot {
+    std::uint64_t generation_{};
+    std::shared_ptr<std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>> targets_;
+};
+
 // Thread-safe in-memory holder for the current SIP routing table snapshot.
 // Populated once at startup from the control plane; a future stage may swap
 // set_snapshot() calls onto a refresh path (Redis, push update, ...) without
@@ -38,6 +56,7 @@ public:
     [[nodiscard]] RouteDecision decide(const RouteQuery& query) const;
 
     [[nodiscard]] int version() const;
+    [[nodiscard]] std::optional<SipTargetsSnapshot> sip_targets_snapshot(std::uint64_t generation) const;
 
 private:
     struct PreparedSnapshot;
@@ -47,6 +66,7 @@ private:
     mutable std::shared_mutex mutex_;
     Protocols::SipRouteSnapshot snapshot_;
     std::shared_ptr<PreparedSnapshot> prepared_snapshot_;
+    std::uint64_t snapshot_generation_{};
 };
 
 } // namespace SbcEngine

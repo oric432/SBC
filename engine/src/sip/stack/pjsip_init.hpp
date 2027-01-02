@@ -9,6 +9,7 @@
 #include "core/settings.hpp"
 #include "core/utils/error.hpp"
 #include "sip/ingress/sip_ingress_handler.hpp"
+#include "sip/route_health/options_probe.hpp"
 
 namespace SbcEngine {
 
@@ -34,6 +35,7 @@ struct PjsipConfig {
     int invite_timeout_ms_ = kDefaultInviteTimeoutMs;
     int rtp_inactivity_timeout_s_ = kDefaultRtpInactivityTimeoutSeconds;
     int max_hold_duration_s_ = kDefaultMaxHoldDurationSeconds;
+    SipHealthProbeSettings health_probe_{};
 
     // "<sip:{identity_user_}@{local_ip_}:{sip_port_}>" — the SBC's own reachable
     // address, used as Contact/From on legs it originates or answers.
@@ -69,7 +71,7 @@ public:
     VoidResult init(const PjsipConfig& config, const SipSourceRateLimitSettings& source_limits = {});
 
     // Drive the SIP event loop until stop() is called (blocking).
-    void run();
+    void run(RoutesStore& routes);
 
     // Ask run() to return. Only safe to call from the same thread that calls run()
     // (e.g. a signal handler installed via std::signal on that thread) -- it clears
@@ -81,6 +83,8 @@ public:
     void shutdown();
 
     [[nodiscard]] SipIngressHandler& ingress_handler() { return ingress_handler_; }
+
+    [[nodiscard]] OptionsProbe& options_probe() { return options_probe_; }
 
     void set_router(MessageRouter* router) { router_ = router; }
 
@@ -100,6 +104,8 @@ private:
     MessageRouter* router_ = nullptr;
     pjsip_module module_{};
     pjsip_module ingress_module_{};
+    SipHealthProbeSettings health_probe_{};
+    OptionsProbe options_probe_;
     SipIngressHandler ingress_handler_{nullptr, SipSourceRateLimitSettings{}};
 };
 
