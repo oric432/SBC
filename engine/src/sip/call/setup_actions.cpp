@@ -122,7 +122,7 @@ void SetupActions::begin_setup() {
     }
 }
 
-RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
+RouteResolution SetupActions::resolve_next_route() {
     const std::string& request_uri = session_.request_uri();
 
     const auto& selected_route = session_.selected_route();
@@ -137,12 +137,14 @@ RouteResolution SetupActions::resolve_route(std::size_t candidate_index) {
         Log::sip()->warn("[{}] route for {} has no target", session_.call_id(), request_uri);
         return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
     }
-    if (candidate_index >= route.targets.size()) {
+    const auto selected = select_next_route_target(route.targets, attempted_targets_, health_lookup_);
+    if (!selected) {
         Log::sip()->warn("[{}] route for {} has no remaining target", session_.call_id(), request_uri);
         return {.kind_ = RouteResolution::Kind::kFailed, .attempt_ = {}};
     }
-    const auto& target = route.targets.at(candidate_index);
-    const bool has_successor = candidate_index + 1 < route.targets.size();
+    attempted_targets_.push_back(*selected);
+    const auto& target = route.targets.at(*selected);
+    const bool has_successor = attempted_targets_.size() < route.targets.size();
 
     const auto endpoint = resolve_target_endpoint(session_, stores_.bindings_, target);
     if (!endpoint) {

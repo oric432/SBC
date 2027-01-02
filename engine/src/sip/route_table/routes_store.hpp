@@ -2,11 +2,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <shared_mutex>
+#include <span>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "core/utils/error.hpp"
 #include "protocols/sip_routes.hpp"
@@ -41,6 +44,14 @@ struct SipTargetsSnapshot {
     std::uint64_t generation_{};
     std::shared_ptr<std::unordered_map<SipTarget, std::uint64_t, SipTargetHash>> targets_;
 };
+
+enum class TargetHealthState : std::uint8_t;
+
+// All-down fallback applies only to unattempted targets, whose health is checked on each call.
+[[nodiscard]] std::optional<std::size_t> select_next_route_target(
+    std::span<const Protocols::SipRouteTarget> targets,
+    std::span<const std::size_t> attempted_indices,
+    const std::function<std::optional<TargetHealthState>(const SipTarget&)>& health_lookup);
 
 // Thread-safe in-memory holder for the current SIP routing table snapshot.
 // Populated once at startup from the control plane; a future stage may swap

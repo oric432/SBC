@@ -140,6 +140,73 @@ invite-session and dialog slots are cleared before the `CallSession` is
 destroyed. These ownership rules keep PJSIP callbacks from recovering a
 freed session through stale `mod_data` pointers.
 
+## Health-aware routing
+
+Setup captures the route and checks current health before each attempt. Down SIP targets
+are skipped when another unattempted target is eligible; unknown or missing health and
+registered targets remain eligible. If every remaining target is down, setup fails open
+in configured order. Attempted targets are never retried. Normal failover restrictions still apply.
+
+`test_b2bua_health_all_down_fail_open` covers:
+
+- A, B, and C down: A returns `503`, B returns `502`, and C answers `200`;
+  the INVITE attempts must occur in order A → B → C.
+- One down target: it still receives the INVITE and establishes the call.
+- A, B, and C down: `503`, `502`, then `504`; the caller receives `504`
+  and the control-plane termination history records that final rejection.
+- All down, A sends `180` then `503`: the caller receives both responses
+  and neither B nor C receives an INVITE.
+
+These cases use the existing raw UDP SIP peers to control OPTIONS and INVITE
+independently. Every target stays bound and leaves OPTIONS unanswered,
+including retransmissions. Before dialing, each case observes an OPTIONS
+request and the engine's `unknown -> down` transition for every endpoint.
+This synchronizes with actual health state rather than a fixed startup sleep.
+The tests check other target sockets before releasing each attempt, compare
+the received Request-URIs in order, and check every socket for extra INVITEs
+after teardown. Successful calls complete ACK and BYE; failed calls check the
+caller status and the control-plane stub's termination reason.
+
+`test_b2bua_health_rechecked_on_captured_route` also covers skipping down targets,
+registered targets, and recovery during an active call and fail-open to the remaining
+target. These tests require the suite-owned engine and websocket
+stub, so they are excluded from `--demo` and `--live-engine` runs.
+
+The health-aware matrix also includes:
+
+| Scenario | Expected behavior |
+| --- | --- |
+| Recovery (`health_recovery`) | A down/B up selects B; two successful probes recover A; the next call selects A. |
+| False-negative probes (`health_false_negative_sipp`) | SIPp ignores OPTIONS but accepts INVITE; the all-down route establishes through fail-open. |
+| Mixed health (`health_all_down_fail_open`, `mixed-*`) | Skip down A; B answers, sends 180 then 503, returns 486, or fails with 503 followed by C's 504 and fail-open to A. |
+| Final failure | Caller receives 504 and termination history records C's rejection. |
+| Registered target (`health_rechecked_on_captured_route`) | Selected registered target fails with 503; no successor is attempted. |
+| Snapshot replacement (`health_rechecked_on_captured_route`) | Active setup retains its selected route; the next call uses the replacement route. |
+
+The mixed-health and recovery helper services every target's probe socket
+while waiting for actual transition logs. This matters because probes are
+staggered: waiting on one socket first can let another endpoint's probe expire.
+Recovery uses a success threshold of two; unit tests also verify that the first
+success leaves a down endpoint excluded. Distinct probe transactions drive the
+thresholds; retransmissions cannot count as additional successes.
+
+Skipped targets remain bound throughout the call. The tests check their pending
+messages and sockets for INVITEs before releasing each attempt and after teardown.
+The SIPp false-negative case disables automatic OPTIONS replies and uses the
+optional ignore branch in `callee.xml.j2`. Ignored probes end without a response;
+the callee stays available for INVITEs without a scenario-count limit. The test
+waits for the down transition before starting `caller.xml.j2`.
+No additional SIPp templates are needed.
+
+From `engine/`:
+
+```bash
+just build-dev
+just test-b2bua -k health_all_down_fail_open -rs
+just test-b2bua -k 'health_all_down_fail_open or health_rechecked_on_captured_route or health_recovery or health_false_negative_sipp' -rs
+ctest --preset test-debug -R '^sip_tests$' --output-on-failure
+```
+
 ## Adding a new scenario
 
 Scenario XML lives in `templates/*.xml.j2` (Jinja2), rendered per test case by

@@ -342,7 +342,8 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
         stores_,
         executor_,
         rx_data,
-        CallAdmission{.selected_route_ = std::move(route), .caller_aor_ = std::move(caller_aor)});
+        CallAdmission{.selected_route_ = std::move(route), .caller_aor_ = std::move(caller_aor)},
+        health_lookup_);
     session->set_replacement_target(std::move(replacement_target));
     session->set_inv_caller(inv);
 

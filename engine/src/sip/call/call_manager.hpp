@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <functional>
+#include <optional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -16,6 +18,7 @@
 #include "sip/call/call_admission.hpp"
 #include "sip/call/call_capacity.hpp"
 #include "sip/engine_stores.hpp"
+#include "sip/route_health/target_health_tracker.hpp"
 
 namespace SbcEngine {
 
@@ -49,7 +52,8 @@ public:
         const EngineStores& stores,
         const boost::asio::any_io_executor& executor,
         pjsip_rx_data* rdata,
-        CallAdmission admission);
+        CallAdmission admission = {},
+        std::function<std::optional<TargetHealthState>(const SipTarget&)> health_lookup = {});
     CallSession* find_by_call_id(const std::string& call_id);
     CallSession* find_by_inv(pjsip_inv_session* inv);
     CallSession* find_by_dialog(pjsip_dialog* dialog);

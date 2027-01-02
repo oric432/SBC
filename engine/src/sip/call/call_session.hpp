@@ -6,6 +6,7 @@
 #include <boost/asio/any_io_executor.hpp>
 #include <cstdint>
 #include <chrono>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -66,7 +67,8 @@ public:
         const EngineStores& stores,
         const boost::asio::any_io_executor& executor,
         pjsip_rx_data* rdata,
-        CallAdmission admission);
+        CallAdmission admission = {},
+        std::function<std::optional<TargetHealthState>(const SipTarget&)> health_lookup = {});
     ~CallSession();
 
     CallSession(const CallSession&) = delete;

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -11,7 +10,7 @@
 
 namespace SbcEngine {
 
-// Outcome of a synchronous routing lookup, returned by ISetupActions::resolve_route()
+// Outcome of a synchronous routing lookup, returned by ISetupActions::resolve_next_route()
 // so the SM's own transition table can decide which follow-up event to self-fire.
 struct RouteResolution {
     enum class Kind : std::uint8_t { kFound, kFailed, kRejected, kLoop, kCodecMismatch };
@@ -33,7 +32,7 @@ public:
     ~ISetupActions() override = default;
 
     virtual void begin_setup() = 0;
-    virtual RouteResolution resolve_route(std::size_t candidate_index) = 0;
+    virtual RouteResolution resolve_next_route() = 0;
     virtual void route_failed() = 0;
     virtual void route_rejected() = 0;
     virtual void routing_loop_detected() = 0;

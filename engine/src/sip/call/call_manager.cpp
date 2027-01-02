@@ -36,10 +36,19 @@ CallSession* CallManager::create_session(
     const EngineStores& stores,
     const boost::asio::any_io_executor& executor,
     pjsip_rx_data* rdata,
-    CallAdmission admission) {
+    CallAdmission admission,
+    std::function<std::optional<TargetHealthState>(const SipTarget&)> health_lookup) {
     auto [iter, inserted] = sessions_.try_emplace(call_id);
     if (inserted) {
-        iter->second = std::make_unique<CallSession>(call_id, ctx, this, stores, executor, rdata, std::move(admission));
+        iter->second = std::make_unique<CallSession>(
+            call_id,
+            ctx,
+            this,
+            stores,
+            executor,
+            rdata,
+            std::move(admission),
+            std::move(health_lookup));
         capacity_.acquire(iter->second->admission());
     }
     return iter->second.get();
