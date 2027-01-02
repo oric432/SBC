@@ -2,6 +2,7 @@ add_library(sip STATIC
     stack/pjsip_init.cpp
     stack/sdp.cpp
     stack/inv_session.cpp
+    call/call_capacity.cpp
     call/call_manager.cpp
     call/call_session.cpp
     call/outbound_attempt_timer.cpp

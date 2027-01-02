@@ -14,6 +14,7 @@
 #include <pjsip.h>
 #include <pjsip_ua.h>
 
+#include "sip/call/call_admission.hpp"
 #include "sip/call/pj_context.hpp"
 #include "sip/engine_stores.hpp"
 #include "sip/sm/leg.hpp"
@@ -66,6 +67,7 @@ public:
         const EngineStores& stores,
         const boost::asio::any_io_executor& executor,
         pjsip_rx_data* rdata,
+        CallAdmission admission = {},
         std::function<std::optional<TargetHealthState>(const SipTarget&)> health_lookup = {});
     ~CallSession();
 
@@ -78,6 +80,14 @@ public:
     [[nodiscard]] PjContext* ctx() const { return ctx_; }
     [[nodiscard]] CallManager* call_manager() const { return call_manager_; }
     [[nodiscard]] pj_pool_t* pool() const { return pool_; }
+
+    [[nodiscard]] const CallAdmission& admission() const { return admission_; }
+
+    [[nodiscard]] const std::optional<Protocols::SipRouteRule>& selected_route() const {
+        return admission_.selected_route_;
+    }
+
+    [[nodiscard]] const std::optional<std::string>& caller_aor() const { return admission_.caller_aor_; }
 
     SetupActions& setup_actions() { return setup_actions_; }
     DialogActions& dialog_actions() { return dialog_actions_; }
@@ -229,6 +239,7 @@ private:
     std::optional<std::string> media_peer_call_id_;
 
     // Actions must outlive (so precede) the runners whose machines reference them.
+    CallAdmission admission_;
     SetupActions setup_actions_;
     DialogActions dialog_actions_;
 

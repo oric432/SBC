@@ -13,6 +13,7 @@
 
 #include "recording_call_event_sink.hpp"
 #include "sip/call/call_manager.hpp"
+#include "sip/registrar/binding_store.hpp"
 #include "sip/registrar/users_store.hpp"
 #include "sip/route_table/routes_store.hpp"
 #include "sip/router/message_router.hpp"
@@ -26,7 +27,7 @@ struct IngressTest {
         "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
         "m=audio 4000 RTP/AVP 0\r\n";
 
-    IngressTest()
+    explicit IngressTest(bool use_bindings = false)
         : peer_(io_context_, {boost::asio::ip::address_v4::loopback(), 0}) {
         const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
         REQUIRE(stack_.init(
@@ -57,7 +58,11 @@ struct IngressTest {
         manager_.set_module_id(context_.module_id_);
         users_.set_snapshot(
             {.users = {{.username = "bob", .realm = "127.0.0.1", .ha1 = "d57d64789440163c3141fca252a7d1b7"}}});
-        const EngineStores stores{.routes_ = &routes_, .users_ = &users_, .bindings_ = nullptr};
+        const EngineStores stores{
+            .routes_ = &routes_,
+            .users_ = &users_,
+            .bindings_ = use_bindings ? &bindings_ : nullptr,
+        };
         router_.emplace(&context_, &manager_, stores, &registrar_, io_context_.get_executor());
         stack_.set_router(&*router_);
 
@@ -199,6 +204,7 @@ protected:
     CallManager manager_;
     RegistrarConfig registrar_{};
     UsersStore users_;
+    BindingStore bindings_;
     RoutesStore routes_;
     std::optional<MessageRouter> router_;
     unsigned short sip_port_ = 0;

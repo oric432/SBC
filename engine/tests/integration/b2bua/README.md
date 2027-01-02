@@ -94,6 +94,25 @@ Its policy cases cover allowed, source-CIDR-rejected (`403`), dial-pattern,
 and registered-user routes; they share the same engine fixture and use
 separate dialed destinations so their state stays isolated.
 
+## Scoped call caps
+
+Run the call-cap scenarios from `engine/` with the default control-plane stub.
+
+```bash
+just test-b2bua -k call_cap
+```
+
+Both scoped tests require the `routes_stub_server` WebSocket fixture (`requires_stub`).
+It supplies the route and user snapshots and captures call history so the tests can
+check that each SIPp `503` rejection records `call-cap-exceeded`.
+
+- `test_b2bua_rule_call_cap` holds a call pending on the first target. A second
+  INVITE reaches neither target, another rule still works, and teardown frees the slot.
+- `test_b2bua_user_call_cap` keeps Alice on a call and checks that her cap follows
+  her across rules while Bob can still call. Alice and Bob register and send INVITEs
+  from distinct loopback IPs because the engine selects one live registration per
+  source IP. Different ports on a shared IP would map both callers to the same account.
+
 ## Setup failover policy and invariants
 
 Route targets are tried in their configured order. Each target has an
