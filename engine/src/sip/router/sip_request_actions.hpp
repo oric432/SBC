@@ -48,7 +48,9 @@ private:
         const pj_str_t& remote_tag,
         const pj_str_t& target_uri,
         bool early_only);
+    void reject_at_capacity(pjsip_rx_data* rx_data, const std::string& call_id);
     void respond_stateless(pjsip_rx_data* rx_data, int code);
+    void respond_stateful(pjsip_rx_data* rx_data, int code);
 
     PjContext* ctx_;
     CallManager* call_manager_;

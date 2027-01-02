@@ -9,6 +9,8 @@ target_include_directories(sbc_mock_tests PRIVATE
 )
 
 target_link_libraries(sbc_mock_tests PRIVATE
+    # clangd may use this target's compile command for shared SIP test headers.
+    sip
     protocols
     third_party::catch2
 )

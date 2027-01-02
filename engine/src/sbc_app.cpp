@@ -34,6 +34,7 @@ void SbcApp::init() {
     Log::init_logging();
 
     const Settings settings = init_settings();
+    call_manager_.set_max_concurrent_calls(settings.sip.max_concurrent_calls);
     registrar_config_.min_expires_s_ = settings.registrar.min_expires_s;
     registrar_config_.max_expires_s_ = settings.registrar.max_expires_s;
     registrar_config_.binding_sweep_interval_s_ = settings.registrar.binding_sweep_interval_s;
