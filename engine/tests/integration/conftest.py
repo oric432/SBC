@@ -123,6 +123,7 @@ class RoutesStubServer:
         self._events: list[dict[str, object]] = []
         self._statuses: list[dict[str, object]] = []
         self._connection: socket.socket | None = None
+        self._version = 1
         self._write_lock = threading.Lock()
         self._lock = threading.Lock()
         self._events_received = threading.Condition(self._lock)
@@ -199,7 +200,7 @@ class RoutesStubServer:
                     "routes_snapshot": {
                         "schema_version": 2,
                         "table_id": "pytest-stub",
-                        "version": 1,
+                        "version": stub._version,
                         "routes": [
                             {
                                 "id": rule.id,
@@ -317,6 +318,49 @@ class RoutesStubServer:
     def url(self) -> str:
         host, port = self._server.server_address
         return f"ws://{host}:{port}/ws/engine"
+
+    def push_routes(self, routes: list[RouteRule]) -> None:
+        with self._lock:
+            self._routes = list(routes)
+            self._version += 1
+            version = self._version
+        snapshot = self._make_route_snapshot(routes, version)
+        self.send_route_snapshot(snapshot)
+
+    @staticmethod
+    def _make_route_snapshot(routes: list[RouteRule], version: int) -> dict[str, object]:
+        return {
+            "schema_version": 2,
+            "table_id": "pytest-stub",
+            "version": version,
+            "routes": [
+                {
+                    "id": rule.id,
+                    "match": {
+                        "dest_pattern": rule.dest_pattern,
+                        "source_cidr": list(rule.source_cidr),
+                        "source_user": rule.source_user,
+                    },
+                    "action": rule.action,
+                    "priority": rule.priority,
+                    "targets": [
+                        {
+                            "kind": target.kind,
+                            "address": target.address,
+                            "port": target.port,
+                            "codec": target.codec,
+                            **({"timeout_ms": target.timeout_ms} if target.timeout_ms is not None else {}),
+                        }
+                        for target in rule.targets
+                    ],
+                    "rewrite": {
+                        **({"strip_prefix": rule.strip_prefix} if rule.strip_prefix is not None else {}),
+                        **({"add_prefix": rule.add_prefix} if rule.add_prefix is not None else {}),
+                    },
+                }
+                for rule in routes
+            ],
+        }
 
     def set_routes(self, routes: list[RouteRule]) -> None:
         with self._lock:

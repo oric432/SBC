@@ -21,6 +21,9 @@ add_library(sip STATIC
     router/extract_utils.cpp
     ingress/source_rate_limiter.cpp
     route_table/routes_store.cpp
+    route_health/target_health_tracker.cpp
+    route_health/target_health_monitor.cpp
+    route_health/options_probe.cpp
     registrar/binding_store.cpp
     registrar/users_store.cpp
     registrar/registrar_actions.cpp
@@ -49,9 +52,15 @@ target_precompile_headers(sip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/pch.hpp)
 if(BUILD_TESTS)
     add_executable(sip_tests
         call/handlers/tests/test_mid_dialog_offer.cpp
+        call/tests/test_call_capacity.cpp
+        call/tests/call_session_test_access.hpp
+        ${CMAKE_SOURCE_DIR}/tests/ingress_test.hpp
+        ${CMAKE_SOURCE_DIR}/tests/pj_endpoint.hpp
+        ${CMAKE_SOURCE_DIR}/tests/sip_test_utils.hpp
         registrar/tests/test_binding_store.cpp
         registrar/tests/test_registrar_actions.cpp
         route_table/tests/test_routes_store.cpp
+        route_health/tests/test_target_health.cpp
         router/tests/test_extract_utils.cpp
         ingress/tests/test_source_rate_limiter.cpp
         sm/tests/test_setup_sm.cpp

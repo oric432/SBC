@@ -39,6 +39,7 @@ void SbcApp::init() {
         &registrar_config_,
         ioc_.get_executor(),
         metrics_->registrations());
+    call_manager_->set_max_concurrent_calls(settings.sip.max_concurrent_calls);
     registrar_config_.min_expires_s_ = settings.registrar.min_expires_s;
     registrar_config_.max_expires_s_ = settings.registrar.max_expires_s;
     registrar_config_.binding_sweep_interval_s_ = settings.registrar.binding_sweep_interval_s;
@@ -113,6 +114,7 @@ PjsipConfig SbcApp::init_pjsip(const Settings& settings) {
     config.invite_timeout_ms_ = settings.sip.invite_timeout_ms;
     config.rtp_inactivity_timeout_s_ = settings.sip.rtp_inactivity_timeout_s;
     config.max_hold_duration_s_ = settings.sip.max_hold_duration_s;
+    config.health_probe_ = settings.sip.health_probe;
     config.pjsip_log_level_ = resolve_pjsip_log_level(settings.logging.pjsip_level);
 
     if (auto res = stack_.init(config, settings.sip.source_rate_limit); !res) {
@@ -186,7 +188,7 @@ void SbcApp::run() {
 
     Log::app()->info("SBC running: SIP on {}:{}", ctx_.config_.bind_ip_, ctx_.config_.sip_port_);
 
-    stack_.run(); // blocks until stop()
+    stack_.run(routes_store_); // blocks until stop()
     metrics_->set_ready(false);
 
     // Explicit call, not ~CallManager(): a destructor silently sending SIP

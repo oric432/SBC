@@ -16,6 +16,14 @@ CallManager::CallManager(CallMetrics& metrics)
 
 CallManager::~CallManager() = default;
 
+std::size_t CallManager::concurrent_call_count() const {
+    return sessions_.size();
+}
+
+bool CallManager::has_capacity() const {
+    return max_concurrent_calls_ <= 0 || std::cmp_less(concurrent_call_count(), max_concurrent_calls_);
+}
+
 CallSession* CallManager::create_session(
     const std::string& call_id,
     PjContext* ctx,

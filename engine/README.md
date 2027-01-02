@@ -82,6 +82,7 @@ Before running, copy `settings-example.toml` to `settings.toml` (repo root — t
 | `[sip]` | `invite_timeout_ms` | `32000` | How long to wait for a final response to an outbound INVITE before timing it out. |
 | `[sip]` | `rtp_inactivity_timeout_s` | `60` | Ends an established call after this many seconds without RTP from either leg; paused while media is held. `0` disables the check. |
 | `[sip]` | `max_hold_duration_s` | `0` | Ends an established call after this many consecutive seconds on hold, the hold timer is reset on hold / resume. `0` disables the limit. |
+| `[sip]` | `max_concurrent_calls` | `0` | Maximum number of concurrent calls across the engine. Non-positive values disable the limit. |
 | `[control_plane]` | `ws_url` | `"ws://127.0.0.1:3001/ws/engine"` | Websocket URL the engine connects to for its route table and (once it lands) SIP user snapshots. Plaintext `ws://` only -- TLS is out of scope for the whole engine today. |
 | `[control_plane]` | `connect_timeout_s` | `5` | Seconds to wait for each connect/handshake attempt before treating it as failed. |
 | `[control_plane]` | `retry_interval_s` | `5` | Seconds to wait between reconnect attempts. |
@@ -112,6 +113,25 @@ version. The route version is absent until a valid snapshot is applied, includin
 snapshot; rejected snapshots preserve the previous version. `ControlPlaneClient` publishes the
 version to `RoutingMetrics` only after successful route snapshot application. Collection combines
 owned component snapshots and never reads routing tables.
+## SIP target health monitoring
+
+The engine sends SIP OPTIONS to each distinct SIP route endpoint (address and port).
+Registered-user targets are excluded. Probes are staggered across endpoints, with at
+most one outstanding probe per endpoint. Any final SIP response counts as a success.
+A timeout or transaction failure counts as a failure. Targets start unknown and
+become down or up after the configured number of consecutive failures or successes.
+Opposite results reset the consecutive count. Health transitions are logged.
+
+The optional `[sip.health_probe]` section defaults to the following settings.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `interval_s` | `30` | Seconds between probe starts for an endpoint. |
+| `timeout_ms` | `5000` | Maximum wait for a final response, in milliseconds. A transaction may fail sooner. |
+| `failure_threshold` | `3` | Consecutive failures required to mark an endpoint down. |
+| `success_threshold` | `2` | Consecutive successes required to mark an endpoint up. |
+
+Zero or negative values use their corresponding defaults at runtime. Existing settings files inherit the defaults.
 
 ## SIP source rate limits
 
