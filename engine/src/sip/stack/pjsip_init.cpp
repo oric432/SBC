@@ -12,6 +12,7 @@
 #include <pjsip-ua/sip_xfer.h>
 
 #include "sip/router/message_router.hpp"
+#include "sip/route_health/target_health_monitor.hpp"
 #include "core/utils/log.hpp"
 #include "net/pj_status_error.hpp"
 
@@ -56,6 +57,9 @@ pj_bool_t on_rx_request(pjsip_rx_data* rdata) {
 }
 
 void on_tsx_state(pjsip_transaction* tsx, pjsip_event* event) {
+    if (g_active_stack != nullptr) {
+        g_active_stack->options_probe().on_transaction_state(tsx, event);
+    }
     MessageRouter* router = active_router();
     // The TRYING-state restriction ensures the REFER is dispatched once
     if (router == nullptr || tsx->state != PJSIP_TSX_STATE_TRYING || event == nullptr ||
@@ -285,6 +289,8 @@ VoidResult PjsipStack::init(const PjsipConfig& config, const SipSourceRateLimitS
     }
 
     ingress_handler_ = SipIngressHandler(endpt_, source_limits);
+    health_probe_ = config.health_probe_;
+    options_probe_.init(endpt_, &module_, config.own_contact_uri());
     initialized_ = true;
     g_active_stack = this;
     Log::sip()->info("PJSIP stack initialized, listening on {}:{}", config.bind_ip_, config.sip_port_);
@@ -313,12 +319,21 @@ VoidResult PjsipStack::start_transport(const PjsipConfig& config) {
     return {};
 }
 
-void PjsipStack::run() {
+void PjsipStack::run(RoutesStore& routes) {
     if (!initialized_) {
         return;
     }
+    TargetHealthMonitor monitor(
+        routes,
+        [this,
+         timeout = health_probe_.effective_timeout()](const SipTarget& target, std::function<void(bool)> completion) {
+            options_probe_.send(target, std::move(completion), timeout);
+        },
+        health_probe_);
     running_ = true;
     while (running_) {
+        options_probe_.poll();
+        monitor.poll();
         const pj_time_val timeout = {.sec = 0, .msec = kEventPollMs};
         pjsip_endpt_handle_events(endpt_, &timeout);
         if (router_ != nullptr) {
@@ -326,6 +341,8 @@ void PjsipStack::run() {
         }
         ingress_handler_.log_ingress_counts();
     }
+    monitor.stop();
+    options_probe_.shutdown();
 }
 
 void PjsipStack::stop() {
@@ -342,6 +359,7 @@ void PjsipStack::shutdown() {
     }
     initialized_ = false;
     stop();
+    options_probe_.shutdown();
     if (g_active_stack == this) {
         g_active_stack = nullptr;
     }
