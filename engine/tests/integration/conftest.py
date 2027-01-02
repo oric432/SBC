@@ -18,6 +18,7 @@ import struct
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -112,20 +113,27 @@ class RoutesStubServer:
     sends whatever snapshot was last set via `set_routes` as that connection's
     first message, matching the `WsEnvelope{type: "snapshot", routes_snapshot}`
     contract ControlPlaneClient parses (see src/protocols/ControlPlaneWs.hpp).
-    The stub also pushes route replacements to connected engines and acknowledges engine events.
+    The stub can push later route snapshots, acknowledges engine events,
+    and records status without ACKing it.
     """
 
     def __init__(self) -> None:
         self._routes: list[RouteRule] = []
         self._users: list[SipUserFixture] = []
         self._events: list[dict[str, object]] = []
-        self._connections: set[socket.socket] = set()
+        self._statuses: list[dict[str, object]] = []
+        self._connection: socket.socket | None = None
         self._version = 1
+        self._write_lock = threading.Lock()
         self._lock = threading.Lock()
         self._events_received = threading.Condition(self._lock)
         stub = self
 
         class Handler(socketserver.BaseRequestHandler):
+            def _send_frame(self, frame: bytes) -> None:
+                with stub._write_lock:
+                    self.request.sendall(frame)
+
             def _recv_exact(self, size: int) -> bytes | None:
                 data = bytearray()
                 while len(data) < size:
@@ -185,20 +193,67 @@ class RoutesStubServer:
                 self.request.sendall(response.encode())
 
                 with stub._lock:
-                    self.request.sendall(stub._snapshot_frame())
-                    stub._connections.add(self.request)
+                    routes = stub._routes
+                    users = stub._users
+                envelope = {
+                    "type": "snapshot",
+                    "routes_snapshot": {
+                        "schema_version": 2,
+                        "table_id": "pytest-stub",
+                        "version": stub._version,
+                        "routes": [
+                            {
+                                "id": rule.id,
+                                "match": {
+                                    "dest_pattern": rule.dest_pattern,
+                                    "source_cidr": list(rule.source_cidr),
+                                    "source_user": rule.source_user,
+                                },
+                                "action": rule.action,
+                                "priority": rule.priority,
+                                "targets": [
+                                    {
+                                        "kind": target.kind,
+                                        "address": target.address,
+                                        "port": target.port,
+                                        "codec": target.codec,
+                                        **({"timeout_ms": target.timeout_ms} if target.timeout_ms is not None else {}),
+                                    }
+                                    for target in rule.targets
+                                ],
+                                "rewrite": {
+                                    **({"strip_prefix": rule.strip_prefix} if rule.strip_prefix is not None else {}),
+                                    **({"add_prefix": rule.add_prefix} if rule.add_prefix is not None else {}),
+                                },
+                            }
+                            for rule in routes
+                        ],
+                    },
+                    "users_snapshot": {
+                        "users": [
+                            {
+                                "username": user.username,
+                                "realm": user.realm,
+                                "ha1": user.ha1,
+                                "enabled": user.enabled,
+                            }
+                            for user in users
+                        ],
+                    },
+                }
+                self._send_frame(_ws_text_frame(json.dumps(envelope).encode()))
+                with stub._write_lock:
+                    stub._connection = self.request
 
                 self.request.settimeout(None)
                 try:
                     while frame := self._read_ws_frame():
                         opcode, payload = frame
                         if opcode == 0x8:
-                            with stub._lock:
-                                self.request.sendall(_ws_frame(payload, opcode=0x8))
+                            self._send_frame(_ws_frame(payload, opcode=0x8))
                             break
                         if opcode == 0x9:
-                            with stub._lock:
-                                self.request.sendall(_ws_frame(payload, opcode=0xA))
+                            self._send_frame(_ws_frame(payload, opcode=0xA))
                             continue
                         if opcode != 0x1:
                             continue
@@ -209,6 +264,11 @@ class RoutesStubServer:
                             continue
 
                         message_type = envelope.get("type")
+                        if message_type == "engine_status":
+                            with stub._events_received:
+                                stub._statuses.append(envelope["engine_status"])
+                                stub._events_received.notify_all()
+                            continue
                         if message_type not in {
                             "registration",
                             "call_started",
@@ -225,13 +285,13 @@ class RoutesStubServer:
                         ack = json.dumps(
                             {"type": "ack", "success": True}, separators=(",", ":")
                         ).encode()
-                        with stub._lock:
-                            self.request.sendall(_ws_text_frame(ack))
+                        self._send_frame(_ws_text_frame(ack))
                 except OSError:
                     pass
                 finally:
-                    with stub._lock:
-                        stub._connections.discard(self.request)
+                    with stub._write_lock:
+                        if stub._connection is self.request:
+                            stub._connection = None
 
             def _read_http_request(self) -> bytes | None:
                 data = b""
@@ -259,67 +319,48 @@ class RoutesStubServer:
         host, port = self._server.server_address
         return f"ws://{host}:{port}/ws/engine"
 
-    def _snapshot_frame(self) -> bytes:
-        routes = self._routes
-        users = self._users
-        envelope = {
-            "type": "snapshot",
-            "routes_snapshot": {
-                "schema_version": 2,
-                "table_id": "pytest-stub",
-                "version": self._version,
-                "routes": [
-                    {
-                        "id": rule.id,
-                        "match": {
-                            "dest_pattern": rule.dest_pattern,
-                            "source_cidr": list(rule.source_cidr),
-                            "source_user": rule.source_user,
-                        },
-                        "action": rule.action,
-                        "priority": rule.priority,
-                        "targets": [
-                            {
-                                "kind": target.kind,
-                                "address": target.address,
-                                "port": target.port,
-                                "codec": target.codec,
-                                **({"timeout_ms": target.timeout_ms} if target.timeout_ms is not None else {}),
-                            }
-                            for target in rule.targets
-                        ],
-                        "rewrite": {
-                            **({"strip_prefix": rule.strip_prefix} if rule.strip_prefix is not None else {}),
-                            **({"add_prefix": rule.add_prefix} if rule.add_prefix is not None else {}),
-                        },
-                    }
-                    for rule in routes
-                ],
-            },
-            "users_snapshot": {
-                "users": [
-                    {
-                        "username": user.username,
-                        "realm": user.realm,
-                        "ha1": user.ha1,
-                        "enabled": user.enabled,
-                    }
-                    for user in users
-                ],
-            },
-        }
-        return _ws_text_frame(json.dumps(envelope).encode())
-
     def push_routes(self, routes: list[RouteRule]) -> None:
         with self._lock:
             self._routes = list(routes)
             self._version += 1
-            frame = self._snapshot_frame()
-            for connection in self._connections.copy():
-                try:
-                    connection.sendall(frame)
-                except OSError:
-                    self._connections.discard(connection)
+            version = self._version
+        snapshot = self._make_route_snapshot(routes, version)
+        self.send_route_snapshot(snapshot)
+
+    @staticmethod
+    def _make_route_snapshot(routes: list[RouteRule], version: int) -> dict[str, object]:
+        return {
+            "schema_version": 2,
+            "table_id": "pytest-stub",
+            "version": version,
+            "routes": [
+                {
+                    "id": rule.id,
+                    "match": {
+                        "dest_pattern": rule.dest_pattern,
+                        "source_cidr": list(rule.source_cidr),
+                        "source_user": rule.source_user,
+                    },
+                    "action": rule.action,
+                    "priority": rule.priority,
+                    "targets": [
+                        {
+                            "kind": target.kind,
+                            "address": target.address,
+                            "port": target.port,
+                            "codec": target.codec,
+                            **({"timeout_ms": target.timeout_ms} if target.timeout_ms is not None else {}),
+                        }
+                        for target in rule.targets
+                    ],
+                    "rewrite": {
+                        **({"strip_prefix": rule.strip_prefix} if rule.strip_prefix is not None else {}),
+                        **({"add_prefix": rule.add_prefix} if rule.add_prefix is not None else {}),
+                    },
+                }
+                for rule in routes
+            ],
+        }
 
     def set_routes(self, routes: list[RouteRule]) -> None:
         with self._lock:
@@ -328,6 +369,12 @@ class RoutesStubServer:
     def set_users(self, users: list[SipUserFixture]) -> None:
         with self._lock:
             self._users = list(users)
+
+    def send_route_snapshot(self, snapshot: dict[str, object]) -> None:
+        frame = _ws_text_frame(json.dumps({"type": "snapshot", "routes_snapshot": snapshot}).encode())
+        with self._write_lock:
+            assert self._connection is not None, "engine is not connected"
+            self._connection.sendall(frame)
 
     def wait_for_call_terminated(self, call_id: str, timeout_s: float = 5.0) -> dict:
         def matching_event() -> dict | None:
@@ -342,6 +389,27 @@ class RoutesStubServer:
             event = self._events_received.wait_for(matching_event, timeout=timeout_s)
         assert event is not None, f"timed out waiting for call_terminated for {call_id}"
         return event
+
+    def statuses(self) -> list[dict[str, object]]:
+        with self._lock:
+            return list(self._statuses)
+
+    def wait_for_statuses(self, count: int, timeout_s: float = 7.0) -> list[dict[str, object]]:
+        with self._events_received:
+            received = self._events_received.wait_for(lambda: len(self._statuses) >= count, timeout=timeout_s)
+            assert received, f"timed out waiting for {count} status messages"
+            return list(self._statuses)
+
+    def wait_for_status(
+        self, predicate: Callable[[dict], bool], *, after: int = 0, timeout_s: float = 12.0
+    ) -> dict:
+        def matching_status() -> dict | None:
+            return next((status for status in self._statuses[after:] if predicate(status)), None)
+
+        with self._events_received:
+            status = self._events_received.wait_for(matching_status, timeout=timeout_s)
+            assert status is not None, f"timed out waiting for matching status: {self._statuses[after:]}"
+            return status
 
     def event_count(self) -> int:
         with self._lock:
@@ -455,8 +523,7 @@ def engine_command_prefix() -> list[str]:
 
 @pytest.fixture(scope="session")
 def sbc_engine(
-    request, tmp_path_factory, routes_stub_server, sip_port, initial_routes, sip_users, engine_command_prefix,
-    _demo_routes,
+    request, tmp_path_factory, routes_stub_server, sip_port, initial_routes, sip_users, engine_command_prefix
 ):
     settings_overrides = getattr(request, "param", {})
     if request.config.getoption("--live-engine"):
@@ -487,10 +554,8 @@ def sbc_engine(
     }
     for section, overrides in settings_overrides.items():
         settings.setdefault(section, {}).update(overrides)
-    # SIPp counts auto-answered OPTIONS against its incoming call limit.
-    settings.setdefault("sip.health_probe", {"interval_s": 86400})
     (work_dir / "settings.toml").write_text(
-        "\n".join(
+        'engine_id = "integration-engine"\n' + "\n".join(
             f"[{section}]\n" + "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items())
             for section, values in settings.items()
         )

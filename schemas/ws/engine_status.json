@@ -1,0 +1,103 @@
+{
+   "type": "object",
+   "properties": {
+      "boot_id": {
+         "type": "string",
+         "description": "Identifier for this engine process start"
+      },
+      "engine_id": {
+         "type": "string",
+         "description": "Stable identifier for the engine deployment"
+      },
+      "metrics": {
+         "anyOf": [
+            {
+               "type": "object",
+               "properties": {
+                  "calls_active": {
+                     "$ref": "#/$defs/uint64_t",
+                     "description": "Number of active logical call sessions"
+                  },
+                  "calls_peak": {
+                     "$ref": "#/$defs/uint64_t",
+                     "description": "Highest number of active logical call sessions in this process"
+                  },
+                  "calls_total": {
+                     "$ref": "#/$defs/uint64_t",
+                     "description": "Total logical call sessions created by this process"
+                  },
+                  "registered_users": {
+                     "$ref": "#/$defs/uint64_t",
+                     "description": "Number of AORs with at least one unexpired contact"
+                  }
+               },
+               "additionalProperties": false,
+               "required": [
+                  "calls_active",
+                  "calls_peak",
+                  "calls_total",
+                  "registered_users"
+               ]
+            },
+            {
+               "type": "null"
+            }
+         ],
+         "description": "Optional business metrics snapshot"
+      },
+      "route_snapshot_version": {
+         "anyOf": [
+            {
+               "$ref": "#/$defs/int64_t"
+            },
+            {
+               "type": "null"
+            }
+         ],
+         "description": "Version of the last successfully applied route snapshot"
+      },
+      "state": {
+         "type": "string",
+         "oneOf": [
+            {
+               "title": "starting",
+               "const": "starting"
+            },
+            {
+               "title": "ready",
+               "const": "ready"
+            }
+         ],
+         "description": "Engine readiness state: starting or ready"
+      },
+      "uptime_seconds": {
+         "$ref": "#/$defs/uint64_t",
+         "description": "Whole seconds elapsed since this process started"
+      },
+      "version": {
+         "type": "string",
+         "description": "Engine status contract version"
+      }
+   },
+   "additionalProperties": false,
+   "$defs": {
+      "int64_t": {
+         "type": "integer",
+         "minimum": -9223372036854775808,
+         "maximum": 9223372036854775807
+      },
+      "uint64_t": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 18446744073709551615
+      }
+   },
+   "required": [
+      "engine_id",
+      "boot_id",
+      "version",
+      "uptime_seconds",
+      "state"
+   ],
+   "title": "SbcEngine::Protocols::EngineStatus"
+}

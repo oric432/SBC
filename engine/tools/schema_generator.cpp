@@ -51,6 +51,7 @@ int main() {
         export_schema<CallStarted>(ws_output_directory / "call_started.json");
         export_schema<CallUpdated>(ws_output_directory / "call_updated.json");
         export_schema<CallTerminated>(ws_output_directory / "call_terminated.json");
+        export_schema<EngineStatus>(ws_output_directory / "engine_status.json");
 
     } catch (const std::exception& err) {
         std::println("Failed to generate schemas {}", err.what());

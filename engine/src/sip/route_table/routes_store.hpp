@@ -56,6 +56,7 @@ public:
     [[nodiscard]] RouteDecision decide(const RouteQuery& query) const;
 
     [[nodiscard]] int version() const;
+    [[nodiscard]] std::optional<int> applied_version() const;
     [[nodiscard]] std::optional<SipTargetsSnapshot> sip_targets_snapshot(std::uint64_t generation) const;
 
 private:

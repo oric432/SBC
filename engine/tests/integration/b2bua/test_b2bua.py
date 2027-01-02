@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import select
 import socket
@@ -1517,14 +1518,6 @@ class _RawSipPeer:
             timeout_s,
         )
 
-    def final_response(self, cseq_method: str, call_id: str, timeout_s: float = 5.0) -> _SipDatagram:
-        return self._receive(
-            lambda message: (_sip_status(message) or 0) >= 200
-            and _sip_cseq(message)[1] == cseq_method
-            and _header_value(message, "Call-ID") == call_id,
-            timeout_s,
-        )
-
     def assert_no_request(self, method: str, call_id: str | None = None, timeout_s: float = 0.25) -> None:
         self._assert_no_message(
             lambda message: _sip_method(message) == method
@@ -1551,42 +1544,6 @@ class _RawSipPeer:
             datagram = _SipDatagram(data.decode(errors="replace"), source)
             assert not predicate(datagram.text), f"unexpected SIP message:\n{datagram.text}"
             self._pending.append(datagram)
-
-    def register(self, user: SipUserFixture) -> None:
-        call_id = uuid.uuid4().hex
-        uri = f"sip:{user.realm}"
-        aor = f"sip:{user.username}@{user.realm}"
-
-        def send_register(cseq, authorization=None):
-            lines = [
-                f"REGISTER {uri} SIP/2.0",
-                f"Via: SIP/2.0/UDP {self._ip}:{self._port};branch=z9hG4bK-{uuid.uuid4().hex}",
-                f"From: <{aor}>;tag={call_id}",
-                f"To: <{aor}>",
-                f"Call-ID: {call_id}",
-                f"CSeq: {cseq} REGISTER",
-                f"Contact: <sip:{user.username}@{self._ip}:{self._port}>",
-                "Max-Forwards: 70",
-                "Expires: 120",
-                "Content-Length: 0",
-            ]
-            if authorization:
-                lines.append(f"Authorization: {authorization}")
-            self.send("\r\n".join(lines) + "\r\n\r\n")
-
-        send_register(1)
-        challenge = self.response("REGISTER", call_id, 401).text
-        nonce_match = re.search(r'nonce="([^"]+)"', _header_value(challenge, "WWW-Authenticate"))
-        assert nonce_match is not None
-        nonce = nonce_match.group(1)
-        ha2 = hashlib.md5(f"REGISTER:{uri}".encode()).hexdigest()
-        digest = hashlib.md5(f"{user.ha1}:{nonce}:{ha2}".encode()).hexdigest()
-        send_register(
-            2,
-            f'Digest username="{user.username}", realm="{user.realm}", nonce="{nonce}", '
-            f'uri="{uri}", response="{digest}", algorithm=MD5',
-        )
-        self.response("REGISTER", call_id, 200)
 
     def invite(
         self,
@@ -1686,26 +1643,10 @@ class _RawSipPeer:
         )
         self._sock.sendto(bye.encode(), self._sbc)
 
-    def bye_from_callee(self, invite: _SipDatagram, response: str, cseq: int = 2) -> None:
-        bye = self._build_request(
-            "BYE",
-            _header_value(invite.text, "Call-ID"),
-            _sip_tag(response, "To"),
-            _sip_tag(invite.text, "From"),
-            cseq,
-            f"z9hG4bK-{uuid.uuid4().hex[:12]}",
-            [],
-            "",
-        )
-        self.send(bye)
-
     def reply(self, request: _SipDatagram, status: int, *, to_tag: str | None = None, body: str = "") -> str:
         reasons = {
-            100: "Trying",
             180: "Ringing",
-            183: "Session Progress",
             200: "OK",
-            404: "Not Found",
             481: "Call/Transaction Does Not Exist",
             486: "Busy Here",
             487: "Request Terminated",
@@ -1920,10 +1861,8 @@ class _B2buaCall:
         )
 
 
-def _start_raw_call(
-    caller: _RawSipPeer, callee: _RawSipPeer, *, confirm: bool, destination: str = "service"
-) -> _B2buaCall:
-    incoming = caller.invite(destination=destination)
+def _start_raw_call(caller: _RawSipPeer, callee: _RawSipPeer, *, confirm: bool) -> _B2buaCall:
+    incoming = caller.invite()
     outgoing = callee.request("INVITE")
     assert _header_value(outgoing.text, "Call-ID") != incoming.call_id
     assert _sip_cseq(outgoing.text)[1] == "INVITE"
@@ -2019,7 +1958,6 @@ def test_b2bua_target_408_fails_over_to_next_target(sbc_engine, ports):
     assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
-@pytest.mark.requires_stub
 def test_b2bua_reports_final_target_failure(sbc_engine, ports, routes_stub_server):
     if sbc_engine.process is None:
         pytest.skip("requires termination events from the control-plane stub")
@@ -2035,7 +1973,11 @@ def test_b2bua_reports_final_target_failure(sbc_engine, ports, routes_stub_serve
 
         second_outbound = second_target.request("INVITE")
         second_target.reply(second_outbound, 486, to_tag="second-target")
-        incoming.final = caller.final_response("INVITE", incoming.call_id).text
+        incoming.final = caller._receive(
+            lambda message: (_sip_status(message) or 0) >= 200
+            and _sip_cseq(message)[1] == "INVITE"
+            and _header_value(message, "Call-ID") == incoming.call_id
+        ).text
         caller.ack(incoming)
         assert _sip_status(incoming.final) == 486, incoming.final
 
@@ -2101,7 +2043,6 @@ def test_b2bua_sipp_transport_failure_fails_over(sbc_engine, ports, render_scena
     ],
     indirect=["engine_command_prefix"],
 )
-@pytest.mark.requires_stub
 def test_b2bua_exhausted_outbound_invite_503(
     sbc_engine, ports, routes_stub_server, engine_command_prefix, expected_reason
 ):
@@ -2116,7 +2057,11 @@ def test_b2bua_exhausted_outbound_invite_503(
         if not engine_command_prefix:
             callee.reply(outbound, 503, to_tag="unavailable")
 
-        incoming.final = caller.final_response("INVITE", incoming.call_id).text
+        incoming.final = caller._receive(
+            lambda message: (_sip_status(message) or 0) >= 200
+            and _sip_cseq(message)[1] == "INVITE"
+            and _header_value(message, "Call-ID") == incoming.call_id
+        ).text
         caller.ack(incoming)
         assert _sip_status(incoming.final) == 503, incoming.final
 
@@ -2141,7 +2086,6 @@ def test_b2bua_exhausted_outbound_invite_503(
     [("initial-send-failover", "failover-transport"), ("initial-send-exhausted", "transport-exhausted")],
     indirect=["engine_command_prefix"],
 )
-@pytest.mark.requires_stub
 def test_b2bua_synchronous_invite_send_error(sbc_engine, ports, routes_stub_server, destination):
     caller = _RawSipPeer(ports.sbc_port)
     callee = _RawSipPeer(ports.sbc_port, ports.callee_port)
@@ -2151,7 +2095,11 @@ def test_b2bua_synchronous_invite_send_error(sbc_engine, ports, routes_stub_serv
             outbound = callee.request("INVITE")
             callee.reply(outbound, 200, to_tag="successor", body=_raw_sdp(42000))
 
-        incoming.final = caller.final_response("INVITE", incoming.call_id).text
+        incoming.final = caller._receive(
+            lambda message: (_sip_status(message) or 0) >= 200
+            and _sip_cseq(message)[1] == "INVITE"
+            and _header_value(message, "Call-ID") == incoming.call_id
+        ).text
         caller.ack(incoming)
 
         if destination == "failover-transport":
@@ -2253,7 +2201,11 @@ def test_b2bua_progress_before_target_deadline_prevents_failover(sbc_engine, por
         second_target.assert_no_request("INVITE", timeout_s=0.5)
         first_target.assert_no_request("CANCEL", outgoing_call_id)
         first_target.reply(first_outbound, 200, to_tag=callee_tag, body=_raw_sdp(42000))
-        incoming.final = caller.final_response("INVITE", incoming.call_id).text
+        incoming.final = caller._receive(
+            lambda message: (_sip_status(message) or 0) >= 200
+            and _sip_cseq(message)[1] == "INVITE"
+            and _header_value(message, "Call-ID") == incoming.call_id
+        ).text
         assert _sip_status(incoming.final) == 200, incoming.final
         first_target.request("ACK", outgoing_call_id)
         caller.ack(incoming)
@@ -2359,7 +2311,17 @@ def test_b2bua_invite_replaces_destination_acceptance_ends_old_call_before_repla
 
         # A compliant destination ends the dialog Replaces named; deliberately
         # do not ACK the replacement on its caller-facing leg.
-        callee.bye_from_callee(old_call.outgoing_invite, old_call.outgoing_progress)
+        old_bye = callee._build_request(
+            "BYE",
+            old_call.outgoing_call_id,
+            _sip_tag(old_call.outgoing_progress, "To"),
+            _sip_tag(old_call.outgoing_invite.text, "From"),
+            2,
+            f"z9hG4bK-{uuid.uuid4().hex[:12]}",
+            [],
+            "",
+        )
+        callee._sock.sendto(old_bye.encode(), callee._sbc)
 
         caller_bye = caller.request("BYE", old_call.incoming.call_id)
         caller.reply(caller_bye, 200)
@@ -2946,6 +2908,258 @@ def test_b2bua_rtp_source_latching(sipp_binary, sbc_engine, ports, render_scenar
         caller.response("BYE", dialog.call_id, 200)
         output, _ = sipp.communicate(timeout=5)
         assert sipp.returncode == 0, output
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize(
+    ("sbc_engine", "routes_stub_server"),
+    # None would reuse the session stub and its previous engine's status history.
+    [({}, "fresh-start")], indirect=True, scope="function", ids=["fresh-start"]
+)
+def test_b2bua_status_transitions_from_starting_to_ready(
+    sbc_engine, routes_stub_server, ports, render_register, run_sipp_register
+):
+    initial = routes_stub_server.wait_for_statuses(1)[0]
+    assert initial["state"] == "starting"
+    assert "route_snapshot_version" not in initial
+    assert initial["engine_id"] == "integration-engine"
+    assert initial["boot_id"]
+    assert initial["version"] == "2"
+    assert initial["metrics"] == {
+        "calls_active": 0, "calls_peak": 0, "calls_total": 0, "registered_users": 0,
+    }
+
+    run_sipp_register(render_register("startup_status_register"))
+    with (
+        closing(_RawSipPeer(ports.sbc_port)) as caller,
+        closing(_RawSipPeer(ports.sbc_port, ports.callee_port)) as callee,
+    ):
+        call = _start_raw_call(caller, callee, confirm=True)
+        try:
+            status_start = len(routes_stub_server.statuses())
+            ready = routes_stub_server.wait_for_status(
+                lambda status: status["state"] == "ready"
+                and status["metrics"]["calls_active"] == 1
+                and status["metrics"]["registered_users"] == 1,
+                after=status_start,
+            )
+            assert ready["state"] == "ready"
+            assert ready["route_snapshot_version"] == 1
+            assert ready["metrics"] == {
+                "calls_active": 1, "calls_peak": 1, "calls_total": 1, "registered_users": 1,
+            }
+            assert ready["engine_id"] == initial["engine_id"]
+            assert ready["boot_id"] == initial["boot_id"]
+            assert ready["version"] == initial["version"]
+            assert ready["uptime_seconds"] >= initial["uptime_seconds"] + 5
+            assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+            log_start = len(sbc_engine.log_lines)
+            routes_stub_server.send_route_snapshot({
+                "schema_version": 3, "table_id": "pytest-rejected", "version": 2, "routes": [],
+            })
+            assert _wait_for_log(
+                sbc_engine, "rejected route snapshot: unsupported route snapshot schema version 3", log_start
+            ), sbc_engine.log_tail()
+            status_start = len(routes_stub_server.statuses())
+            preserved = routes_stub_server.wait_for_statuses(status_start + 1)[status_start]
+            assert preserved["state"] == "ready"
+            assert preserved["route_snapshot_version"] == ready["route_snapshot_version"]
+            assert preserved["metrics"] == ready["metrics"]
+            assert preserved["boot_id"] == initial["boot_id"]
+            assert preserved["uptime_seconds"] >= ready["uptime_seconds"] + 5
+        finally:
+            _end_call_from_caller(caller, callee, call.incoming, call.outgoing_call_id)
+
+
+@pytest.mark.requires_stub
+def test_b2bua_periodic_status_preserves_call_events(
+    sbc_engine, routes_stub_server, render_scenario, run_sipp_pair
+):
+    event_start = routes_stub_server.event_count()
+    baseline = routes_stub_server.wait_for_status(
+        lambda status: status["state"] == "ready", after=len(routes_stub_server.statuses())
+    )
+    status_start = len(routes_stub_server.statuses())
+    before = baseline["metrics"]
+    caller = render_scenario("caller.xml.j2", scenario_name="periodic_status", holds_ms=[6000])
+    callee = render_scenario("callee.xml.j2", scenario_name="periodic_status", timed_probes=[])
+    run_sipp_pair(caller, callee, trace=True)
+    call_id = _header_value(caller.with_suffix(".messages.log").read_text(), "Call-ID")
+    routes_stub_server.wait_for_call_terminated(call_id)
+    active = routes_stub_server.wait_for_status(
+        lambda status: status["metrics"]["calls_active"] == before["calls_active"] + 1
+        and status["metrics"]["calls_total"] == before["calls_total"] + 1,
+        after=status_start,
+    )
+    latest = routes_stub_server.wait_for_status(
+        lambda status: status["metrics"]["calls_active"] == before["calls_active"]
+        and status["metrics"]["calls_total"] == before["calls_total"] + 1,
+        after=status_start,
+    )
+    first = active
+    assert latest["metrics"]["calls_peak"] == max(before["calls_peak"], before["calls_active"] + 1)
+    assert latest["metrics"]["registered_users"] == before["registered_users"]
+    assert latest["boot_id"] == first["boot_id"]
+    assert latest["engine_id"] == "integration-engine"
+    assert latest["uptime_seconds"] >= first["uptime_seconds"] + 5
+    assert latest["state"] == "ready"
+    assert latest["route_snapshot_version"] == 1
+    types = [
+        event["type"] for event in routes_stub_server.events_since(event_start)
+        if event.get(event["type"], {}).get("sip_call_id") == call_id
+    ]
+    assert types[0] == "call_started"
+    assert "call_updated" in types
+    assert types[-1] == "call_terminated"
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize(
+    "sbc_engine", [{"registrar": {"min_expires_s": 1, "binding_sweep_interval_s": 0}}],
+    indirect=True, scope="function", ids=["expiry-without-binding-sweep"],
+)
+def test_b2bua_status_tracks_registration(
+    sbc_engine, routes_stub_server, render_scenario, run_sipp_register, registered_user
+):
+    def registration(name, *, expires=90):
+        return render_scenario(
+            "register.xml.j2", scenario_name=name, username=registered_user.username,
+            realm=registered_user.realm, password=registered_user.password,
+            expires=expires, expected_status=200,
+        )
+
+    deregister = registration("status_deregister", expires=0)
+    run_sipp_register(deregister)
+    start = len(routes_stub_server.statuses())
+    baseline = routes_stub_server.wait_for_status(lambda status: status["state"] == "ready", after=start)
+    before = baseline["metrics"]
+    start = len(routes_stub_server.statuses())
+    try:
+        run_sipp_register(registration("status_register"))
+        registered = routes_stub_server.wait_for_status(
+            lambda status: status["metrics"]["registered_users"] == before["registered_users"] + 1,
+            after=start,
+        )
+        assert registered["metrics"]["calls_total"] == before["calls_total"]
+        start = len(routes_stub_server.statuses())
+        run_sipp_register(registration("status_refresh"))
+        refreshed = routes_stub_server.wait_for_status(
+            lambda status: status["metrics"]["registered_users"] == before["registered_users"] + 1,
+            after=start,
+        )
+        assert refreshed["metrics"] == registered["metrics"]
+    finally:
+        run_sipp_register(registration("status_deregister", expires=0))
+    start = len(routes_stub_server.statuses())
+    ended = routes_stub_server.wait_for_status(
+        lambda status: status["metrics"]["registered_users"] == before["registered_users"], after=start,
+    )
+    assert ended["metrics"] == before
+    start = len(routes_stub_server.statuses())
+    run_sipp_register(registration("status_expiry", expires=10))
+    routes_stub_server.wait_for_status(
+        lambda status: status["metrics"]["registered_users"] == before["registered_users"] + 1, after=start,
+    )
+    start = len(routes_stub_server.statuses())
+    expired = routes_stub_server.wait_for_status(
+        lambda status: status["metrics"]["registered_users"] == before["registered_users"],
+        after=start, timeout_s=17.0,
+    )
+    assert expired["metrics"] == before
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+def _wait_for_prometheus(base_url, predicate, timeout_s=20):
+    prometheus_url = os.environ.get("SBC_TEST_PROMETHEUS_URL")
+    deadline = time.monotonic() + timeout_s
+    values = {}
+    while time.monotonic() < deadline:
+        code, raw = _backend_call(base_url, "GET", "/metrics")
+        assert code == 200, raw.decode()
+        samples = list(re.finditer(
+            r"^(sbc_engine_\w+)(?:\{([^\n]*)\})? ([0-9.eE+-]+)$", raw.decode(), re.MULTILINE,
+        ))
+        for sample in samples:
+            assert re.search(r'(?:^|,)engine_id="[^"]+"(?:,|$)', sample[2] or ""), sample[0]
+        values = {sample[1]: float(sample[3]) for sample in samples}
+        if values.get("sbc_engine_connected") == 1 and predicate(values):
+            if not prometheus_url:
+                return values
+            query = urllib.parse.urlencode({"query": '{job="sbc-backend",__name__=~"sbc_engine_.+"}'})
+            code, raw = _backend_call(prometheus_url, "GET", f"/api/v1/query?{query}")
+            assert code == 200, raw.decode()
+            result = json.loads(raw)
+            assert result["status"] == "success", result
+            for sample in result["data"]["result"]:
+                assert sample["metric"].get("engine_id"), sample
+            stored = {sample["metric"]["__name__"]: float(sample["value"][1]) for sample in result["data"]["result"]}
+            if stored.get("sbc_engine_connected") == 1 and predicate(stored):
+                return stored
+        time.sleep(0.1)
+    pytest.fail(f"Prometheus snapshot did not reach expected values: {values}")
+
+
+@pytest.mark.requires_backend
+def test_b2bua_prometheus_call_snapshot(sbc_engine, request, render_scenario, run_sipp_pair):
+    base_url = request.config.getoption("--live-backend-url")
+    before = _wait_for_prometheus(base_url, lambda values: "sbc_engine_calls_total" in values)
+    caller = render_scenario("caller.xml.j2", scenario_name="prometheus_call", holds_ms=[100])
+    callee = render_scenario("callee.xml.j2", scenario_name="prometheus_call", timed_probes=[])
+    run_sipp_pair(caller, callee)
+    latest = _wait_for_prometheus(
+        base_url,
+        lambda values: values.get("sbc_engine_calls_total") == before["sbc_engine_calls_total"] + 1
+        and values.get("sbc_engine_calls_active") == before["sbc_engine_calls_active"],
+    )
+    assert latest["sbc_engine_calls_peak"] >= before["sbc_engine_calls_peak"]
+    for _ in range(3):
+        current = _wait_for_prometheus(base_url, lambda values: "sbc_engine_calls_total" in values)
+        assert current["sbc_engine_calls_total"] == latest["sbc_engine_calls_total"]
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
+
+
+@pytest.mark.requires_backend
+def test_b2bua_prometheus_registration_snapshot(
+    sbc_engine, request, render_scenario, run_sipp_register, registered_user,
+):
+    base_url = request.config.getoption("--live-backend-url")
+
+    def registration(name, expires):
+        return render_scenario(
+            "register.xml.j2", scenario_name=name, filename=f"{name}.xml", username=registered_user.username,
+            realm=registered_user.realm, password=registered_user.password,
+            expires=expires, expected_status=200,
+        )
+
+    deregister = registration("prometheus_deregister", 0)
+    run_sipp_register(deregister)
+    # Wait beyond one heartbeat so the baseline includes the preceding deregistration.
+    baseline_time = time.time()
+    before = _wait_for_prometheus(
+        base_url, lambda values: values.get("sbc_engine_last_received_timestamp_seconds", 0) >= baseline_time
+        and "sbc_engine_registered_users" in values,
+    )
+    try:
+        register = registration("prometheus_register", 90)
+        run_sipp_register(register)
+        registered = _wait_for_prometheus(
+            base_url, lambda values: values.get("sbc_engine_registered_users") == before["sbc_engine_registered_users"] + 1,
+        )
+        run_sipp_register(register)
+        refreshed_at = time.time()
+        refreshed = _wait_for_prometheus(
+            base_url, lambda values: values.get("sbc_engine_last_received_timestamp_seconds", 0) >= refreshed_at,
+        )
+        assert refreshed["sbc_engine_registered_users"] == registered["sbc_engine_registered_users"]
+        assert refreshed["sbc_engine_calls_total"] == before["sbc_engine_calls_total"]
+    finally:
+        run_sipp_register(deregister)
+    _wait_for_prometheus(
+        base_url, lambda values: values.get("sbc_engine_registered_users") == before["sbc_engine_registered_users"],
+    )
+    assert not sbc_engine.has_error_logs(), sbc_engine.log_tail()
 
 
 def _reject_at_call_cap(

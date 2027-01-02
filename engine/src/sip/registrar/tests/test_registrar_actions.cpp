@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <barrier>
+#include <thread>
 #include <format>
 #include <memory>
 #include <string_view>
@@ -166,6 +168,10 @@ public:
             std::chrono::steady_clock::now());
     }
 
+    [[nodiscard]] std::uint64_t registered_users() const { return registration_metrics_.snapshot().registered_users_; }
+
+    void refresh_metrics(std::chrono::steady_clock::time_point now) { actions_.refresh_metrics(now); }
+
     void set_lockouts(const RegistrarSettings& settings) { actions_.set_lockouts(settings); }
 
     [[nodiscard]] bool account_blocked_at(std::chrono::steady_clock::time_point now) const {
@@ -191,9 +197,10 @@ public:
 private:
     PjEndpoint endpoint_{"registrar_test"};
     UsersStore users_;
+    RegistrationMetrics registration_metrics_;
     BindingStore bindings_;
     RegistrarConfig config_{.min_expires_s_ = 60, .max_expires_s_ = 120, .binding_sweep_interval_s_ = 0};
-    RegistrarActions actions_{nullptr, &users_, &bindings_, &config_};
+    RegistrarActions actions_{nullptr, &users_, &bindings_, &config_, registration_metrics_};
 };
 
 } // namespace
@@ -280,9 +287,10 @@ TEST_CASE(
 // the swept-out AOR's old binding is still in the store.
 TEST_CASE("RegistrarActions binding-sweep timer drops an expired binding once it fires", "[registrar_actions]") {
     boost::asio::io_context ioc;
+    RegistrationMetrics registration_metrics;
     BindingStore store;
     RegistrarConfig config{.min_expires_s_ = 60, .max_expires_s_ = 120, .binding_sweep_interval_s_ = 0};
-    RegistrarActions actions(nullptr, nullptr, &store, &config);
+    RegistrarActions actions(nullptr, nullptr, &store, &config, registration_metrics);
 
     const std::string aor = "sip:alice@example.com";
     const auto now = std::chrono::steady_clock::now();
@@ -299,9 +307,15 @@ TEST_CASE("RegistrarActions binding-sweep timer drops an expired binding once it
             .refreshed_at_ = now,
             .mirrored_at_ = {}}});
 
+    actions.refresh_metrics(now);
+    REQUIRE(registration_metrics.snapshot().registered_users_ == 1);
+
     actions.start_binding_sweep_timer(ioc.get_executor(), std::chrono::milliseconds(20));
     ioc.run_for(std::chrono::milliseconds(150));
     actions.process_pending_binding_sweep();
+    CHECK(registration_metrics.snapshot().registered_users_ == 1);
+    actions.refresh_metrics(now + std::chrono::seconds(1));
+    CHECK(registration_metrics.snapshot().registered_users_ == 0);
 
     // Same Call-ID, a lower CSeq than the swept binding's -- apply_contacts()
     // would reject this as a conflict (RFC 3261 10.3 step 7) if the old
@@ -846,6 +860,120 @@ TEST_CASE(
     CHECK_FALSE(tracker.record_failure(carol, deadline));
     CHECK(tracker.record_failure(carol, deadline));
     CHECK(tracker.is_blocked(bob, deadline));
+}
+
+TEST_CASE("RegistrationMetrics returns independent owned snapshots", "[registration_metrics]") {
+    RegistrationMetrics metrics;
+    CHECK(metrics.snapshot().registered_users_ == 0);
+    metrics.publish_registered_users(3);
+    const auto saved = metrics.snapshot();
+    metrics.publish_registered_users(0);
+    CHECK(metrics.snapshot().registered_users_ == 0);
+    CHECK(saved.registered_users_ == 3);
+    const RegistrationMetrics other;
+    CHECK(other.snapshot().registered_users_ == 0);
+}
+
+TEST_CASE("RegistrationMetrics supports SIP publication and concurrent status reads", "[registration_metrics]") {
+    RegistrationMetrics metrics;
+    std::barrier phase(2);
+    constexpr std::uint64_t kRounds = 1000;
+    const std::jthread publisher([&] {
+        for (std::uint64_t count = 0; count < kRounds; ++count) {
+            metrics.publish_registered_users(count);
+            phase.arrive_and_wait();
+            phase.arrive_and_wait();
+        }
+    });
+    for (std::uint64_t count = 0; count < kRounds; ++count) {
+        const auto during_publication = metrics.snapshot();
+        phase.arrive_and_wait();
+        CHECK(metrics.snapshot().registered_users_ == count);
+        CHECK(during_publication.registered_users_ < kRounds);
+        phase.arrive_and_wait();
+    }
+}
+
+TEST_CASE(
+    "RegistrarActions publishes successful REGISTER mutations only on periodic refresh",
+    "[registration_metrics]") {
+    RegistrarAuthFixture registrar;
+    const auto credentials = authorization("Alice", "example.com", kValidDigest);
+    const std::string first = "Contact: <sip:Alice@192.0.2.1>\r\n";
+    const std::string second = "Contact: <sip:Alice@192.0.2.2>\r\n";
+    const auto first_refresh = std::chrono::steady_clock::now();
+    registrar.refresh_metrics(first_refresh);
+    CHECK(registrar.registered_users() == 0);
+    registrar.handle("create", 1, credentials + first + second);
+    REQUIRE(registrar.live_bindings("Alice@example.com").size() == 2);
+    CHECK(registrar.registered_users() == 0);
+    registrar.refresh_metrics(first_refresh + std::chrono::milliseconds(999));
+    CHECK(registrar.registered_users() == 0);
+    registrar.refresh_metrics(first_refresh + std::chrono::seconds(1));
+    CHECK(registrar.registered_users() == 1);
+
+    registrar.handle("refresh", 2, credentials + first);
+    CHECK(registrar.registered_users() == 1);
+    registrar.handle("conflict", 2, credentials + "Contact: <sip:Alice@192.0.2.1>;expires=0\r\n");
+    CHECK(registrar.live_bindings("Alice@example.com").size() == 2);
+    CHECK(registrar.registered_users() == 1);
+    registrar.handle("remove-one", 3, credentials + "Contact: <sip:Alice@192.0.2.1>;expires=0\r\n");
+    CHECK(registrar.live_bindings("Alice@example.com").size() == 1);
+    CHECK(registrar.registered_users() == 1);
+
+    SECTION("last contact removal") {
+        registrar.handle("remove-last", 4, credentials + "Contact: <sip:Alice@192.0.2.2>;expires=0\r\n");
+    }
+    SECTION("wildcard removal") {
+        registrar.handle("wildcard", 4, credentials + "Contact: *\r\nExpires: 0\r\n");
+    }
+    CHECK(registrar.live_bindings("Alice@example.com").empty());
+    CHECK(registrar.registered_users() == 1);
+    registrar.refresh_metrics(first_refresh + std::chrono::milliseconds(1999));
+    CHECK(registrar.registered_users() == 1);
+    registrar.refresh_metrics(first_refresh + std::chrono::seconds(2));
+    CHECK(registrar.registered_users() == 0);
+}
+
+TEST_CASE("RegistrarActions throttles silent expiry refreshes with cleanup disabled", "[registration_metrics]") {
+    RegistrationMetrics metrics;
+    BindingStore store;
+    RegistrarConfig config{};
+    RegistrarActions actions(nullptr, nullptr, &store, &config, metrics);
+    REQUIRE(
+        store.apply_contacts("alice@sbc.local", {make_binding(kEpoch, std::chrono::seconds(1), kEpoch)}) ==
+        BindingStore::ApplyResult::kApplied);
+    REQUIRE(
+        store.apply_contacts("bob@sbc.local", {make_binding(kEpoch, std::chrono::seconds(2), kEpoch)}) ==
+        BindingStore::ApplyResult::kApplied);
+    const auto first_refresh = kEpoch + std::chrono::milliseconds(500);
+    actions.refresh_metrics(first_refresh);
+    CHECK(metrics.snapshot().registered_users_ == 2);
+    actions.refresh_metrics(kEpoch + std::chrono::seconds(1));
+    CHECK(store.count_registered_users(kEpoch + std::chrono::seconds(1)) == 1);
+    CHECK(metrics.snapshot().registered_users_ == 2);
+    actions.refresh_metrics(first_refresh + std::chrono::milliseconds(999));
+    CHECK(metrics.snapshot().registered_users_ == 2);
+    actions.refresh_metrics(first_refresh + std::chrono::seconds(1));
+    CHECK(metrics.snapshot().registered_users_ == 1);
+    actions.refresh_metrics(kEpoch + std::chrono::seconds(2));
+    CHECK(metrics.snapshot().registered_users_ == 1);
+    actions.process_pending_binding_sweep();
+    actions.refresh_metrics(first_refresh + std::chrono::seconds(2));
+    CHECK(metrics.snapshot().registered_users_ == 0);
+    CHECK(
+        store.apply_contacts("alice@sbc.local", {make_binding(kEpoch, std::chrono::seconds(1), kEpoch)}) ==
+        BindingStore::ApplyResult::kCallIdCseqConflict);
+}
+
+TEST_CASE("RegistrarActions refresh publishes at the steady clock epoch", "[registration_metrics]") {
+    RegistrationMetrics metrics;
+    BindingStore store;
+    RegistrarConfig config{};
+    RegistrarActions actions(nullptr, nullptr, &store, &config, metrics);
+    metrics.publish_registered_users(3);
+    actions.refresh_metrics(kEpoch);
+    CHECK(metrics.snapshot().registered_users_ == 0);
 }
 
 } // namespace SbcEngine

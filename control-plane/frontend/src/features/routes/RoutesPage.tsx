@@ -84,27 +84,6 @@ export function RoutesPage() {
         </div>
       )}
 
-      {import.meta.env.DEV &&
-        !isError &&
-        routes.length > 0 &&
-        !warnings.isFetching &&
-        !shadowedRuleIds && (
-          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            <p role="status">
-              {warnings.isError
-                ? `Shadow warnings unavailable. ${getApiErrorMessage(warnings.error)}`
-                : "Shadow warnings unavailable. The simulator returned a different route table version."}
-            </p>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => warnings.refetch()}
-            >
-              Retry
-            </Button>
-          </div>
-        )}
-
       {isLoading ? (
         <div className="space-y-2 rounded-md border p-2">
           <Skeleton className="h-8 w-full" />

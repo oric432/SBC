@@ -226,3 +226,19 @@ UPDATE's own 200 OK, and either the INVITE's final 200 OK carrying that same
 codec, or staying bodiless per RFC 3262 S5, depending on the leg); the
 underlying transcode path is the same `MediaBridge::configure_legs()` already
 covered above, so no separate audio capture is needed here.
+
+
+## Optional Prometheus history checks
+
+The existing `-k prometheus` call and REGISTER cases check backend exposition by default.
+Set `SBC_TEST_PROMETHEUS_URL=http://127.0.0.1:9090` to also wait for the same expected
+values in Prometheus's query API under `job="sbc-backend"`. Run against an isolated
+engine/backend with no concurrent traffic and route `service` to `127.0.0.1:5061`:
+
+```sh
+SBC_TEST_PROMETHEUS_URL=http://127.0.0.1:9090 tests/.venv/bin/pytest tests/integration/b2bua --live-engine -k prometheus
+```
+
+Start and validate optional scraping using the backend README's
+[local Prometheus instructions](../../../../control-plane/backend/README.md#optional-local-prometheus-history).
+The normal stub suite and simulator suites require no Prometheus process.

@@ -1,3 +1,6 @@
+# Retain across restarts; assign a distinct value to each deployed engine.
+engine_id = "engine-01"
+
 [logging]
 level = "info"
 pjsip_level = "disabled"

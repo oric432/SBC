@@ -19,12 +19,13 @@ public:
         CallManager* manager,
         const EngineStores& stores,
         RegistrarConfig* registrar_config,
-        boost::asio::any_io_executor executor)
+        boost::asio::any_io_executor executor,
+        RegistrationMetrics& registration_metrics)
         : call_manager_(manager)
         , request_actions_(ctx, manager, stores, std::move(executor))
         , options_actions_(ctx)
         , options_sm_(options_actions_, "")
-        , registrar_actions_(ctx, stores.users_, stores.bindings_, registrar_config)
+        , registrar_actions_(ctx, stores.users_, stores.bindings_, registrar_config, registration_metrics)
         , ctx_(ctx) {}
 
     // Pass-through: RegistrarActions is constructed before ControlPlaneClient

@@ -11,6 +11,8 @@
 #include "sip/router/extract_utils.hpp"
 #include "sip/router/sip_request_actions.hpp"
 #include "sip/call/call_manager.hpp"
+#include "metrics/call_metrics.hpp"
+#include "sip/call/i_call_event_sink.hpp"
 #include "recording_call_event_sink.hpp"
 #include "sip/call/tests/call_session_test_access.hpp"
 #include "sip_test_utils.hpp"
@@ -227,7 +229,8 @@ TEST_CASE("extract_from_display_name reads the From header's display name", "[ex
 
 TEST_CASE("resolve_replacement propagates bad INVITE data", "[sip_request_actions]") {
     boost::asio::io_context ioc;
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     SipRequestActions actions{nullptr, &manager, EngineStores{}, ioc.get_executor()};
 
     CHECK_FALSE(actions.resolve_replacement(nullptr).has_value());
@@ -235,7 +238,8 @@ TEST_CASE("resolve_replacement propagates bad INVITE data", "[sip_request_action
 
 TEST_CASE("resolve_replacement returns no target when Replaces is absent", "[sip_request_actions]") {
     boost::asio::io_context ioc;
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     SipRequestActions actions{nullptr, &manager, EngineStores{}, ioc.get_executor()};
     const ScopedPool pool;
     auto rdata = parse_rdata(pool.get(), kInviteNoBody);
@@ -315,7 +319,8 @@ TEST_CASE("replacement teardown runs after the replacement transition", "[sip_re
     const ScopedPool pool;
     PjContext context;
     context.endpt_ = pool.endpoint();
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* old_session = manager.create_session("old-call", &context, EngineStores{}, ioc.get_executor(), &request);
 
@@ -478,7 +483,8 @@ TEST_CASE("SetupActions matches a route source user from a registered AOR", "[se
                 .refreshed_at_ = now,
                 .mirrored_at_ = {},
             }}) == BindingStore::ApplyResult::kApplied);
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     std::memcpy(request.pkt_info.src_name, kSourceAddress, sizeof(kSourceAddress));
     auto* session = manager.create_session(
@@ -533,7 +539,8 @@ TEST_CASE("SetupActions resolves ordered SIP route targets by candidate index", 
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
     BindingStore bindings;
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session(
         "ordered-route",
@@ -584,7 +591,8 @@ TEST_CASE("SetupActions applies route user rewrites only to outbound requests", 
         REQUIRE(routes.set_snapshot(std::move(snapshot)));
         UsersStore users;
         BindingStore bindings;
-        CallManager manager;
+        CallMetrics metrics;
+        CallManager manager{metrics};
         auto request = parse_rdata(pool.get(), kInviteWithSdp);
         auto* session = manager.create_session(
             "rewrite-route",
@@ -656,7 +664,8 @@ TEST_CASE("SetupActions resolves a registered route target through its live bind
                 .refreshed_at_ = now,
                 .mirrored_at_ = {},
             }}) == BindingStore::ApplyResult::kApplied);
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session(
         "registered-route",
@@ -699,7 +708,8 @@ TEST_CASE("SetupActions fails registered route targets without a live binding", 
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
     BindingStore bindings;
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session(
         "expired-registered-route",
@@ -762,7 +772,8 @@ TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][
     REQUIRE(routes.set_snapshot(std::move(snapshot)));
     UsersStore users;
     BindingStore bindings;
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     // No signaling legs are installed: the malformed offer must be rejected
     // before outbound creation. This exercises the synchronous exchange-result handling,
@@ -773,7 +784,11 @@ TEST_CASE("CallSession retires a rejected exchange after dispatch", "[setup_sm][
         EngineStores{.routes_ = &routes, .users_ = &users, .bindings_ = &bindings},
         ioc.get_executor(),
         &request);
+    CHECK(metrics.snapshot().active_ == 1);
     session->setup_sm().process_event(Setup::Requested{});
+    CHECK(metrics.snapshot().active_ == 0);
+    CHECK(metrics.snapshot().total_ == 1);
+    CHECK(metrics.snapshot().peak_ == 1);
     REQUIRE(session->setup_sm().is_done());
     REQUIRE_FALSE(session->setup_sm().is_established());
     REQUIRE_FALSE(session->has_exchange());
@@ -797,7 +812,8 @@ TEST_CASE("CallSession releases a leg's mod_data slot on destruction", "[call_se
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     // Plain zero-initialized PJSIP structs are enough to exercise both lookup
@@ -843,7 +859,8 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     manager.set_max_concurrent_calls(1);
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
@@ -899,6 +916,9 @@ TEST_CASE("CallSession detaches an outbound attempt before replacing it", "[call
     CHECK_FALSE(manager.has_capacity());
     CHECK(replacement_callee_inv.mod_data[0] == session);
     CHECK(replacement_callee_dialog.mod_data[0] == session);
+    CHECK(metrics.snapshot().active_ == 1);
+    CHECK(metrics.snapshot().peak_ == 1);
+    CHECK(metrics.snapshot().total_ == 1);
 
     manager.schedule_remove("mod-data-attempt-replacement");
     manager.purge_scheduled();
@@ -917,7 +937,8 @@ TEST_CASE("CallSession invalidates replaced outbound attempt generations", "[cal
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session(
         "attempt-generation",
@@ -955,7 +976,8 @@ TEST_CASE("CallSession reports only active outbound attempt deadlines", "[call_s
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session(
         "attempt-deadline",
@@ -1003,7 +1025,8 @@ TEST_CASE("CallSession pauses RTP inactivity during hold and restarts it on resu
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     auto* session = manager.create_session(
@@ -1064,7 +1087,8 @@ TEST_CASE("CallSession tracks consecutive hold periods and cancels expiry on ter
     RoutesStore routes;
     UsersStore users;
     BindingStore bindings;
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session(
         "hold-timeout",
@@ -1146,7 +1170,8 @@ TEST_CASE("CallSession reports media-peer changes before answer", "[call_session
     PjContext context;
     context.endpt_ = pool.endpoint();
     context.call_events_ = &events;
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* session = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request);
 
@@ -1177,7 +1202,8 @@ TEST_CASE("CallManager links reciprocal media peers", "[call_manager][call_event
     PjContext context;
     context.endpt_ = pool.endpoint();
     context.call_events_ = &events;
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
     auto* first = manager.create_session("call-a", &context, EngineStores{}, ioc.get_executor(), &request);
     auto* second = manager.create_session("call-b", &context, EngineStores{}, ioc.get_executor(), &request);
@@ -1202,6 +1228,57 @@ TEST_CASE("CallManager links reciprocal media peers", "[call_manager][call_event
 
     manager.schedule_remove("call-a");
     manager.purge_scheduled();
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) — Catch assertions expand to branches
+TEST_CASE("CallManager counts live logical sessions across retirement", "[call_manager][metrics]") {
+    boost::asio::io_context ioc;
+    const ScopedPool pool;
+    PjContext context;
+    context.endpt_ = pool.endpoint();
+    CallMetrics metrics;
+    CallManager manager{metrics};
+    auto request = parse_rdata(pool.get(), kInviteWithSdp);
+    const auto check_counts = [&metrics](std::uint64_t active, std::uint64_t peak, std::uint64_t total) {
+        const auto snapshot = metrics.snapshot();
+        CHECK(snapshot.active_ == active);
+        CHECK(snapshot.peak_ == peak);
+        CHECK(snapshot.total_ == total);
+    };
+
+    check_counts(0, 0, 0);
+    manager.schedule_remove("missing");
+    check_counts(0, 0, 0);
+    auto* first = manager.create_session("first", &context, EngineStores{}, ioc.get_executor(), &request);
+    REQUIRE(first != nullptr);
+    CHECK_FALSE(first->setup_sm().is_established());
+    check_counts(1, 1, 1);
+    CHECK(manager.create_session("first", &context, EngineStores{}, ioc.get_executor(), &request) == first);
+    check_counts(1, 1, 1);
+    REQUIRE(manager.create_session("second", &context, EngineStores{}, ioc.get_executor(), &request) != nullptr);
+    check_counts(2, 2, 2);
+
+    manager.schedule_remove("first");
+    CHECK(manager.find_by_call_id("first") == nullptr);
+    CHECK(first->call_id() == "first");
+    check_counts(1, 2, 2);
+    manager.schedule_remove("first");
+    manager.remove_session("first");
+    check_counts(1, 2, 2);
+    auto* replacement = manager.create_session("first", &context, EngineStores{}, ioc.get_executor(), &request);
+    REQUIRE(replacement != nullptr);
+    CHECK(replacement != first);
+    check_counts(2, 2, 3);
+    manager.purge_scheduled();
+    check_counts(2, 2, 3);
+    manager.purge_scheduled();
+    check_counts(2, 2, 3);
+    manager.remove_session("second");
+    check_counts(1, 2, 3);
+    manager.schedule_remove("first");
+    check_counts(0, 2, 3);
+    manager.purge_scheduled();
+    check_counts(0, 2, 3);
 }
 
 } // namespace SbcEngine

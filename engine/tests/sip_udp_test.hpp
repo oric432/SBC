@@ -8,6 +8,8 @@
 #include <boost/asio/ip/udp.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "metrics/call_metrics.hpp"
+#include "metrics/registration_metrics.hpp"
 #include "sip/call/call_manager.hpp"
 #include "sip/call/i_call_event_sink.hpp"
 #include "sip/registrar/users_store.hpp"
@@ -27,7 +29,8 @@ public:
 
 struct SipUdpTest {
     explicit SipUdpTest(const SipSourceRateLimitSettings& limits = {})
-        : peer_(io_context_, {boost::asio::ip::address_v4::loopback(), 0}) {
+        : peer_(io_context_, {boost::asio::ip::address_v4::loopback(), 0})
+        , manager_(metrics_) {
         const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0, .identity_user_ = "health-sbc"};
         REQUIRE(stack_.init(config, limits));
         context_ = {
@@ -41,7 +44,7 @@ struct SipUdpTest {
         users_.set_snapshot(
             {.users = {{.username = "bob", .realm = "127.0.0.1", .ha1 = "d57d64789440163c3141fca252a7d1b7"}}});
         const EngineStores stores{.routes_ = nullptr, .users_ = &users_, .bindings_ = nullptr};
-        router_.emplace(&context_, &manager_, stores, &registrar_, io_context_.get_executor());
+        router_.emplace(&context_, &manager_, stores, &registrar_, io_context_.get_executor(), registration_metrics_);
         stack_.set_router(&*router_);
 
         peer_.non_blocking(true);
@@ -113,6 +116,8 @@ protected:
 
 private:
     PjContext context_{};
+    CallMetrics metrics_;
+    RegistrationMetrics registration_metrics_;
     CallManager manager_;
     RegistrarConfig registrar_{};
     UsersStore users_;
@@ -121,4 +126,3 @@ private:
 };
 
 } // namespace SbcEngine
-

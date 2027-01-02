@@ -8,9 +8,10 @@ add_library(control_plane STATIC
 target_include_directories(control_plane PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(control_plane PUBLIC
     project_options
-    core
+    sbc_core
     sip
     protocols
+    metrics
     third_party::boost_asio
     third_party::boost_system
     third_party::glaze
@@ -30,6 +31,7 @@ if(BUILD_TESTS)
 
     target_link_libraries(control_plane_tests PRIVATE
         control_plane
+        metrics
         third_party::catch2
         third_party::spdlog
     )

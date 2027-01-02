@@ -22,18 +22,17 @@ export type ApiResponse<T> = ApiSuccess<T> | ApiErrorBody;
 export const unwrap = <T>(response: ApiResponse<T>): T => (response as { data: T }).data;
 
 const FALLBACK_ERROR_MESSAGE = "Something went wrong, try again later";
-const BACKEND_UNREACHABLE_MESSAGE = "Failed to establish HTTP connection to control plane backend";
 
 // RTK Query's fetchBaseQuery puts the parsed JSON body on `error.data` and
 // the HTTP status on `error.status`. Pull the backend's message back out.
-export function getApiErrorMessage(error: unknown): string {
+export function getApiErrorMessage(error: unknown, service = "control plane backend"): string {
     if (error && typeof error === "object" && "status" in error) {
         const status = (error as { status: unknown }).status;
         const data = "data" in error ? (error as { data: unknown }).data : undefined;
         const hasJsonBody = typeof data === "object" && data !== null;
 
         if (status === "FETCH_ERROR" || status === "PARSING_ERROR" || (typeof status === "number" && !hasJsonBody)) {
-            return BACKEND_UNREACHABLE_MESSAGE;
+            return `Failed to establish HTTP connection to ${service}`;
         }
     }
 

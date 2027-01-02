@@ -12,6 +12,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "recording_call_event_sink.hpp"
+#include "metrics/call_metrics.hpp"
+#include "metrics/registration_metrics.hpp"
 #include "sip/call/call_manager.hpp"
 #include "sip/registrar/users_store.hpp"
 #include "sip/route_table/routes_store.hpp"
@@ -27,7 +29,8 @@ struct IngressTest {
         "m=audio 4000 RTP/AVP 0\r\n";
 
     IngressTest()
-        : peer_(io_context_, {boost::asio::ip::address_v4::loopback(), 0}) {
+        : peer_(io_context_, {boost::asio::ip::address_v4::loopback(), 0})
+        , manager_(metrics_) {
         const PjsipConfig config{.bind_ip_ = "127.0.0.1", .sip_port_ = 0};
         REQUIRE(stack_.init(
             config,
@@ -58,7 +61,7 @@ struct IngressTest {
         users_.set_snapshot(
             {.users = {{.username = "bob", .realm = "127.0.0.1", .ha1 = "d57d64789440163c3141fca252a7d1b7"}}});
         const EngineStores stores{.routes_ = &routes_, .users_ = &users_, .bindings_ = nullptr};
-        router_.emplace(&context_, &manager_, stores, &registrar_, io_context_.get_executor());
+        router_.emplace(&context_, &manager_, stores, &registrar_, io_context_.get_executor(), registration_metrics_);
         stack_.set_router(&*router_);
 
         peer_.non_blocking(true);
@@ -196,6 +199,8 @@ protected:
     PjsipStack stack_;
     PjContext context_{};
     PjmediaEndpoint media_;
+    CallMetrics metrics_;
+    RegistrationMetrics registration_metrics_;
     CallManager manager_;
     RegistrarConfig registrar_{};
     UsersStore users_;

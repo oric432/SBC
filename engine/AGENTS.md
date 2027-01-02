@@ -107,3 +107,117 @@ When writing or modifying C++ code in the engine, adhere to the following error 
 - **Consult the User for New Categories**: If a custom `std::error_code` category does not exist for the current domain and the code has many potential errors, ask the user before creating a new custom `std::error_code` category.
 - **Consult the User for New Codes**: Ask the user for permission before adding new error enum values to an existing `std::error_category`.
 - **Informative Unrecoverable Errors**: If errors are not recoverable but you want to provide more information, use `std::string_view` strictly for statically allocated string literals (e.g., as the error type in `std::expected<T, std::string_view>`). Do not use `std::string_view` for dynamically formatted strings to avoid dangling pointers.
+
+## Engine status contract
+
+Optional `engine_status.metrics` contains `calls_active`, `calls_peak`, `calls_total`,
+and `registered_users`. Omission means unavailable; zero is valid. When present, all four
+fields are required nonnegative integers, and `calls_peak >= calls_active`.
+The backend validates this strict nested object and rejects null, incomplete objects,
+invalid numbers, and unknown fields. Backend stored and returned status values own copies
+of metrics. `Metrics::snapshot()` always populates all four fields, including zeros.
+UI rendering, polling, ACK handling, and Prometheus export remain unchanged.
+
+The shared WebSocket contract lives in `src/protocols/control_plane_ws.hpp` and
+`../control-plane/backend/src/types/controlPlaneWs.ts`. Update both definitions, validation,
+tests, and documentation together whenever the contract changes; there is no code generation.
+
+`engine_status` carries `engine_status: { engine_id, boot_id, version: "2", uptime_seconds,
+state, route_snapshot_version, metrics }`. IDs are nonempty strings; uptime is a nonnegative integer.
+`boot_id` identifies one process start: it stays unchanged across reconnects and changes on restart.
+State supports only `starting` and `ready`; ready means startup completed and the engine can
+accept SIP traffic. `route_snapshot_version` is an optional integer, omitted until a valid
+route snapshot is applied; JSON `null` is not accepted. Status receives no application ACK and is never replayed.
+Call and registration ACK behavior stays unchanged; calls retain their reconnect replay behavior.
+The engine publishes status on connection and every 5 seconds; the backend validates and stores it without ACK.
+
+## Status ownership and clock requirements
+
+- Configure a nonempty top-level `engine_id` once per deployment and retain it across restarts.
+- `SbcApp` owns `Metrics`, which owns `EngineStatusSource`, `RoutingMetrics`, `CallMetrics`, and `RegistrationMetrics`. `Metrics` must outlive its consumers, including `ControlPlaneClient`. Complete aggregator initialization before starting consumers, and app initialization before exposing the app to status readers.
+- Keep boot identity and steady-clock startup time fixed for the application lifetime, including reconnects.
+- Use `core/engine_version.hpp` as the engine version source.
+- Return owned status values; readiness is atomic and routing status is copied under its own metrics lock.
+- Publish route version to `RoutingMetrics` only after successful snapshot application; rejection preserves the previous version. Collection never reads routing tables.
+- Injected clocks must share the startup time's steady-clock epoch, be nondecreasing, and support concurrent calls. Uptime is nonnegative whole seconds.
+- Publish ready only after startup wiring completes and SIP traffic can be accepted. Reconnects preserve readiness and route version; shutdown clears readiness.
+
+## Periodic WebSocket status delivery
+
+- Send a fresh status on every successful connection and every 5 seconds afterward.
+- Status is best-effort: keep at most one pending engine-side snapshot and replace it with the newest;
+  discard pending status on disconnect and never replay it after reconnect.
+- All event and status frames use the existing Glaze send path, which serializes outgoing
+  frames. Glaze owns transport buffering; do not add a parallel socket-write path.
+- Status bypasses the application ACK queue. Sending or completing a status write must not
+  consume an event ACK, change its timeout generation, or wait for its ACK.
+- Cancel the status timer on stop and disconnect. Use weak ownership and generation checks
+  so stale timer callbacks cannot send, rearm, or keep a stopped client alive.
+- The client borrows `Metrics*`, which must outlive it; serialization returns an owned string safe for its executor.
+
+## Call metric storage
+
+`SbcApp` owns `Metrics`, which owns `CallMetrics` and exposes it through `calls()`.
+Call storage is independent of serialization and transport; backend Prometheus export
+is separate from engine metric storage. `CallManager` borrows `CallMetrics&`; the aggregator
+must outlive the manager. Active counts live logical sessions, including setup. Count only
+successful new-session creation and removal from the live map in `schedule_remove()`,
+never duplicate creation, SIP legs, retransmissions, failover attempts, or retired-object destruction.
+
+`session_created()` increments unsigned active and total counts and updates peak.
+`session_removed()` decrements only active and does nothing at zero. One mutex protects
+all updates and coherent, owned `snapshot()` copies, preserving `peak >= active`.
+Peak and total persist for the process lifetime across removals and reads; only a new
+instance resets them to zero. Call snapshots do not change the WebSocket contract.
+
+## Live registration counting
+
+`BindingStore::count_registered_users(now)` counts distinct AORs with at least one
+contact whose `expires_at_ > now`. Multiple contacts count once; expired contacts
+do not count, even before the next sweep. Refresh and deregistration affect the
+count through the existing bindings without changing cleanup scheduling.
+All BindingStore access, including counting, belongs exclusively to the SIP thread.
+
+## Complete status aggregation
+
+`EngineStatusSource::snapshot()` returns an owned internal `EngineSnapshot` containing
+engine ID, boot ID, version, uptime, and boolean readiness, with no WebSocket DTO dependency.
+`RoutingMetrics::snapshot()`, `CallMetrics::snapshot()`, and `RegistrationMetrics::snapshot()`
+return owned `RoutingSnapshot`, `CallSnapshot`, and `RegistrationSnapshot` values respectively.
+All component snapshot structs are internal and independent of the WebSocket status DTO. `Metrics::snapshot()` collects these owned
+engine, routing, call, and registration snapshots and constructs one complete
+`Protocols::EngineStatus`, mapping readiness to protocol state and aggregating business metrics.
+Uptime uses the fixed startup time and existing steady clock. Call counts are copied
+under one lock, routing status under its separate lock, and readiness and the published
+registration count are atomic. Reads are brief and locks are never nested. Each component
+is internally consistent; the combined snapshot does not represent one atomic instant
+across components. Call peak and total survive removals and reads for the process lifetime.
+
+`Metrics` owns `RegistrationMetrics` and exposes it through `registrations()`.
+`RegistrarActions` borrows a reference and publishes the live AOR count only through
+`refresh_metrics(now)`, throttled to once per second.
+`MessageRouter::process_pending_media_events()` calls it on the SIP thread even when
+expiry cleanup is disabled. Contact updates, wildcard removal, and binding sweeps do
+not publish metrics. `SbcApp` only wires ownership and references. Status reads owned
+`RegistrationSnapshot` values through relaxed atomics, without touching bindings or
+acquiring another lock. The aggregator outlives registrar processing and status readers.
+Registration changes and silent expiry can take up to one second to appear in metrics,
+plus SIP event-loop scheduling delay. WebSocket visibility additionally depends on the
+existing five-second status sampling interval.
+
+## Status serialization dependencies
+
+`Metrics::serialize_status()` collects a fresh snapshot, builds the existing `engine_status`
+envelope, and returns `Result<std::string>` using the shared Glaze helpers in
+`src/protocols/ws_serialization.hpp`. `ControlPlaneClient` borrows a non-owning `Metrics*`
+and only schedules serialization and hands successful payloads to `WsConnection::write_status()`.
+Serialization failures are logged and the next periodic send is still scheduled.
+
+The CMake dependency map is `control_plane -> metrics -> protocols -> sbc_core`,
+with `control_plane -> protocols` for reliable event serialization. `protocols` owns
+the shared envelope helpers and depends on Glaze; it has no dependency on the metrics
+library or control-plane transport. The compile-time engine version constant lives in
+`src/core/engine_version.hpp`, shared through `sbc_core`.
+`SbcApp` initializes the aggregator before starting the client and keeps it alive until
+the client and its asynchronous work have stopped. Timer, replacement, reconnect, and ACK
+queue responsibilities remain in the client and transport.

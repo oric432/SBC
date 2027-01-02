@@ -7,6 +7,7 @@
 
 #include "call_session_test_access.hpp"
 #include "ingress_test.hpp"
+#include "metrics/call_metrics.hpp"
 #include "sip_test_utils.hpp"
 
 namespace SbcEngine {
@@ -280,7 +281,8 @@ TEST_CASE("CallManager tracks capacity throughout the session lifecycle", "[call
     const ScopedPool pool;
     PjContext context;
     context.endpt_ = pool.endpoint();
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     manager.set_max_concurrent_calls(2);
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
@@ -327,7 +329,8 @@ TEST_CASE("CallManager supports unlimited capacity", "[call_manager][capacity]")
     const ScopedPool pool;
     PjContext context;
     context.endpt_ = pool.endpoint();
-    CallManager manager;
+    CallMetrics metrics;
+    CallManager manager{metrics};
     auto request = parse_rdata(pool.get(), kInviteWithSdp);
 
     for (int index = 0; index < 3; ++index) {

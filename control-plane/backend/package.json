@@ -4,12 +4,13 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "npm run build && node --test tests/*.cjs && npm run simulator:test",
+    "test": "npm run build && npm run test:unit && node --test tests/*.cjs && npm run simulator:test",
+    "test:unit": "tsc -p tests/tsconfig.json && node --test tests/dist/tests/*.js",
     "simulator:test": "tsc -p simulator/tsconfig.test.json && node --test simulator/dist/simulator/tests/*.js",
     "build": "tsc -p .",
     "start": "npm run build && node ./dist/app.js",
     "dev": "tsc -p . && node ./dist/app.js",
-    "lint": "eslint 'src/**/*.ts' 'simulator/**/*.ts'",
+    "lint": "eslint 'src/**/*.ts' 'simulator/**/*.ts' 'tests/*.ts'",
     "format": "npm run lint -- --fix",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsc -p . && node ./dist/db/migrate.js",
@@ -37,6 +38,7 @@
     "typescript-eslint": "^8.0.1"
   },
   "dependencies": {
+    "@prometheus-io/client": "^0.16.1",
     "@types/cors": "^2.8.19",
     "@typescript-eslint/eslint-plugin": "^8.0.1",
     "@typescript-eslint/parser": "^8.0.1",

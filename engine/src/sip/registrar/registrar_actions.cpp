@@ -69,11 +69,13 @@ RegistrarActions::RegistrarActions(
     PjContext* ctx,
     UsersStore* users_store,
     BindingStore* binding_store,
-    RegistrarConfig* config)
+    RegistrarConfig* config,
+    RegistrationMetrics& metrics)
     : ctx_(ctx)
     , authenticator_(ctx, users_store)
     , binding_store_(binding_store)
-    , config_(config) {}
+    , config_(config)
+    , metrics_(metrics) {}
 
 void RegistrarActions::handle(pjsip_rx_data* rdata) {
     if (const auto aor = authenticator_.authenticate(rdata)) {
@@ -364,8 +366,23 @@ void RegistrarActions::process_pending_binding_sweep() {
         return;
     }
     binding_sweep_timer_->run_pending_scan([this]([[maybe_unused]] std::chrono::steady_clock::duration interval) {
-        binding_store_->sweep(std::chrono::steady_clock::now());
+        const auto now = std::chrono::steady_clock::now();
+        binding_store_->sweep(now);
     });
+}
+
+void RegistrarActions::refresh_metrics(std::chrono::steady_clock::time_point now) {
+    if (next_metrics_refresh_ && now < *next_metrics_refresh_) {
+        return;
+    }
+    publish_metrics(now);
+    next_metrics_refresh_ = now + std::chrono::seconds{1};
+}
+
+void RegistrarActions::publish_metrics(std::chrono::steady_clock::time_point now) const {
+    if (binding_store_ != nullptr) {
+        metrics_.publish_registered_users(binding_store_->count_registered_users(now));
+    }
 }
 
 } // namespace SbcEngine

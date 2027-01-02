@@ -51,7 +51,7 @@ function RouteTestForm() {
           source: { address: address || undefined, user: user || undefined },
         }).unwrap();
       } catch (error) {
-        toast.error(getApiErrorMessage(error));
+        toast.error(getApiErrorMessage(error, "route simulator"));
       }
     },
   );

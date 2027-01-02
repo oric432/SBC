@@ -36,7 +36,8 @@ add_library(sip STATIC
 target_include_directories(sip PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(sip PUBLIC
     project_options
-    core
+    sbc_core
+    metrics
     net
     protocols
     third_party::pjsip
@@ -87,6 +88,7 @@ if(BUILD_TESTS)
 
     target_link_libraries(sip_tests PRIVATE
         sip
+        metrics
         third_party::catch2
         third_party::spdlog
         third_party::boost_asio

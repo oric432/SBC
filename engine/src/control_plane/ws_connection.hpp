@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <boost/asio/any_io_executor.hpp>
@@ -51,6 +52,8 @@ public:
     // Only call once open and from the connection's executor.
     void write(std::string_view payload);
 
+    void write_status(std::string payload);
+
     // Closes the socket. Idempotent; no handler fires afterward.
     void cancel();
 
@@ -58,6 +61,7 @@ public:
 
 private:
     void on_open();
+    void flush_status();
     void on_message(std::string_view message, glz::ws_opcode opcode) const;
     void on_close();
     void on_error(std::error_code err);
@@ -69,6 +73,8 @@ private:
     WsHandlers handlers_;
     boost::asio::steady_timer connect_timer_;
     glz::websocket_client client_;
+    std::optional<std::string> pending_status_;
+    bool status_flush_scheduled_{false};
     bool open_{false};
     bool closed_{false};
 };

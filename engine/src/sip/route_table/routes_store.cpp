@@ -447,6 +447,11 @@ RouteDecision RoutesStore::decide(const RouteQuery& query) const {
     };
 }
 
+std::optional<int> RoutesStore::applied_version() const {
+    const std::shared_lock lock(mutex_);
+    return prepared_snapshot_ ? std::optional{snapshot_.version} : std::nullopt;
+}
+
 std::optional<SipTargetsSnapshot> RoutesStore::sip_targets_snapshot(std::uint64_t generation) const {
     const std::shared_lock lock(mutex_);
     if (!prepared_snapshot_ || snapshot_generation_ == generation) {

@@ -98,6 +98,13 @@
                      ],
                      "description": "Codec negotiated with the caller"
                   },
+                  "media_peer_call_id": {
+                     "type": [
+                        "string",
+                        "null"
+                     ],
+                     "description": "Caller-facing SIP Call-ID of the SBC call whose RTP relay this call is joined to"
+                  },
                   "route": {
                      "type": [
                         "string",
@@ -125,6 +132,62 @@
             }
          ],
          "description": "A call's route/codec became known or changed, sent as a \"call_updated\" message"
+      },
+      "engine_status": {
+         "anyOf": [
+            {
+               "type": "object",
+               "properties": {
+                  "boot_id": {
+                     "type": "string"
+                  },
+                  "engine_id": {
+                     "type": "string"
+                  },
+                  "route_snapshot_version": {
+                     "anyOf": [
+                        {
+                           "$ref": "#/$defs/int64_t"
+                        },
+                        {
+                           "type": "null"
+                        }
+                     ]
+                  },
+                  "state": {
+                     "type": "string",
+                     "oneOf": [
+                        {
+                           "title": "starting",
+                           "const": "starting"
+                        },
+                        {
+                           "title": "ready",
+                           "const": "ready"
+                        }
+                     ]
+                  },
+                  "uptime_seconds": {
+                     "$ref": "#/$defs/uint64_t"
+                  },
+                  "version": {
+                     "type": "string"
+                  }
+               },
+               "additionalProperties": false,
+               "required": [
+                  "engine_id",
+                  "boot_id",
+                  "version",
+                  "uptime_seconds",
+                  "state"
+               ]
+            },
+            {
+               "type": "null"
+            }
+         ],
+         "description": "Process status; no application ACK and never replayed"
       },
       "registration": {
          "anyOf": [
@@ -321,9 +384,9 @@
                                     },
                                     "timeout_ms": {
                                        "$ref": "#/$defs/int32_t",
-                                       "description": "Per-target failover timeout in milliseconds; defaults to 4 when omitted",
-                                       "default": 4,
-                                       "minimum": 1
+                                       "description": "Per-target failover timeout in milliseconds; zero uses the 4000 default",
+                                       "default": 4000,
+                                       "minimum": 0
                                     }
                                  },
                                  "additionalProperties": false,
@@ -388,7 +451,7 @@
       },
       "type": {
          "type": "string",
-         "description": "Message discriminator: \"snapshot\", \"ack\", \"registration\", \"call_started\", \"call_updated\" or \"call_terminated\""
+         "description": "Message discriminator: \"snapshot\", \"ack\", \"registration\", \"call_started\", \"call_updated\", \"call_terminated\" or \"engine_status\""
       },
       "users_snapshot": {
          "anyOf": [
@@ -451,6 +514,11 @@
          "type": "integer",
          "minimum": -9223372036854775808,
          "maximum": 9223372036854775807
+      },
+      "uint64_t": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 18446744073709551615
       }
    },
    "required": [

@@ -17,6 +17,7 @@
 
 namespace SbcEngine {
 
+class CallMetrics;
 class CallSession;
 class RtpInactivityTimer;
 struct PjContext;
@@ -27,7 +28,7 @@ class CallManager {
 public:
     // Both out of line: the sessions_ map needs the complete CallSession type
     // to construct/destroy, and this header only forward-declares it.
-    explicit CallManager();
+    explicit CallManager(CallMetrics& metrics);
     ~CallManager();
 
     CallManager(const CallManager&) = delete;
@@ -94,6 +95,7 @@ private:
     void stop_rtp_inactivity_timer();
     void terminate_replaced_session(const std::string& call_id, bool matched_dialog_is_uac);
 
+    CallMetrics& metrics_;
     std::unordered_map<std::string, std::unique_ptr<CallSession>> sessions_;
     std::vector<std::unique_ptr<CallSession>> retired_sessions_;
     std::vector<PendingReplacement> pending_replacements_;

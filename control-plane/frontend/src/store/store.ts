@@ -1,3 +1,4 @@
+import { engineStatusApi } from "@/features/engine-status/api";
 import { configureStore } from "@reduxjs/toolkit";
 import { activeCallsApi } from "@/features/active-calls/api";
 import { callHistoryApi } from "@/features/call-history/api";
@@ -7,6 +8,7 @@ import { sipUsersApi } from "@/features/sip-users/api";
 
 export const store = configureStore({
     reducer: {
+        [engineStatusApi.reducerPath]: engineStatusApi.reducer,
         [routesApi.reducerPath]: routesApi.reducer,
         [callHistoryApi.reducerPath]: callHistoryApi.reducer,
         [sipUsersApi.reducerPath]: sipUsersApi.reducer,
@@ -15,6 +17,7 @@ export const store = configureStore({
     },
     middleware: (getDefaultMiddleware) =>
         getDefaultMiddleware().concat(
+            engineStatusApi.middleware,
             routesApi.middleware,
             callHistoryApi.middleware,
             sipUsersApi.middleware,

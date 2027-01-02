@@ -212,5 +212,6 @@ void MessageRouter::process_pending_media_events() {
     // Authentication state must expire even when binding sweeps are disabled.
     registrar_actions_.sweep_authentication(std::chrono::steady_clock::now());
     registrar_actions_.process_pending_binding_sweep();
+    registrar_actions_.refresh_metrics(std::chrono::steady_clock::now());
 }
 } // namespace SbcEngine

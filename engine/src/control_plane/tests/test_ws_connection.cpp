@@ -7,6 +7,7 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <ranges>
 #include <span>
 #include <string>
@@ -25,6 +26,7 @@
 
 #include "control_plane/ws_connection.hpp"
 #include "control_plane/control_plane_client.hpp"
+#include "metrics/metrics.hpp"
 
 namespace SbcEngine {
 
@@ -65,6 +67,67 @@ struct Recorder {
                     error_ = err;
                     if (failure_action_) failure_action_();
                 }};
+    }
+};
+
+struct StatusServer {
+    int port_ = std::stoi(unused_port());
+    std::atomic<int> connections_{0};
+    std::mutex mutex_;
+    std::vector<std::string> messages_;
+    std::function<void(std::shared_ptr<glz::websocket_connection_interface>, std::string_view)> receive_;
+    std::atomic<bool> ready_{false};
+    std::jthread thread_;
+
+    explicit StatusServer(decltype(receive_) receive = {})
+        : receive_(std::move(receive)) {
+        thread_ = std::jthread([this](const std::stop_token& stop) {
+            glz::http_server server;
+            const auto websocket = std::make_shared<glz::websocket_server>();
+            websocket->on_open([this](const auto& connection, const glz::request&) {
+                ++connections_;
+                connection->send_text(R"({"type":"snapshot","seq":1})");
+            });
+            websocket->on_message([this](const auto& connection, std::string_view payload, glz::ws_opcode opcode) {
+                if (opcode != glz::ws_opcode::text) {
+                    return;
+                }
+                {
+                    const std::scoped_lock lock(mutex_);
+                    messages_.emplace_back(payload);
+                }
+                if (receive_) {
+                    receive_(connection, payload);
+                }
+            });
+            server.websocket("/", websocket);
+            server.bind(static_cast<std::uint16_t>(port_));
+            server.start();
+            ready_ = true;
+            while (!stop.stop_requested()) {
+                std::this_thread::yield();
+            }
+            server.stop();
+        });
+        while (!ready_) {
+            std::this_thread::yield();
+        }
+    }
+
+    std::vector<std::string> messages() {
+        const std::scoped_lock lock(mutex_);
+        return messages_;
+    }
+
+    [[nodiscard]] ControlPlaneClientConfig config() const {
+        constexpr std::chrono::seconds kRetryInterval{6};
+        constexpr std::chrono::seconds kAckTimeout{8};
+        return {
+            .endpoint_ = {.host_ = "127.0.0.1", .port_ = std::to_string(port_), .target_ = "/"},
+            .connect_timeout_ = kConnectTimeout,
+            .retry_interval_ = kRetryInterval,
+            .ack_timeout_ = kAckTimeout,
+        };
     }
 };
 
@@ -310,8 +373,8 @@ TEST_CASE("ControlPlaneClient refreshes SIP targets from pushed snapshots", "[co
             connection->send_text(
                 R"({"type":"snapshot","seq":1,"routes_snapshot":{"schema_version":2,"table_id":"test","version":1,"routes":[{"id":"first","match":{"dest_pattern":"_.","source_cidr":[]},"action":"route","priority":1,"targets":[{"kind":"sip","address":"192.0.2.1","port":5060},{"kind":"registered","address":"alice","port":0}],"rewrite":{}}]}})");
         });
-        websocket->on_message([](const auto& connection, std::string_view, glz::ws_opcode opcode) {
-            if (opcode == glz::ws_opcode::text) {
+        websocket->on_message([](const auto& connection, std::string_view message, glz::ws_opcode opcode) {
+            if (opcode == glz::ws_opcode::text && message.find("\"call_started\"") != std::string_view::npos) {
                 connection->send_text(
                     R"({"type":"snapshot","seq":2,"routes_snapshot":{"schema_version":2,"table_id":"test","version":2,"routes":[{"id":"replacement","match":{"dest_pattern":"_.","source_cidr":[]},"action":"route","priority":1,"targets":[{"kind":"sip","address":"192.0.2.2","port":5070}],"rewrite":{}}]}})");
                 connection->send_text(R"({"type":"ack","success":true})");
@@ -333,6 +396,7 @@ TEST_CASE("ControlPlaneClient refreshes SIP targets from pushed snapshots", "[co
     Asio::io_context ioc;
     RoutesStore routes_store;
     UsersStore users_store;
+    Metrics metrics("test", "boot", std::chrono::steady_clock::now());
     const auto client = std::make_shared<ControlPlaneClient>(
         ioc.get_executor(),
         ControlPlaneClientConfig{
@@ -341,7 +405,8 @@ TEST_CASE("ControlPlaneClient refreshes SIP targets from pushed snapshots", "[co
             .retry_interval_ = std::chrono::seconds{1},
         },
         &routes_store,
-        &users_store);
+        &users_store,
+        metrics);
     client->start();
     ioc.run_for(kConnectTimeout);
     const auto initial = routes_store.sip_targets_snapshot(0).value_or(SipTargetsSnapshot{});
@@ -396,6 +461,7 @@ TEST_CASE("ControlPlaneClient reconnects when an acknowledgement times out", "[c
     Asio::io_context ioc;
     RoutesStore routes_store;
     UsersStore users_store;
+    Metrics metrics("test", "boot", std::chrono::steady_clock::now());
     auto client = std::make_shared<ControlPlaneClient>(
         ioc.get_executor(),
         ControlPlaneClientConfig{
@@ -404,9 +470,11 @@ TEST_CASE("ControlPlaneClient reconnects when an acknowledgement times out", "[c
             .retry_interval_ = std::chrono::seconds{0},
             .ack_timeout_ = std::chrono::milliseconds{100}},
         &routes_store,
-        &users_store);
+        &users_store,
+        metrics);
     client->start();
     client->send_call_started(Protocols::CallStarted{});
+    client->send_call_updated(Protocols::CallUpdated{});
     Asio::steady_timer stop_timer{ioc, std::chrono::seconds{1}};
     stop_timer.async_wait([&](boost::system::error_code) {
         client->stop();
@@ -509,6 +577,218 @@ TEST_CASE("WsConnection emits no callback for a disconnected write", "[ws_connec
 TEST_CASE("WsStage has a readable name", "[ws_connection]") {
     CHECK(to_string(WsStage::kConnect) == "connect");
     CHECK(to_string(WsStage::kSession) == "session");
+}
+
+TEST_CASE("WsConnection coalesces pending status before sending through Glaze", "[ws_connection][status]") {
+    StatusServer server;
+    Asio::io_context ioc;
+    Recorder recorder;
+    const auto connection = std::make_shared<WsConnection>(
+        ioc.get_executor(),
+        server.config().endpoint_,
+        kConnectTimeout,
+        recorder.handlers());
+    recorder.open_action_ = [&] {
+        connection->write("event-one");
+        constexpr int kStatusBurst{1000};
+        for (int index = 0; index < kStatusBurst; ++index) {
+            connection->write_status(std::to_string(index));
+        }
+        connection->write("event-two");
+    };
+    connection->start();
+    constexpr std::chrono::milliseconds kInitialWait{300};
+    ioc.run_for(kInitialWait);
+    connection->cancel();
+    ioc.restart();
+    ioc.run();
+    CHECK(server.messages() == std::vector<std::string>{"event-one", "999", "event-two"});
+    CHECK(recorder.failures_ == 0);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) - Catch assertions expand into branches
+TEST_CASE(
+    "ControlPlaneClient sends immediate and periodic status while a call awaits ACK",
+    "[control_plane_client][status]") {
+    std::atomic<int> statuses{0};
+    StatusServer server([&](const auto& connection, std::string_view payload) {
+        const auto envelope = parse_envelope(payload);
+        if (!envelope) {
+            return;
+        }
+        if (envelope->engine_status) {
+            // Release the outstanding call ACK only after observing a periodic status.
+            if (++statuses == 2) {
+                connection->send_text(R"({"type":"ack","success":true})");
+            }
+        }
+        else if (envelope->type == Protocols::WsMessageType::kCallTerminated) {
+            connection->send_text(R"({"type":"ack","success":true})");
+        }
+    });
+    Asio::io_context ioc;
+    RoutesStore routes;
+    UsersStore users;
+    int snapshots = 0;
+    const auto startup = std::chrono::steady_clock::time_point{};
+    Metrics metrics("engine", "boot", startup, [&] { return startup + std::chrono::seconds{snapshots++}; });
+    auto client = std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, metrics);
+    client->start();
+    client->send_call_started({});
+    client->send_call_terminated({});
+    constexpr std::chrono::milliseconds kInitialWait{300};
+    ioc.run_for(kInitialWait);
+    auto messages = server.messages();
+    REQUIRE(messages.size() == 2);
+    REQUIRE(parse_envelope(messages.front()));
+    CHECK(parse_envelope(messages.front())->engine_status.has_value());
+    CHECK(parse_envelope(messages.back())->type == Protocols::WsMessageType::kCallStarted);
+    metrics.set_ready(true);
+    metrics.calls().session_created();
+    metrics.registrations().publish_registered_users(3);
+    constexpr int kRouteVersion = 42;
+    metrics.routing().publish_applied_version(kRouteVersion);
+    ioc.restart();
+    constexpr std::chrono::seconds kStatusInterval{5};
+    ioc.run_for(kStatusInterval);
+    messages = server.messages();
+    REQUIRE(messages.size() == 4);
+    const auto periodic = parse_envelope(messages.at(2));
+    REQUIRE(periodic);
+    REQUIRE(periodic->engine_status);
+    if (periodic->engine_status) {
+        CHECK(periodic->engine_status->uptime_seconds == 1);
+        CHECK(periodic->engine_status->state == Protocols::EngineState::Ready);
+        CHECK(periodic->engine_status->route_snapshot_version == kRouteVersion);
+        REQUIRE(periodic->engine_status->metrics);
+        if (periodic->engine_status->metrics) {
+            const auto& business = *periodic->engine_status->metrics;
+            CHECK(business.calls_active == 1);
+            CHECK(business.calls_peak == 1);
+            CHECK(business.calls_total == 1);
+            CHECK(business.registered_users == 3);
+        }
+    }
+    CHECK(parse_envelope(messages.at(3))->type == Protocols::WsMessageType::kCallTerminated);
+    CHECK(server.connections_ == 1);
+    client->stop();
+    ioc.restart();
+    ioc.run();
+    const std::weak_ptr weak = client;
+    client.reset();
+    CHECK(weak.expired());
+    CHECK(snapshots == 2);
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) - Catch assertions expand into branches
+TEST_CASE(
+    "ControlPlaneClient cancels disconnected status timers and snapshots afresh on reconnect",
+    "[control_plane_client][status]") {
+    std::atomic<int> received{0};
+    StatusServer server([&](const auto& connection, std::string_view payload) {
+        const auto envelope = parse_envelope(payload);
+        if (envelope && envelope->engine_status && ++received == 1) {
+            connection->close();
+        }
+    });
+    Asio::io_context ioc;
+    RoutesStore routes;
+    UsersStore users;
+    int snapshots = 0;
+    const auto startup = std::chrono::steady_clock::time_point{};
+    Metrics metrics("engine", "same-boot", startup, [&] { return startup + std::chrono::seconds{snapshots++}; });
+    const auto client =
+        std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, metrics);
+    client->start();
+    constexpr std::chrono::milliseconds kDisconnectedWait{5500};
+    ioc.run_for(kDisconnectedWait);
+    CHECK(snapshots == 1);
+    CHECK(server.connections_ == 1);
+    ioc.restart();
+    constexpr std::uint64_t kRegisteredUsers = 7;
+    metrics.registrations().publish_registered_users(kRegisteredUsers);
+    constexpr std::chrono::seconds kReconnectWait{1};
+    ioc.run_for(kReconnectWait);
+    CHECK(server.connections_ == 2);
+    const auto messages = server.messages();
+    REQUIRE(messages.size() == 2);
+    const auto fresh = parse_envelope(messages.back());
+    REQUIRE(fresh);
+    REQUIRE(fresh->engine_status);
+    if (fresh->engine_status) {
+        CHECK(fresh->engine_status->boot_id == "same-boot");
+        CHECK(fresh->engine_status->uptime_seconds == 1);
+        REQUIRE(fresh->engine_status->metrics);
+        if (fresh->engine_status->metrics) {
+            CHECK(fresh->engine_status->metrics->registered_users == kRegisteredUsers);
+        }
+    }
+    client->stop();
+    ioc.restart();
+    ioc.run();
+    CHECK(snapshots == 2);
+}
+
+TEST_CASE("WsConnection discards pending status on cancellation", "[ws_connection][status]") {
+    StatusServer server;
+    Asio::io_context ioc;
+    Recorder recorder;
+    const auto connection = std::make_shared<WsConnection>(
+        ioc.get_executor(),
+        server.config().endpoint_,
+        kConnectTimeout,
+        recorder.handlers());
+    recorder.open_action_ = [&] {
+        connection->write("active");
+        connection->write_status("discarded");
+        connection->cancel();
+        connection->write_status("after-cancel");
+    };
+    connection->start();
+    ioc.run();
+    const auto messages = server.messages();
+    CHECK(std::ranges::none_of(messages, [](const auto& message) {
+        return message == "discarded" || message == "after-cancel";
+    }));
+    CHECK(recorder.failures_ == 0);
+    CHECK_FALSE(connection->is_open());
+}
+
+TEST_CASE("ControlPlaneClient publishes only successfully applied route versions", "[control_plane_client][status]") {
+    const auto startup = std::chrono::steady_clock::time_point{};
+    Metrics metrics("engine-test", "boot-test", startup, [startup] { return startup; });
+    RoutesStore routes;
+    UsersStore users;
+    StatusServer server([](const auto& connection, std::string_view) {
+        connection->send_text(
+            R"({"type":"snapshot","seq":2,"routes_snapshot":{"schema_version":3,"table_id":"test","version":9,"routes":[]}})");
+        connection->send_text(
+            R"({"type":"snapshot","seq":3,"routes_snapshot":{"schema_version":2,"table_id":"test","version":0,"routes":[]}})");
+        connection->send_text(
+            R"({"type":"snapshot","seq":4,"routes_snapshot":{"schema_version":3,"table_id":"test","version":10,"routes":[]}})");
+        connection->send_text(
+            R"({"type":"snapshot","seq":3,"routes_snapshot":{"schema_version":2,"table_id":"test","version":11,"routes":[]}})");
+    });
+    Asio::io_context ioc;
+    const auto client =
+        std::make_shared<ControlPlaneClient>(ioc.get_executor(), server.config(), &routes, &users, metrics);
+    CHECK_FALSE(metrics.snapshot().route_snapshot_version.has_value());
+    client->start();
+    constexpr std::chrono::milliseconds kSnapshotWait{300};
+    ioc.run_for(kSnapshotWait);
+    client->stop();
+    ioc.restart();
+    ioc.run();
+    CHECK(metrics.snapshot().route_snapshot_version == 0);
+    CHECK(routes.version() == 0);
+    const auto messages = server.messages();
+    REQUIRE(messages.size() == 1);
+    const auto initial = parse_envelope(messages.front());
+    REQUIRE(initial);
+    REQUIRE(initial->engine_status);
+    if (initial->engine_status) {
+        CHECK_FALSE(initial->engine_status->route_snapshot_version.has_value());
+    }
 }
 
 } // namespace SbcEngine

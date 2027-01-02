@@ -84,6 +84,7 @@ if(BUILD_ENGINE OR BUILD_TESTS)
     add_subdirectory(src/control_plane)
     add_subdirectory(src/sip)
     add_subdirectory(src/protocols)
+    add_subdirectory(src/metrics)
 endif()
 
 if(BUILD_ENGINE)
@@ -102,11 +103,12 @@ if(BUILD_ENGINE)
 
     target_link_libraries(SbcEngine PRIVATE
         project_options
-        core
+        sbc_core
         net
         sip
         protocols
         control_plane
+        metrics
         third_party::spdlog
         third_party::boost_asio
         third_party::boost_system

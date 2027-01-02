@@ -9,6 +9,7 @@
 #include <boost/asio/any_io_executor.hpp>
 #include <pjsip.h>
 
+#include "metrics/registration_metrics.hpp"
 #include "sip/call/pj_context.hpp"
 #include "sip/registrar/binding_store.hpp"
 #include "sip/registrar/i_registration_sink.hpp"
@@ -37,7 +38,12 @@ struct RegistrarConfig {
 // the RegistrarActions it owns) already is.
 class RegistrarActions {
 public:
-    RegistrarActions(PjContext* ctx, UsersStore* users_store, BindingStore* binding_store, RegistrarConfig* config);
+    RegistrarActions(
+        PjContext* ctx,
+        UsersStore* users_store,
+        BindingStore* binding_store,
+        RegistrarConfig* config,
+        RegistrationMetrics& metrics);
 
     [[nodiscard]] bool is_locked_out(const pjsip_rx_data* rdata) const { return authenticator_.is_locked_out(rdata); }
 
@@ -56,6 +62,7 @@ public:
         std::chrono::steady_clock::duration interval);
     void stop_binding_sweep_timer();
     void process_pending_binding_sweep();
+    void refresh_metrics(std::chrono::steady_clock::time_point now);
     void sweep_authentication(std::chrono::steady_clock::time_point now);
 
     // Whether a binding's state change is significant enough to mirror to
@@ -76,6 +83,7 @@ public:
 private:
     friend struct RegistrarActionsTestAccess;
 
+    void publish_metrics(std::chrono::steady_clock::time_point now) const;
     void process_registration(pjsip_rx_data* rdata, const std::string& aor);
     // True (having sent 423 + Min-Expires) if some contact's requested expiry
     // is below config_->min_expires_s_. Expires: 0 (de-registration) is
@@ -106,6 +114,9 @@ private:
     BindingStore* binding_store_;
     IRegistrationSink* sink_ = nullptr;
     RegistrarConfig* config_;
+    // Borrowed from Metrics, which outlives registrar processing.
+    RegistrationMetrics& metrics_;
+    std::optional<std::chrono::steady_clock::time_point> next_metrics_refresh_;
     std::shared_ptr<RtpInactivityTimer> binding_sweep_timer_;
 };
 

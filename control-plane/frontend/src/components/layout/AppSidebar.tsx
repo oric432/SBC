@@ -1,4 +1,4 @@
-import { History, PhoneCall, Radio, Users, Waypoints } from "lucide-react";
+import { Activity, History, PhoneCall, Radio, Users, Waypoints } from "lucide-react";
 import { NavLink } from "react-router-dom";
 
 import {
@@ -22,6 +22,7 @@ const navItems = [
     { title: "Registrations", url: "/registrations", icon: Radio },
     { title: "Active Calls", url: "/active-calls", icon: PhoneCall },
     { title: "Call History", url: "/call-history", icon: History },
+    { title: "Engine Details", url: "/engine-details", icon: Activity },
 ];
 
 export function AppSidebar() {

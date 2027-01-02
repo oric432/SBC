@@ -6,6 +6,7 @@
 
 #include "control_plane/control_plane_client.hpp"
 #include "core/settings.hpp"
+#include "metrics/metrics.hpp"
 #include "net/rtp/pjmedia_endpoint.hpp"
 #include "sip/call/call_manager.hpp"
 #include "sip/call/pj_context.hpp"
@@ -46,9 +47,13 @@ public:
     // then tears everything down in order.
     void run();
 
+    // Initialize before publishing this app to concurrent status readers.
+    [[nodiscard]] Protocols::EngineStatus status_snapshot() const { return metrics_->snapshot(); }
+
 private:
     // Loads settings.toml and sets the log level. Crashes the process on failure.
     static Settings init_settings();
+    static std::string init_boot_id();
     // Builds PjsipConfig from settings and brings up the PJSIP stack.
     // Crashes the process on failure.
     PjsipConfig init_pjsip(const Settings& settings);
@@ -80,13 +85,11 @@ private:
     boost::asio::executor_work_guard<boost::asio::io_context::executor_type> work_guard_;
     PjsipStack stack_;
     PjmediaEndpoint pjmedia_endpoint_;
-    CallManager call_manager_;
     RoutesStore routes_store_;
+    std::unique_ptr<Metrics> metrics_;
+    std::unique_ptr<CallManager> call_manager_;
     UsersStore users_store_;
-    BindingStore binding_store_;
-    // Populated from settings in init(), after router_ (and the
-    // RegistrarActions it owns) is already constructed -- same lazy-pointer
-    // reasoning as ctx_.endpt_ (see RegistrarActions).
+    std::unique_ptr<BindingStore> binding_store_;
     RegistrarConfig registrar_config_{};
     PjContext ctx_;
     // Declared before router_: once router_ (and the RegistrarActions it
@@ -94,7 +97,7 @@ private:
     // router_, which means it must destruct after it -- i.e. precede it in
     // declaration order.
     std::shared_ptr<ControlPlaneClient> control_plane_client_;
-    MessageRouter router_;
+    std::unique_ptr<MessageRouter> router_;
     std::thread asio_thread_;
 };
 

@@ -7,7 +7,9 @@ import { applyRegistrationEvent } from '../controllers/registrationsController';
 import { getRouteSnapshot } from '../controllers/routesController';
 import { getUsersSnapshot } from '../controllers/sipUsersController';
 import type { AckDto, WsEnvelope } from '../types/controlPlaneWs';
+import { engineStatusEnvelopeSchema } from '../types/controlPlaneWs';
 import { logger } from '../utils/logger';
+import { engineStatusStore } from './engineStatusStore';
 
 // The engine connects here instead of polling /api/b2bua/routes: on connect
 // it gets a full snapshot (routes + SIP users), and broadcastSnapshot()
@@ -88,6 +90,22 @@ const handleEngineMessage = (socket: WebSocket, raw: RawData): void => {
     return;
   }
 
+  // Status messages must not enter the call-event ACK chain.
+  if (envelope?.type === 'engine_status') {
+    const result = engineStatusEnvelopeSchema.safeParse(envelope);
+    if (result.success) {
+      engineStatusStore.set(result.data.engine_status, socket);
+    } else {
+      logger.error('engine websocket sent invalid engine_status message');
+    }
+    return;
+  }
+
+  if (!envelope || typeof envelope !== 'object') {
+    logger.error('engine websocket sent an unrecognized message');
+    return;
+  }
+
   const task = inboundTaskFor(envelope);
   if (!task) {
     logger.error(`engine websocket sent an unrecognized or empty message (type="${envelope.type}")`);
@@ -120,12 +138,16 @@ export const attachEngineChannel = (server: Server): void => {
   wss = new WebSocketServer({ server, path: ENGINE_WS_PATH });
 
   wss.on('connection', (socket) => {
+    engineStatusStore.connect(socket);
     logger.info('engine connected on the control-plane websocket channel');
 
     enqueueOutbound(() => sendSnapshotTo([socket]));
 
     socket.on('message', (raw) => handleEngineMessage(socket, raw));
-    socket.on('close', () => logger.info('engine websocket disconnected'));
+    socket.on('close', () => {
+      engineStatusStore.disconnect(socket);
+      logger.info('engine websocket disconnected');
+    });
     socket.on('error', (err) => logger.error(`engine websocket error: ${err.message}`));
   });
 };
