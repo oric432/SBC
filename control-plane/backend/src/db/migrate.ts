@@ -16,7 +16,7 @@ async function describeTable(client: pg.Client, relation: string) {
                                EXISTS (SELECT 1 FROM pg_inherits WHERE inhrelid = oid))
        FROM pg_class WHERE oid = $1::regclass) AS properties,
       (SELECT jsonb_agg(jsonb_build_array(attname, atttypid, atttypmod, attnotnull, attcollation,
-                                        attidentity, attgenerated, pg_get_expr(adbin, adrelid)) ORDER BY attnum)
+                                        attidentity, attgenerated, pg_get_expr(adbin, adrelid)) ORDER BY attname)
        FROM pg_attribute LEFT JOIN pg_attrdef ON adrelid = attrelid AND adnum = attnum
        WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped) AS columns,
       (SELECT jsonb_object_agg(conname, jsonb_build_array(pg_get_constraintdef(oid), convalidated))
@@ -31,7 +31,8 @@ async function describeTable(client: pg.Client, relation: string) {
 }
 
 async function baselineV2(client: pg.Client) {
-  const [initial] = readMigrationFiles(config);
+  const migrations = readMigrationFiles(config);
+  const [initial, , callCaps] = migrations;
   const {
     rows: [history],
   } = await client.query('SELECT to_regclass(\'drizzle.__drizzle_migrations\') AS relation');
@@ -94,12 +95,32 @@ async function baselineV2(client: pg.Client) {
     actual.push(await describeTable(client, `public.${table}`));
   }
 
+  const ruleColumns: unknown[][] = actual[0].columns;
+  const hasCallCaps = ruleColumns.some(([name]) => name === 'max_calls');
+  if (hasCallCaps) {
+    await client.query('LOCK TABLE public.sip_users IN SHARE UPDATE EXCLUSIVE MODE');
+  }
+
   // Use 0000 itself as the reference so the baseline check cannot drift from its DDL.
   await client.query('SET LOCAL search_path TO pg_catalog, pg_temp');
   await client.query('CREATE TEMP TABLE route_tables (table_id text PRIMARY KEY)');
-  // The first statement archives the legacy layout. The rest defines the current tables.
+  // The first statement archives the legacy layout. The rest defines the original v2 tables.
   for (const statement of initial.sql.slice(1)) {
     await client.query(statement.replace(/^\s*CREATE TABLE/, 'CREATE TEMP TABLE').replaceAll('"public".', 'pg_temp.'));
+  }
+  if (hasCallCaps) {
+    // Build the cap definition from 0002 as well, including its type, default and nullability.
+    await client.query('CREATE TEMP TABLE sip_users (id integer)');
+    for (const statement of callCaps.sql) {
+      await client.query(statement.replace(/ALTER TABLE "(route_rules|sip_users)"/, 'ALTER TABLE pg_temp."$1"'));
+    }
+    const expectedUser = await describeTable(client, 'pg_temp.sip_users');
+    const actualUser = await describeTable(client, 'public.sip_users');
+    const capColumn = (columns: unknown[][]) => columns.find(([name]) => name === 'max_calls');
+    if (!isDeepStrictEqual(capColumn(actualUser.columns), capColumn(expectedUser.columns))) {
+      throw new Error('Cannot baseline migration 0002: public.sip_users max_calls differs from the migration.');
+    }
+    await client.query('DROP TABLE pg_temp.sip_users');
   }
   for (const [index, table] of tables.entries()) {
     const expected = await describeTable(client, `pg_temp.${table}`);
@@ -115,10 +136,14 @@ async function baselineV2(client: pg.Client) {
   await client.query(`CREATE TABLE IF NOT EXISTS drizzle.__drizzle_migrations (
     id serial PRIMARY KEY, hash text NOT NULL, created_at bigint
   )`);
-  await client.query('INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ($1, $2)', [
-    initial.hash,
-    initial.folderMillis,
-  ]);
+  // A pushed current schema already includes 0002; replaying it would add duplicate columns.
+  const baseline = hasCallCaps ? migrations.slice(0, 3) : [initial];
+  for (const migration of baseline) {
+    await client.query('INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ($1, $2)', [
+      migration.hash,
+      migration.folderMillis,
+    ]);
+  }
 }
 
 async function runMigrations() {

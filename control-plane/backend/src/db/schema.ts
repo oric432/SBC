@@ -13,6 +13,7 @@ export const routeRules = pgTable(
       .notNull()
       .references(() => routeTables.tableId, { onDelete: 'cascade' }),
     priority: integer('priority').notNull(),
+    maxCalls: integer('max_calls').notNull().default(0),
     action: text('action', { enum: ['route', 'reject'] }).notNull(),
     destPattern: text('dest_pattern').notNull(),
     sourceCidr: text('source_cidr').array().notNull(),
@@ -54,6 +55,7 @@ export const sipUsers = pgTable(
     realm: text('realm').notNull(),
     ha1: text('ha1').notNull(),
     enabled: boolean('enabled').notNull().default(true),
+    maxCalls: integer('max_calls').notNull().default(0),
   },
   (table) => [unique().on(table.username, table.realm)],
 );

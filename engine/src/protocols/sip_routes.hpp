@@ -1,6 +1,7 @@
 // clang-format off
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -76,6 +77,7 @@ struct SipRouteRule {
     int priority{};
     std::vector<SipRouteTarget> targets;
     SipRouteRewrite rewrite{};
+    std::size_t max_calls{};
 
     struct glaze_json_schema {
         glz::schema id{.description = "Stable, immutable identifier for this route rule"};
@@ -84,6 +86,11 @@ struct SipRouteRule {
         glz::schema priority{.description = "Evaluation tiebreaker after match specificity and source ranking"};
         glz::schema targets{.description = "Ordered route targets; one to five entries"};
         glz::schema rewrite{.description = "Dialed-number rewriting configuration"};
+        glz::schema max_calls{
+            .description = "Maximum concurrent calls across all targets in this rule. Zero or omission means unlimited.",
+            .defaultValue = 0,
+            .minimum = 0,
+        };
     };
 };
 
@@ -134,6 +141,13 @@ template <>
 struct glz::meta<SbcEngine::Protocols::SipRouteAction> {
     using enum SbcEngine::Protocols::SipRouteAction;
     static constexpr auto value = glz::enumerate("route", kRoute, "reject", kReject);
+};
+
+template <>
+struct glz::meta<SbcEngine::Protocols::SipRouteRule> {
+    static constexpr bool requires_key(std::string_view key, bool is_nullable) {
+        return key != "max_calls" && !is_nullable;
+    }
 };
 
 // NOLINTEND(readability-identifier-naming)

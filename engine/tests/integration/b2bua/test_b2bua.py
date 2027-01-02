@@ -2981,8 +2981,8 @@ def _answer_pending_call(caller: _RawSipPeer, callee: _RawSipPeer, call: _B2buaC
     _confirm_ingress_call(caller, call.incoming)
 
 
-def _assert_call_cap_recovery(caller: _RawSipPeer, callee: _RawSipPeer) -> None:
-    recovered = _start_raw_call(caller, callee, confirm=True)
+def _assert_call_cap_recovery(caller: _RawSipPeer, callee: _RawSipPeer, *, destination: str = "service") -> None:
+    recovered = _start_raw_call(caller, callee, confirm=True, destination=destination)
     _end_call_from_caller(caller, callee, recovered.incoming, recovered.outgoing_call_id)
 
 
@@ -3233,6 +3233,88 @@ def test_b2bua_call_cap_is_global(sbc_engine, ports):
         callee.assert_no_request("INVITE")
         for caller, incoming, outgoing_id in established:
             _end_call_from_caller(caller, callee, incoming, outgoing_id)
+
+
+@pytest.fixture
+def reject_scoped_call(render_scenario, run_sipp_client):
+    def reject(destination: str) -> str:
+        scenario = render_scenario(
+            "caller.xml.j2", scenario_name="scoped_call_cap", destination=destination, expected_status=503
+        )
+        trace = run_sipp_client(scenario, trace=True)
+        return _header_value(trace, "Call-ID")
+
+    return reject
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 10}}], indirect=True, scope="function")
+@pytest.mark.parametrize("initial_routes", [1], indirect=True, ids=["one-call-per-rule"])
+def test_b2bua_rule_call_cap(sbc_engine, ports, call_cap_peers, reject_scoped_call, routes_stub_server):
+    caller, successor = call_cap_peers
+    with closing(_RawSipPeer(ports.sbc_port, ports.first_target_port)) as first:
+        pending = _start_raw_call(caller, first, confirm=False, destination="limited")
+        rejected_id = reject_scoped_call("limited")
+        first.assert_no_request("INVITE")
+        successor.assert_no_request("INVITE")
+
+        _assert_call_cap_recovery(caller, successor, destination="service")
+        _answer_pending_call(caller, first, pending)
+        _end_call_from_caller(caller, first, pending.incoming, pending.outgoing_call_id)
+        _assert_call_cap_recovery(caller, first, destination="limited")
+        _assert_call_cap_history(routes_stub_server, rejected_id)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 10}}], indirect=True, scope="function")
+@pytest.mark.parametrize("sip_users", [{"alice": 1}], indirect=True, ids=["one-call-for-alice"])
+def test_b2bua_user_call_cap(
+    sbc_engine, ports, call_cap_peers, render_register, run_sipp_register, other_registered_user,
+    reject_scoped_call, routes_stub_server,
+):
+    alice, callee = call_cap_peers
+    bob_ip = "127.0.0.2"
+    run_sipp_register(render_register("alice"), source_ip=ports.local_ip)
+    run_sipp_register(render_register("bob", user=other_registered_user), source_ip=bob_ip)
+    with closing(_RawSipPeer(ports.sbc_port, local_ip=bob_ip)) as bob:
+        active = _start_raw_call(alice, callee, confirm=True)
+        rejected_id = reject_scoped_call("123")
+        for destination in ("blocked", "unmatched-call-cap"):
+            denied = alice.invite(destination=destination)
+            denied.final = alice.final_response("INVITE", denied.call_id).text
+            assert _sip_status(denied.final) == 403, denied.final
+            alice.ack(denied)
+            terminated = routes_stub_server.wait_for_call_terminated(denied.call_id)
+            assert terminated["status"] == "Failed", terminated
+            request_uri = denied.invite.split()[1]
+            assert terminated["failure_reason"] == f"route policy rejected {request_uri}", terminated
+
+        callee.assert_no_request("INVITE")
+        _assert_call_cap_recovery(bob, callee, destination="123")
+        _end_call_from_caller(alice, callee, active.incoming, active.outgoing_call_id)
+        _assert_call_cap_recovery(alice, callee, destination="123")
+        _assert_call_cap_history(routes_stub_server, rejected_id)
+
+
+@pytest.mark.requires_stub
+@pytest.mark.parametrize("sbc_engine", [{"sip": {"max_concurrent_calls": 10}}], indirect=True, scope="function")
+@pytest.mark.parametrize(
+    "sip_users", [[SipUserFixture("alice@sales", "example.com", "secret123", max_calls=1)]], scope="session"
+)
+def test_b2bua_user_call_cap_with_at_in_username(
+    sbc_engine, sip_users, call_cap_peers, render_register, run_sipp_register, routes_stub_server,
+):
+    caller, callee = call_cap_peers
+    user = sip_users[0]
+    registration = render_register(
+        "alice_sales", user=user, username=urllib.parse.quote(user.username), digest_username=user.username
+    )
+    run_sipp_register(registration)
+    active = _start_raw_call(caller, callee, confirm=True)
+    rejected = _reject_at_call_cap(caller)
+    callee.assert_no_request("INVITE")
+    _assert_call_cap_history(routes_stub_server, rejected.call_id)
+    _end_call_from_caller(caller, callee, active.incoming, active.outgoing_call_id)
 
 
 @pytest.fixture

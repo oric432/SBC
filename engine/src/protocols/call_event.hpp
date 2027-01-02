@@ -18,6 +18,10 @@ constexpr std::string_view kFailed = "Failed";
 constexpr std::string_view kNoRouteAvailable = "No Route Available";
 } // namespace CallStatus
 
+namespace CallFailureReason {
+constexpr std::string_view kCallCapExceeded = "call-cap-exceeded";
+} // namespace CallFailureReason
+
 // Engine -> control plane: a call's INVITE was accepted for setup. Every call
 // event carries the engine's own clock reading -- the control plane never
 // derives timing from message arrival.

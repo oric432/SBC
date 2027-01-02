@@ -19,7 +19,15 @@ std::size_t CallManager::concurrent_call_count() const {
 }
 
 bool CallManager::has_capacity() const {
-    return max_concurrent_calls_ <= 0 || std::cmp_less(concurrent_call_count(), max_concurrent_calls_);
+    return max_concurrent_calls_ == 0 || concurrent_call_count() < max_concurrent_calls_;
+}
+
+bool CallManager::has_rule_capacity(const std::string& rule_id, std::size_t limit) const {
+    return capacity_.has_rule_capacity(rule_id, limit);
+}
+
+bool CallManager::has_user_capacity(const std::string& aor, std::size_t limit) const {
+    return capacity_.has_user_capacity(aor, limit);
 }
 
 CallSession* CallManager::create_session(
@@ -27,10 +35,12 @@ CallSession* CallManager::create_session(
     PjContext* ctx,
     const EngineStores& stores,
     const boost::asio::any_io_executor& executor,
-    pjsip_rx_data* rdata) {
+    pjsip_rx_data* rdata,
+    CallAdmission admission) {
     auto [iter, inserted] = sessions_.try_emplace(call_id);
     if (inserted) {
-        iter->second = std::make_unique<CallSession>(call_id, ctx, this, stores, executor, rdata);
+        iter->second = std::make_unique<CallSession>(call_id, ctx, this, stores, executor, rdata, std::move(admission));
+        capacity_.acquire(iter->second->admission());
     }
     return iter->second.get();
 }
@@ -153,6 +163,8 @@ void CallManager::schedule_remove(const std::string& call_id) {
     }
     retired_sessions_.push_back(std::move(iter->second));
     sessions_.erase(iter);
+
+    capacity_.release(retired_sessions_.back()->admission());
 }
 
 void CallManager::purge_scheduled() {

@@ -15,6 +15,13 @@
       "when": 1796224048153,
       "tag": "0001_backfill_legacy_routes",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798463675591,
+      "tag": "0002_add_call_caps",
+      "breakpoints": true
     }
   ]
 }

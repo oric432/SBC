@@ -62,6 +62,7 @@ export const getRouteSnapshot = async (): Promise<SipRouteSnapshot> =>
         routes: rules.map((rule) => ({
           id: rule.id,
           priority: rule.priority,
+          ...(!rule.maxCalls ? {} : { max_calls: rule.maxCalls }),
           action: rule.action,
           match: { dest_pattern: rule.destPattern, source_cidr: rule.sourceCidr, source_user: rule.sourceUser },
           rewrite: { strip_prefix: rule.stripPrefix, add_prefix: rule.addPrefix },
