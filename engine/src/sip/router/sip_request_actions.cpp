@@ -1,14 +1,17 @@
 #include "sip_request_actions.hpp"
 
 #include <array>
+#include <format>
 
 #include <pjsip-ua/sip_replaces.h>
 #include <pjsip_ua.h>
 
 #include "sip/call/call_manager.hpp"
 #include "sip/call/call_session.hpp"
+#include "sip/call/i_call_event_sink.hpp"
 #include "sip/router/extract_utils.hpp"
 #include "core/utils/log.hpp"
+#include "core/utils/time.hpp"
 
 namespace SbcEngine {
 namespace {
@@ -244,6 +247,11 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
         return nullptr;
     }
 
+    if (!call_manager_->has_capacity()) {
+        reject_at_capacity(rx_data, call_id);
+        return nullptr;
+    }
+
     // Explicit contact, or PJSIP falls back to echoing the request's To-URI as
     // Contact — the caller's ACK (its Request-URI = our Contact) then targets
     // an address that doesn't exist and silently vanishes.
@@ -288,6 +296,30 @@ CallSession* SipRequestActions::create_call(pjsip_rx_data* rx_data) {
     return session;
 }
 
+void SipRequestActions::reject_at_capacity(pjsip_rx_data* rx_data, const std::string& call_id) {
+    Log::sip()->warn("[{}] rejecting INVITE: global call capacity exhausted", call_id);
+    // Preserve the rejection for retransmissions even if capacity becomes available.
+    respond_stateful(rx_data, PJSIP_SC_SERVICE_UNAVAILABLE);
+    if (ctx_->call_events_ != nullptr) {
+        const auto timestamp = iso8601_now();
+        ctx_->call_events_->send_call_started(
+            Protocols::CallStarted{
+                .sip_call_id = call_id,
+                .caller = extract_from_uri(rx_data),
+                .callee = extract_request_uri(rx_data),
+                .started_at = timestamp,
+            });
+        ctx_->call_events_->send_call_terminated(
+            Protocols::CallTerminated{
+                .sip_call_id = call_id,
+                .status = std::string(Protocols::CallStatus::kFailed),
+                .failure_reason = "call-cap-exceeded",
+                .ended_at = timestamp,
+                .duration_seconds = std::nullopt,
+            });
+    }
+}
+
 void SipRequestActions::handle_unmatched_dialog_request(pjsip_rx_data* rx_data) {
     // PJSIP absorbs requests for live dialogs before this handler is reached.
     if (call_manager_->find_by_call_id(extract_call_id(rx_data)) == nullptr) {
@@ -315,6 +347,14 @@ void SipRequestActions::respond_stateless(pjsip_rx_data* rx_data, int code) {
     const pj_status_t status = pjsip_endpt_respond_stateless(ctx_->endpt_, rx_data, code, nullptr, nullptr, nullptr);
     if (status != PJ_SUCCESS) {
         Log::sip()->error("[{}] stateless response {} failed ({})", extract_call_id(rx_data), code, status);
+    }
+}
+
+void SipRequestActions::respond_stateful(pjsip_rx_data* rx_data, int code) {
+    const pj_status_t status =
+        pjsip_endpt_respond(ctx_->endpt_, nullptr, rx_data, code, nullptr, nullptr, nullptr, nullptr);
+    if (status != PJ_SUCCESS) {
+        Log::sip()->error("[{}] stateful response {} failed ({})", extract_call_id(rx_data), code, status);
     }
 }
 } // namespace SbcEngine
